@@ -37,8 +37,9 @@ pub fn fetch(league: &str) -> Result<Vec<MatchInfo>, String> {
         .into_string()
         .map_err(|e| e.to_string())?;
     let root: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let data = root.get("content").and_then(|c| c.get("sbData")).unwrap_or(&root);
     let mut out = Vec::new();
-    if let Some(events) = root.get("events").and_then(|v| v.as_array()) {
+    if let Some(events) = data.get("events").and_then(|v| v.as_array()) {
         for event in events {
             if let Some(m) = parse_event(event, slug) {
                 out.push(m);
@@ -116,11 +117,11 @@ fn parse_event(event: &Value, slug: &str) -> Option<MatchInfo> {
     }
     let status_type = comp.get("status").and_then(|s| s.get("type"));
     let status = status_type
-        .and_then(|t| t.get("detail").or_else(|| t.get("shortDetail")))
+        .and_then(|t| t.get("shortDetail").or_else(|| t.get("detail")))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let clock = event
+    let clock = comp
         .get("status")
         .and_then(|s| s.get("displayClock"))
         .and_then(|v| v.as_str())

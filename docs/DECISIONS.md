@@ -43,3 +43,15 @@ Conséquence : autostart via clé registre Run créée par l'app elle-même.
 Décision : métrique officielle = mémoire privée du processus au repos, overlay affiché, aucun gadget réseau actif. Repaint uniquement sur événement/animation explicite.
 Raison : c'est la promesse produit du portage Rust.
 Conséquence : règles opérationnelles dans docs/PERF.md ; toute dépendance lourde exige un ADR.
+
+## ADR-008 — eframe plein écran principal + island dans la fenêtre overlay (2026-12-12, accepté, supersede partiellement ADR-003)
+
+Décision : une seule fenêtre eframe/glow maximisée transparente (écran principal), Dynamic Island dessinée comme Area dans cette fenêtre. Pas d'ancrage WorkerW pour l'instant : send_to_bottom périodique quand la souris est en passthrough et le dashboard fermé, raise_to_top (topmost) à l'ouverture dashboard via tray/F9.
+Raison : le viewport enfant immediate de l'island forçait un repaint continu (1,03 coeur mesuré en idle) ; l'island in-window ramène l'idle à 0,005 coeur. WorkerW reste la piste vrai bureau mais fragile, non retenue en V1.
+Conséquence : mono-écran en V1 ; pas de fenêtre island épinglée taskbar séparée ; RAM mesurée 184 Mo > budget ADR-007 (voir docs/PERF.md) — < 50 Mo exigera un ADR ultérieur de rendu natif Direct2D.
+
+## ADR-009 — rodio 0.23 Player, tray-icon, endpoints publics radio/foot (2026-12-12, accepté)
+
+Décision : audio via rodio 0.23 (DeviceSinkBuilder::open_default_sink + Player::connect_new, DecoderBuilder::with_seekable(false) sur wrapper non-seek pour les flux réseau) ; tray via crate tray-icon (clic gauche = toggle dashboard, pas de menu muda en V1) ; radio = Radio Browser API publique, football = scoreboard ESPN public sans clé, données sous content.sbData.events (mêmes sources que le .NET d'origine).
+Raison : les APIs legacy (Sink/OutputStream) n'existent plus en rodio 0.23 ; les flux radio sont non-seekables ; ESPN évite une clé API à gérer.
+Conséquence : SMTC/Discord/radio restent des workers hors thread UI, mais leur validation en conditions réelles (station jouée, Discord ouvert, média en cours) reste à faire sur machine en usage.

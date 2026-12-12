@@ -29,3 +29,9 @@ Format d'entrée :
 - Erreur / résultat : capture écran, dashboard toujours au-dessus de TExplorer maximisé.
 - Raison de l'échec : FindWindow par titre probablement avant que winit applique le titre au premier frame.
 - Piste suivante : send_to_bottom périodique (2 s) seulement en passthrough/dashboard fermé + raise_to_top au toggle tray/F9.
+
+## 2026-12-12 — Football ESPN : events introuvables à la racine
+- Méthode tentée : parser root["events"] du scoreboard CDN (forme site.api supposée).
+- Erreur / résultat : réponse réelle sans clé events à la racine (clés news/content/...), 0 match.
+- Raison de l'échec : la forme CDN officielle est content.sbData.events (commentaire dans ParseScoreboard du .NET d'origine).
+- Piste suivante : parser content.sbData.events avec fallback racine, vérifié par appel réel à l'endpoint.
