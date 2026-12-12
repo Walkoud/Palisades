@@ -11,6 +11,7 @@
 - Fenêtre overlay bureau-only (TOOLWINDOW bas de z-order, ADR-010) : cachée derrière les apps, visible sur le bureau, clics conteneurs fonctionnels (vérifié).
 - Dashboard Arctic Shelter : sidebar 220px (Dashboard/Containers/Defaults/Desk Settings/Snapshots/Themes/Plugins/Dynamic Island/App Settings), cartes containers, panneau Widget Customization, thèmes exacts du .NET (8 presets + 10 island).
 - Gadgets redesignés : horloge FR, sysmon EN, post-it jaune, Now Playing avec pochette SMTC + barre taskbar, football avec crests ESPN, favoris radio persistés, portails dossier vivants.
+- Icônes raccourcis en haute résolution : IShellItemImageFactory 256px (résolution .lnk vers la cible), downscale 128px, fallback SHGetFileInfo.
 
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
