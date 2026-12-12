@@ -1,0 +1,17 @@
+[package]
+name = "palisades"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop containers and gadgets for Windows, native Rust, low memory"
+license = "MIT"
+
+# Dependencies are added phase by phase (see docs/DECISIONS.md).
+# Phase 1 planned: egui, egui-winit, glow, windows, serde, serde_json.
+# Do NOT add a heavy dependency (async runtime, WebView, wgpu) without an ADR.
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
