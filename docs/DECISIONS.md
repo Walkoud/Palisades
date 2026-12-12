@@ -55,3 +55,9 @@ Conséquence : mono-écran en V1 ; pas de fenêtre island épinglée taskbar sé
 Décision : audio via rodio 0.23 (DeviceSinkBuilder::open_default_sink + Player::connect_new, DecoderBuilder::with_seekable(false) sur wrapper non-seek pour les flux réseau) ; tray via crate tray-icon (clic gauche = toggle dashboard, pas de menu muda en V1) ; radio = Radio Browser API publique, football = scoreboard ESPN public sans clé, données sous content.sbData.events (mêmes sources que le .NET d'origine).
 Raison : les APIs legacy (Sink/OutputStream) n'existent plus en rodio 0.23 ; les flux radio sont non-seekables ; ESPN évite une clé API à gérer.
 Conséquence : SMTC/Discord/radio restent des workers hors thread UI, mais leur validation en conditions réelles (station jouée, Discord ouvert, média en cours) reste à faire sur machine en usage.
+
+## ADR-010 — Fenêtre bureau-only par TOOLWINDOW + bas de z-order, pas de SetParent (2026-12-12, accepté, supersede la partie ancrage d'ADR-008)
+
+Décision : l'overlay reste une fenêtre top-level WS_EX_TOOLWINDOW, maintenue en bas de la z-order (HWND_BOTTOM toutes les 2 s) tant que le focus appartient à une autre app (GetForegroundWindow != notre PID). Dashboard, Dynamic Island et barre Now Playing sont des viewports immédiats séparés.
+Raison : l'ancrage SetParent Progman/WorkerW du .NET rend la fenêtre enfant occluded pour winit/eframe (plus aucun rendu, voir ATTEMPTS.md 2026-12-12). Le bas de z-order reproduit le comportement visible : widgets cachés derrière les apps, visibles sur le bureau, souris en passthrough hors containers (vérifié par captures + lancement Spotify par double-clic dans un container).
+Conséquence : pas de vraie filiation bureau (Win+D peut masquer la fenêtre comme une app normale) ; l'island viewport immediate coûte ~0,006 coeur en idle release, acceptable.

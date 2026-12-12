@@ -212,6 +212,14 @@ pub struct Container {
     #[serde(default)]
     pub is_svg_button_container: bool,
     #[serde(default)]
+    pub is_password_locked: bool,
+    #[serde(default)]
+    pub password_hash: String,
+    #[serde(default)]
+    pub encrypted_shortcuts: Option<String>,
+    #[serde(default = "dtrue")]
+    pub title_hover_effect: bool,
+    #[serde(default)]
     pub shortcuts: Vec<Item>,
 }
 
@@ -267,7 +275,10 @@ impl Default for Container {
             android_show_label: true, android_panel_background_color: d_android_bg(),
             android_panel_corner_radius: 28.0, title_font_family: String::new(),
             title_font_size: 0.0, title_alignment: String::new(),
-            is_svg_button_container: false, shortcuts: Vec::new(),
+            is_svg_button_container: false,
+            is_password_locked: false, password_hash: String::new(),
+            encrypted_shortcuts: None, title_hover_effect: true,
+            shortcuts: Vec::new(),
         }
     }
 }

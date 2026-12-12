@@ -38,6 +38,21 @@ impl IconCache {
     }
 }
 
+pub fn texture_from_bytes(ctx: &egui::Context, key: &str, bytes: &[u8], cache: &mut HashMap<String, egui::TextureHandle>) -> Option<egui::TextureHandle> {
+    if let Some(t) = cache.get(key) {
+        return Some(t.clone());
+    }
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let color = egui::ColorImage::from_rgba_unmultiplied([w, h], img.as_raw());
+    let tex = ctx.load_texture(format!("bytes-{}", sanitize(key)), color, egui::TextureOptions::default());
+    if cache.len() > 256 {
+        cache.clear();
+    }
+    cache.insert(key.to_string(), tex.clone());
+    Some(tex)
+}
+
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect()
 }

@@ -1,9 +1,14 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SetWindowPos, HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOOWNERZORDER,
+    FindWindowExW, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    WS_EX_TOOLWINDOW,
+    SendMessageTimeoutW, ShowWindow, HWND_BOTTOM, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
+    HWND_TOPMOST, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOOWNERZORDER, SWP_SHOWWINDOW,
 };
 
 pub fn cursor_pos() -> (f32, f32) {
@@ -30,6 +35,109 @@ pub fn raise_to_top(title: &str) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn find_window_ex(parent: Option<HWND>, after: Option<HWND>, class: &str) -> Option<HWND> {
+    let w = wide(class);
+    unsafe { FindWindowExW(parent, after, PCWSTR(w.as_ptr()), PCWSTR::null()).ok() }
+}
+
+fn embed_log(msg: &str) {
+    use std::io::Write;
+    if let Ok(temp) = std::env::var("TEMP") {
+        let p = std::path::Path::new(&temp).join("palisades_embed.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{}", msg);
+        }
+    }
+}
+
+pub fn embed_into_desktop(title: &str) -> bool {
+    fn rect_str(h: HWND) -> String {
+        unsafe {
+            let mut r = windows::Win32::Foundation::RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            format!("{},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top)
+        }
+    }
+    let Some(hwnd) = find_by_title(title) else {
+        embed_log("embed: overlay hwnd NOT FOUND by title");
+        return false;
+    };
+    unsafe {
+        embed_log(&format!("embed: overlay rect before {}", rect_str(hwnd)));
+        let Some(progman) = find_window_ex(None, None, "Progman") else {
+            embed_log("embed: Progman NOT FOUND");
+            return false;
+        };
+        let mut result: usize = 0;
+        let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, Some(&mut result));
+        let mut with_def: Vec<HWND> = Vec::new();
+        let mut after: Option<HWND> = None;
+        for _ in 0..50 {
+            let Some(w) = find_window_ex(None, after, "WorkerW") else { break };
+            after = Some(w);
+            if find_window_ex(Some(w), None, "SHELLDLL_DefView").is_some() {
+                with_def.push(w);
+            }
+        }
+        embed_log(&format!("embed: workerw_with_defview={} progman_rect={}", with_def.len(), rect_str(progman)));
+        let cx = GetSystemMetrics(SM_CXSCREEN);
+        let cy = GetSystemMetrics(SM_CYSCREEN);
+        let force_above_def = |parent: HWND| {
+            let insert_after = find_window_ex(Some(parent), None, "SHELLDLL_DefView");
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    insert_after,
+                    0, 0, cx, cy,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+                let _ = SetWindowPos(hwnd, insert_after, 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                let _ = SetWindowPos(hwnd, insert_after, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            }
+        };
+        if !with_def.is_empty() {
+            let p = with_def[0];
+            let res = SetParent(hwnd, Some(p));
+            embed_log(&format!("embed: SetParent workerw_with_defview ok={} rect_after={} parent_rect={}", res.is_ok(), rect_str(hwnd), rect_str(p)));
+            force_above_def(p);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            embed_log(&format!("embed: after force rect={}", rect_str(hwnd)));
+            return true;
+        }
+        let res = SetParent(hwnd, Some(progman));
+        embed_log(&format!("embed: SetParent progman ok={} rect_after={}", res.is_ok(), rect_str(hwnd)));
+        force_above_def(progman);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        embed_log(&format!("embed: after force rect={}", rect_str(hwnd)));
+        true
+    }
+}
+
+pub fn apply_toolwindow(title: &str) {
+    if let Some(hwnd) = find_by_title(title) {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
+        }
+    }
+}
+
+pub fn foreground_is_ours() -> bool {
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_invalid() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(h, Some(&mut pid));
+        pid == windows::Win32::System::Threading::GetCurrentProcessId()
     }
 }
 

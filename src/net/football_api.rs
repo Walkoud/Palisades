@@ -49,7 +49,20 @@ pub fn fetch(league: &str) -> Result<Vec<MatchInfo>, String> {
             }
         }
     }
+    let mut out = out;
+    for m in out.iter_mut() {
+        if !m.home_logo.is_empty() { m.home_logo_bytes = download_image(&m.home_logo); }
+        if !m.away_logo.is_empty() { m.away_logo_bytes = download_image(&m.away_logo); }
+    }
     Ok(out)
+}
+
+fn download_image(url: &str) -> Vec<u8> {
+    use std::io::Read;
+    let Ok(resp) = ureq::get(url).timeout(Duration::from_secs(5)).call() else { return Vec::new() };
+    let mut buf = Vec::new();
+    let _ = resp.into_reader().take(300_000).read_to_end(&mut buf);
+    buf
 }
 
 fn score_str(v: &Value) -> String {
@@ -144,5 +157,7 @@ fn parse_event(event: &Value, slug: &str) -> Option<MatchInfo> {
         detail: clock,
         home_logo,
         away_logo,
+        home_logo_bytes: Vec::new(),
+        away_logo_bytes: Vec::new(),
     })
 }

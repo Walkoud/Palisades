@@ -35,3 +35,9 @@ Format d'entrée :
 - Erreur / résultat : réponse réelle sans clé events à la racine (clés news/content/...), 0 match.
 - Raison de l'échec : la forme CDN officielle est content.sbData.events (commentaire dans ParseScoreboard du .NET d'origine).
 - Piste suivante : parser content.sbData.events avec fallback racine, vérifié par appel réel à l'endpoint.
+
+## 2026-12-12 — Ancrage SetParent Progman : fenêtre enfant occluded, plus aucun rendu
+- Méthode tentée : porter DesktopService.EmbedInDesktop du .NET (SetParent vers Progman faute de WorkerW avec DefView sur Win11), + RequestPaintWhileHidden + nudge de resize.
+- Erreur / résultat : log d'ancrage OK (parent=Progman, rect 2576x1408 correct) mais bureau nu sur captures — eframe/winit considère la fenêtre enfant occluded et n'appelle plus ui().
+- Raison de l'échec : incompatibilité winit enfant/occlusion, pas géométrique.
+- Piste suivante : fenêtre top-level WS_EX_TOOLWINDOW maintenue en bas de z-order quand une autre app a le focus (foreground_is_ours), dashboard/island en viewports séparés. Comportement bureau-only équivalent sans casser le rendu.

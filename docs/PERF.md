@@ -13,10 +13,10 @@ Procedure : build release, lancer l'exe, attendre 10 s au repos, relever la mém
 
 ## Mesures réelles (2026-12-12, build release, écran 2560x1440, config legacy importée)
 
-- RAM privée au repos (settled, dashboard ouvert) : **184 Mo** (working set ~108 Mo). Budget < 50 Mo **non atteint**.
-- CPU au repos, dashboard ouvert : **0,005 cœur** en moyenne sur 6 s (objectif ~0 % atteint dans ce scénario, repaint événementiel/1 s).
+- RAM privée au repos (settled, release) : **181 Mo** (dashboard ouvert ou fermé, working set ~108 Mo). Budget < 50 Mo **non atteint**.
+- CPU au repos : **0,005 cœur** dashboard ouvert, **0,006 cœur** dashboard fermé (release, fenêtres island incluses, moyennes sur 5-6 s). Objectif ~0 % atteint dans ces scénarios.
 - Avant correctif : 1,03 cœur en idle — cause = viewport enfant immediate de la Dynamic Island + commande Title à chaque frame. Island désormais dessinée dans la fenêtre principale (ADR-008), CPU retombé à 0,005.
-- Multisampling glow 0 : aucun effet mesuré sur la RAM (184 Mo avant/après).
+- Multisampling glow 0 : aucun effet mesuré sur la RAM (184 Mo avant/après, 181 Mo en dernière mesure release).
 - Causes probables du reste : buffers plein écran egui/glow + atlas de polices + une texture GPU par icône. Piste < 50 Mo : rendu natif Direct2D/Win32 (ADR séparé requis), ou fenêtre non plein écran. Ne pas déclarer le budget atteint tant qu'une mesure release < 50 Mo n'existe pas.
 
 ## Règles (non négociables)

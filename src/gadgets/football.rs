@@ -1,4 +1,6 @@
+use crate::icons::cache::texture_from_bytes;
 use crate::net::football_api::FootballCmd;
+use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, Default)]
@@ -12,6 +14,8 @@ pub struct MatchInfo {
     pub detail: String,
     pub home_logo: String,
     pub away_logo: String,
+    pub home_logo_bytes: Vec<u8>,
+    pub away_logo_bytes: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -31,8 +35,38 @@ impl Default for FootballState {
     }
 }
 
+fn crest(
+    ui: &mut egui::Ui,
+    cache: &mut HashMap<String, egui::TextureHandle>,
+    key: &str,
+    bytes: &[u8],
+    fallback_name: &str,
+) {
+    let tex = if bytes.is_empty() {
+        None
+    } else {
+        texture_from_bytes(ui.ctx(), key, bytes, cache)
+    };
+    match tex {
+        Some(t) => {
+            let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(&t))
+                .fit_to_exact_size(egui::vec2(22.0, 22.0));
+            ui.add(img);
+        }
+        None => {
+            let initials: String = fallback_name.chars().take(2).collect::<String>().to_uppercase();
+            ui.label(egui::RichText::new(if initials.is_empty() { "?" } else { &initials }).size(10.0).strong());
+        }
+    }
+}
+
 impl FootballState {
-    pub fn draw(&mut self, ui: &mut egui::Ui, cmd: &Sender<FootballCmd>) {
+    pub fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &Sender<FootballCmd>,
+        crest_cache: &mut HashMap<String, egui::TextureHandle>,
+    ) {
         ui.horizontal(|ui| {
             ui.label("Ligue:");
             ui.add(egui::TextEdit::singleline(&mut self.league).desired_width(80.0));
@@ -48,16 +82,30 @@ impl FootballState {
             .show(ui, |ui| {
                 for m in self.matches.iter().take(30) {
                     ui.horizontal(|ui| {
+                        crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
+                        ui.label(truncate(&m.home, 16));
+                        ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
+                        ui.label(truncate(&m.away, 16));
+                        crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
                         let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
                         if !st.is_empty() {
-                            ui.small(egui::RichText::new(st).strong());
+                            let live = st.contains('\'') || st.to_lowercase().contains("live");
+                            let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
+                            ui.label(egui::RichText::new(st).small().color(color));
                         }
-                        ui.label(format!(
-                            "{} {} - {} {}",
-                            m.home, m.home_score, m.away_score, m.away
-                        ));
                     });
                 }
             });
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() > max {
+        let mut out: String = chars.iter().take(max).collect();
+        out.push('…');
+        out
+    } else {
+        s.to_string()
     }
 }

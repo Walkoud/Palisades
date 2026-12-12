@@ -3,8 +3,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
+use windows::core::Interface;
+use windows::Storage::Streams::DataReader;
 
 pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
     std::thread::spawn(move || {
@@ -16,6 +19,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
             Err(_) => return,
         };
         let mut last_key = String::new();
+        let mut thumb_cache: Option<(String, Vec<u8>)> = None;
         loop {
             match cmd_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(MediaCmd::Toggle) => {
@@ -51,7 +55,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if let Some(st) = read_state(&manager) {
+            if let Some(st) = read_state(&manager, &mut thumb_cache) {
                 let key = format!("{}|{}|{}|{}", st.title, st.artist, st.playing, st.app);
                 if key != last_key {
                     last_key = key;
@@ -64,6 +68,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
 
 fn read_state(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
+    thumb_cache: &mut Option<(String, Vec<u8>)>,
 ) -> Option<MediaState> {
     let session = manager.GetCurrentSession().ok()?;
     let op = session.TryGetMediaPropertiesAsync().ok()?;
@@ -81,13 +86,36 @@ fn read_state(
         }
         Err(_) => (0.0, 0.0),
     };
-    Some(MediaState {
-        title: props.Title().map(|h| h.to_string()).unwrap_or_default(),
-        artist: props.Artist().map(|h| h.to_string()).unwrap_or_default(),
-        album: props.AlbumTitle().map(|h| h.to_string()).unwrap_or_default(),
-        app: session.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default(),
-        playing,
-        position_s,
-        duration_s,
-    })
+    let title = props.Title().map(|h| h.to_string()).unwrap_or_default();
+    let artist = props.Artist().map(|h| h.to_string()).unwrap_or_default();
+    let album = props.AlbumTitle().map(|h| h.to_string()).unwrap_or_default();
+    let app = session.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+    let thumb_key = format!("{}|{}", title, artist);
+    let thumbnail = if thumb_cache.as_ref().map(|(k, _)| k == &thumb_key).unwrap_or(false) {
+        thumb_cache.as_ref().map(|(_, b)| b.clone())
+    } else {
+        let t = fetch_thumbnail(&props);
+        if let Some(bytes) = &t {
+            *thumb_cache = Some((thumb_key.clone(), bytes.clone()));
+        }
+        t
+    };
+    Some(MediaState { title, artist, album, app, playing, position_s, duration_s, thumbnail })
+}
+
+fn fetch_thumbnail(props: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Vec<u8>> {
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream_op = thumb_ref.OpenReadAsync().ok()?;
+    let stream = pollster::block_on(stream_op).ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 2_000_000 {
+        return None;
+    }
+    let input: windows::Storage::Streams::IInputStream = stream.cast().ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    let load_op = reader.LoadAsync(size as u32).ok()?;
+    pollster::block_on(load_op).ok()?;
+    let mut buf = vec![0u8; size as usize];
+    reader.ReadBytes(&mut buf).ok()?;
+    Some(buf)
 }

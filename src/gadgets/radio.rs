@@ -1,7 +1,7 @@
 use crate::net::radio_browser::{RadioCmd, RadioEvent};
 use std::sync::mpsc::Sender;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Station {
     pub name: String,
     pub url: String,

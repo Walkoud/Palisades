@@ -82,6 +82,9 @@ struct LegacyContainer {
     android_panel_corner_radius: Option<f32>,
     resolution_positions: HashMap<String, Value>,
     view_mode: String,
+    password_hash: Option<String>,
+    is_password_locked: bool,
+    encrypted_shortcuts: Option<Value>,
     discord_presence_enabled: bool,
     discord_client_id: String,
     shortcuts: Vec<LegacyShortcut>,
@@ -158,6 +161,7 @@ pub fn import_file(path: &Path) -> Result<AppConfig, String> {
         .map(|c| map_container(c, &defaults))
         .collect();
     cfg.gadgets = root.gadgets.iter().map(map_gadget).collect();
+    cfg.defaults = map_container(&defaults, &defaults);
     cfg.snapshots = root
         .snapshots
         .iter()
@@ -295,6 +299,9 @@ fn map_container(l: &LegacyContainer, d: &LegacyContainer) -> Container {
             c.resolution_positions.insert(k.clone(), p);
         }
     }
+    c.password_hash = l.password_hash.clone().unwrap_or_default();
+    c.is_password_locked = l.is_password_locked || !c.password_hash.is_empty();
+    c.encrypted_shortcuts = l.encrypted_shortcuts.as_ref().and_then(|v| match v { Value::String(s) => Some(s.clone()), Value::Null => None, other => Some(other.to_string()) }).filter(|s| !s.is_empty());
     c.shortcuts = l.shortcuts.iter().map(map_item).collect();
     c
 }
@@ -397,4 +404,38 @@ pub fn find_legacy_config() -> Option<PathBuf> {
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.into_iter().next().map(|(_, p)| p)
+}
+
+pub fn parse_shortcuts_json(text: &str) -> Vec<Item> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
+    let Some(arr) = v.as_array() else { return Vec::new() };
+    arr.iter().filter_map(|o| {
+        let gs = |snake: &str, pascal: &str| -> String {
+            match o.get(snake).or_else(|| o.get(pascal)) {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(other) => other.to_string(),
+            }
+        };
+        let gb = |snake: &str, pascal: &str| -> bool {
+            o.get(snake).or_else(|| o.get(pascal)).and_then(|x| x.as_bool()).unwrap_or(false)
+        };
+        let gi = |snake: &str, pascal: &str| -> i32 {
+            o.get(snake).or_else(|| o.get(pascal)).and_then(|x| x.as_i64()).unwrap_or(0) as i32
+        };
+        let svg = gs("svg_content", "SvgContent");
+        Some(Item {
+            name: gs("name", "Name"),
+            target_path: gs("target_path", "TargetPath"),
+            arguments: gs("arguments", "Arguments"),
+            working_directory: gs("working_directory", "WorkingDirectory"),
+            is_url: gb("is_url", "IsUrl"),
+            url_target: gs("url_target", "UrlTarget"),
+            icon_path: gs("icon_path", "IconPath"),
+            icon_index: gi("icon_index", "IconIndex"),
+            shortcut_path: gs("shortcut_path", "ShortcutPath"),
+            svg_content: if svg.is_empty() { None } else { Some(svg) },
+            hotkey: gs("hotkey", "HotKey"),
+        })
+    }).collect()
 }

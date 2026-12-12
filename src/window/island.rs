@@ -2,6 +2,7 @@
 pub struct IslandState {
     pub index: usize,
     pub expanded: bool,
+    pub pinned: bool,
 }
 
 impl IslandState {

@@ -1,4 +1,6 @@
 use crate::core::container::{Container, GadgetInstance};
+use crate::gadgets::radio::Station;
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -12,10 +14,31 @@ pub struct Settings {
     pub autostart: bool,
     #[serde(default = "deng1")]
     pub football_league: String,
+    #[serde(default = "d100f")]
+    pub global_opacity: f32,
+    #[serde(default)]
+    pub radio_favorites: Vec<Station>,
+    #[serde(default)]
+    pub now_playing_bar: bool,
+    #[serde(default = "disland")]
+    pub island_theme: String,
+    #[serde(default = "d250")]
+    pub island_open_delay_ms: u64,
+    #[serde(default = "d700")]
+    pub island_close_delay_ms: u64,
+    #[serde(default = "d380")]
+    pub island_expand_duration_ms: u64,
+    #[serde(default)]
+    pub plugins_enabled: HashMap<String, bool>,
 }
 
 fn dtrue2() -> bool { true }
 fn deng1() -> String { "eng.1".to_string() }
+fn d100f() -> f32 { 100.0 }
+fn disland() -> String { "AMOLED".to_string() }
+fn d250() -> u64 { 250 }
+fn d700() -> u64 { 700 }
+fn d380() -> u64 { 380 }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -24,6 +47,14 @@ impl Default for Settings {
             theme_name: String::new(),
             autostart: false,
             football_league: deng1(),
+            global_opacity: 100.0,
+            radio_favorites: Vec::new(),
+            now_playing_bar: false,
+            island_theme: disland(),
+            island_open_delay_ms: 250,
+            island_close_delay_ms: 700,
+            island_expand_duration_ms: 380,
+            plugins_enabled: HashMap::new(),
         }
     }
 }
@@ -76,6 +107,8 @@ pub struct AppConfig {
     pub discord: DiscordSettings,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub defaults: Container,
 }
 
 fn dver() -> u32 { 1 }
@@ -89,6 +122,7 @@ impl Default for AppConfig {
             snapshots: Vec::new(),
             discord: DiscordSettings::default(),
             settings: Settings::default(),
+            defaults: Container::default(),
         }
     }
 }

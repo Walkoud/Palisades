@@ -27,7 +27,8 @@ pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h
             (0.0, c.y.min(screen_h - h), w, h)
         };
     }
-    (c.x, c.y, c.width, c.height)
+    let h = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
+    (c.x, c.y, c.width, h)
 }
 
 pub fn point_in_rect(px: f32, py: f32, rect: (f32, f32, f32, f32)) -> bool {

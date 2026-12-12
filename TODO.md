@@ -15,7 +15,7 @@ Fait = cargo build passe, arbre de fichiers conforme à README.md.
 ## Phase 1 — Overlay + containers (core)
 
 - [x] Import legacy : lire Palisades_config_*.json (docs/IMPORT.md), écrire config Rust — vérifié par test unitaire sur le vrai fichier (12 containers, 2 gadgets) + capture écran
-- [ ] Fenêtre overlay transparente par écran, derrière les icônes bureau (WorkerW) — fait : écran principal uniquement, send_to_bottom en passthrough (ADR-008)
+- [ ] Fenêtre overlay transparente par écran — fait : écran principal, fenêtre TOOLWINDOW en bas de z-order quand une autre app a le focus (bureau-only vérifié par captures + clic réel ; SetParent/WorkerW écarté, ADR-010)
 - [x] Rendu egui des containers : titre, icônes, couleurs, opacité, rayon
 - [x] Hit-test souris : interactif sur containers, transparent ailleurs (MousePassthrough dynamique)
 - [x] Déplacer / redimensionner un container, persistance immédiate
@@ -24,7 +24,7 @@ Fait = cargo build passe, arbre de fichiers conforme à README.md.
 - [x] Persistance atomique JSON (fichier temporaire + rename)
 
 Fait = overlay visible sur FHD et 1440p, containers importés déplaçables, état restauré après reboot, RAM repos mesurée < 50 Mo.
-Écart mesuré 2026-12-12 : RAM privée release @2560x1440 = 184 Mo (budget non atteint, docs/PERF.md) ; multi-écran non fait.
+Écart mesuré 2026-12-12 : RAM privée release @2560x1440 = 181 Mo (budget non atteint, docs/PERF.md) ; multi-écran non fait. Design aligné sur le .NET (header 34px vectoriel, grille fixe, dégradés, idle/active opacity, dashboard Arctic Shelter sidebar+pages+customization) vérifié par captures.
 
 Risques connus (docs/ARCHITECTURE.md) : ancrage WorkerW, flou DWM, menu shell.
 
@@ -81,7 +81,7 @@ Fait = radio et foot utilisables, réseau jamais sur thread UI, cache images bor
 - [x] Exe portable unique : dist/palisades-rust-portable.zip généré depuis le build release (non commité, voir .gitignore)
 - [ ] Traçabilité version affichée dans le binaire/dashboard
 - [ ] Décider installateur (Inno Setup MSI/nonce) — ADR requis
-- [x] Mesure RAM/CPU au repos consignée dans docs/PERF.md (184 Mo / 0,005 cœur @2560x1440, dashboard ouvert)
-- [ ] Budget RAM < 50 Mo non atteint (184 Mo mesurés) — piste : ADR rendu natif Direct2D
+- [x] Mesure RAM/CPU au repos consignée dans docs/PERF.md (181 Mo / 0,006 cœur @2560x1440, dashboard fermé, release)
+- [ ] Budget RAM < 50 Mo non atteint (181 Mo mesurés) — piste : ADR rendu natif Direct2D
 
 Fait = livraison testée de bout en bout sur machine sans outils dev.
