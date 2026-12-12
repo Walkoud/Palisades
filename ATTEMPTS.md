@@ -12,4 +12,20 @@ Format d'entrée :
 
 ## Entrées
 
-_Aucun échec consigné pour l'instant._
+## 2026-12-12 — Import legacy rejeté (Hotkey null)
+- Méthode tentée : struct LegacyShortcut avec champs String stricts, import du vrai Palisades_config_20260923.json (test cargo).
+- Erreur / résultat : invalid type: null, expected a string at line 200 column 24 (champ Hotkey null dans les shortcuts).
+- Raison de l'échec : le .NET écrit des null là où le Rust attendait String.
+- Piste suivante : champs shortcut legacy en Option<String> + unwrap_or_default au mapping. Import vérifié ensuite par test unitaire.
+
+## 2026-12-12 — Montée en dépendances egui 0.38 / rodio 0.23
+- Méthode tentée : API egui pré-0.32 (ImageButton, update() eframe, close_menu sur Ui) et rodio Sink/OutputStream.
+- Erreur / résultat : 44 erreurs de compilation (trait App sans ui(), ImageButton retiré, rodio::Sink/OutputStream absents, features windows manquantes).
+- Raison de l'échec : APIs majeures changées entre versions (eframe App::ui/logic, rodio Player + DeviceSinkBuilder + DecoderBuilder::with_seekable(false) pour les streams).
+- Piste suivante : se fier aux sources du registry cargo pour chaque API majeure avant d'écrire le code qui l'utilise.
+
+## 2026-12-12 — Fenêtre overlay restée au-dessus des apps
+- Méthode tentée : send_to_bottom une seule fois au premier frame.
+- Erreur / résultat : capture écran, dashboard toujours au-dessus de TExplorer maximisé.
+- Raison de l'échec : FindWindow par titre probablement avant que winit applique le titre au premier frame.
+- Piste suivante : send_to_bottom périodique (2 s) seulement en passthrough/dashboard fermé + raise_to_top au toggle tray/F9.

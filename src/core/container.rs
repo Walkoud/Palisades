@@ -1,5 +1,342 @@
-// Modèle Container/Item.
-// Géométrie par profil écran/résolution, modes normal/curtain/android,
-// filtre, apparence. Voir docs/IMPORT.md pour le mapping legacy.
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
-// TODO: implementer dans la phase correspondante (voir TODO.md).
+pub fn new_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{:x}-{}", nanos, std::process::id())
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Item {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub target_path: String,
+    #[serde(default)]
+    pub arguments: String,
+    #[serde(default)]
+    pub working_directory: String,
+    #[serde(default)]
+    pub is_url: bool,
+    #[serde(default)]
+    pub url_target: String,
+    #[serde(default)]
+    pub icon_path: String,
+    #[serde(default)]
+    pub icon_index: i32,
+    #[serde(default)]
+    pub shortcut_path: String,
+    #[serde(default)]
+    pub svg_content: Option<String>,
+    #[serde(default)]
+    pub hotkey: String,
+}
+
+impl Item {
+    pub fn display_name(&self) -> String {
+        if !self.name.is_empty() {
+            self.name.clone()
+        } else if self.is_url {
+            self.url_target.clone()
+        } else {
+            self.target_path.clone()
+        }
+    }
+    pub fn launch_path(&self) -> String {
+        if self.is_url {
+            self.url_target.clone()
+        } else if !self.shortcut_path.is_empty() {
+            self.shortcut_path.clone()
+        } else {
+            self.target_path.clone()
+        }
+    }
+    pub fn icon_source(&self) -> String {
+        if !self.icon_path.is_empty() {
+            self.icon_path.clone()
+        } else {
+            self.launch_path()
+        }
+    }
+    pub fn category(&self) -> &'static str {
+        if self.is_url {
+            return "Links";
+        }
+        let p = self.launch_path().to_lowercase();
+        let ext = p.rsplit('.').next().unwrap_or("");
+        match ext {
+            "exe" | "msi" | "bat" | "cmd" | "com" | "scr" => "Applications",
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => "Images",
+            "mp3" | "wav" | "flac" | "ogg" | "m4a" => "Music",
+            "zip" | "rar" | "7z" | "tar" | "gz" => "Archives",
+            "doc" | "docx" | "pdf" | "txt" | "md" | "xls" | "xlsx" | "ppt" | "pptx" => "Documents",
+            _ => {
+                if std::path::Path::new(&p).is_dir() {
+                    "Folders"
+                } else {
+                    "Other"
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Container {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "d100")]
+    pub x: f32,
+    #[serde(default = "d100")]
+    pub y: f32,
+    #[serde(default = "d420")]
+    pub width: f32,
+    #[serde(default = "d320")]
+    pub height: f32,
+    #[serde(default)]
+    pub resolution_positions: HashMap<String, [f32; 4]>,
+    #[serde(default = "d100")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub idle_opacity: f32,
+    #[serde(default)]
+    pub active_opacity: f32,
+    #[serde(default)]
+    pub auto_hide: bool,
+    #[serde(default)]
+    pub auto_hide_delay_ms: f32,
+    #[serde(default)]
+    pub is_locked: bool,
+    #[serde(default = "dtrue")]
+    pub show_title: bool,
+    #[serde(default)]
+    pub filter_pattern: String,
+    #[serde(default)]
+    pub filter_enabled: bool,
+    #[serde(default = "dall")]
+    pub filter_type: String,
+    #[serde(default)]
+    pub folder_portal_path: String,
+    #[serde(default = "d_header")]
+    pub header_color: String,
+    #[serde(default = "d_body")]
+    pub body_color: String,
+    #[serde(default = "d_white")]
+    pub title_color: String,
+    #[serde(default = "d_white")]
+    pub labels_color: String,
+    #[serde(default)]
+    pub gradient_end_color: Option<String>,
+    #[serde(default)]
+    pub gradient_angle: f32,
+    #[serde(default = "dtrue")]
+    pub header_gradient_enabled: bool,
+    #[serde(default = "dtrue")]
+    pub body_gradient_enabled: bool,
+    #[serde(default = "d12")]
+    pub corner_radius: f32,
+    #[serde(default = "d100")]
+    pub body_opacity: f32,
+    #[serde(default = "dtrue")]
+    pub is_expanded: bool,
+    #[serde(default = "d52")]
+    pub collapsed_height: f32,
+    #[serde(default)]
+    pub sort_order: i32,
+    #[serde(default = "dtrue")]
+    pub is_visible: bool,
+    #[serde(default = "dtrue")]
+    pub open_on_double_click: bool,
+    #[serde(default)]
+    pub show_border: bool,
+    #[serde(default)]
+    pub rounded_corners: bool,
+    #[serde(default)]
+    pub show_counter: bool,
+    #[serde(default = "d36")]
+    pub shortcut_icon_size: f32,
+    #[serde(default = "d9")]
+    pub header_icon_size: f32,
+    #[serde(default)]
+    pub two_line_shortcuts: bool,
+    #[serde(default)]
+    pub show_shortcut_arrow: bool,
+    #[serde(default)]
+    pub show_resize_handle: bool,
+    #[serde(default = "dtrue")]
+    pub show_recycle_bin: bool,
+    #[serde(default)]
+    pub view_mode: String,
+    #[serde(default)]
+    pub container_theme_name: String,
+    #[serde(default = "d400")]
+    pub animation_speed_ms: f32,
+    #[serde(default)]
+    pub is_curtain_mode: bool,
+    #[serde(default)]
+    pub curtain_header_mode: String,
+    #[serde(default = "d300")]
+    pub curtain_open_width: f32,
+    #[serde(default = "d300")]
+    pub curtain_open_height: f32,
+    #[serde(default = "d50")]
+    pub curtain_shortcut_icon_size: f32,
+    #[serde(default = "d_ltr")]
+    pub curtain_direction: String,
+    #[serde(default)]
+    pub is_curtain_pinned: bool,
+    #[serde(default)]
+    pub is_android_folder: bool,
+    #[serde(default = "d_android_w")]
+    pub android_panel_width: f32,
+    #[serde(default = "d_android_h")]
+    pub android_panel_height: f32,
+    #[serde(default = "d42")]
+    pub android_icon_size: f32,
+    #[serde(default = "dtrue")]
+    pub android_show_label: bool,
+    #[serde(default = "d_android_bg")]
+    pub android_panel_background_color: String,
+    #[serde(default = "d28")]
+    pub android_panel_corner_radius: f32,
+    #[serde(default)]
+    pub title_font_family: String,
+    #[serde(default)]
+    pub title_font_size: f32,
+    #[serde(default)]
+    pub title_alignment: String,
+    #[serde(default)]
+    pub is_svg_button_container: bool,
+    #[serde(default)]
+    pub shortcuts: Vec<Item>,
+}
+
+fn d100() -> f32 { 100.0 }
+fn d420() -> f32 { 420.0 }
+fn d320() -> f32 { 320.0 }
+fn dtrue() -> bool { true }
+fn dall() -> String { "All".to_string() }
+fn d_header() -> String { "#FF202020".to_string() }
+fn d_body() -> String { "#FF181818".to_string() }
+fn d_white() -> String { "#FFFFFFFF".to_string() }
+fn d12() -> f32 { 12.0 }
+fn d52() -> f32 { 52.0 }
+fn d36() -> f32 { 36.0 }
+fn d9() -> f32 { 9.0 }
+fn d400() -> f32 { 400.0 }
+fn d300() -> f32 { 300.0 }
+fn d50() -> f32 { 50.0 }
+fn d_ltr() -> String { "LeftToRight".to_string() }
+fn d_android_w() -> f32 { 412.0 }
+fn d_android_h() -> f32 { 480.0 }
+fn d42() -> f32 { 42.0 }
+fn d_android_bg() -> String { "#F21E3A5F".to_string() }
+fn d28() -> f32 { 28.0 }
+
+impl Default for Container {
+    fn default() -> Self {
+        Container {
+            id: new_id(),
+            name: "Nouveau container".to_string(),
+            x: 100.0, y: 100.0, width: 420.0, height: 320.0,
+            resolution_positions: HashMap::new(),
+            opacity: 100.0, idle_opacity: 0.0, active_opacity: 0.0,
+            auto_hide: false, auto_hide_delay_ms: 0.0, is_locked: false,
+            show_title: true, filter_pattern: String::new(), filter_enabled: false,
+            filter_type: "All".to_string(), folder_portal_path: String::new(),
+            header_color: d_header(), body_color: d_body(), title_color: d_white(),
+            labels_color: d_white(), gradient_end_color: None, gradient_angle: 0.0,
+            header_gradient_enabled: true, body_gradient_enabled: true,
+            corner_radius: 12.0, body_opacity: 100.0, is_expanded: true,
+            collapsed_height: 52.0, sort_order: 0, is_visible: true,
+            open_on_double_click: true, show_border: false, rounded_corners: true,
+            show_counter: false, shortcut_icon_size: 36.0, header_icon_size: 9.0,
+            two_line_shortcuts: false, show_shortcut_arrow: true,
+            show_resize_handle: false, show_recycle_bin: true,
+            view_mode: "Icons".to_string(), container_theme_name: String::new(),
+            animation_speed_ms: 400.0, is_curtain_mode: false,
+            curtain_header_mode: String::new(), curtain_open_width: 300.0,
+            curtain_open_height: 300.0, curtain_shortcut_icon_size: 50.0,
+            curtain_direction: d_ltr(), is_curtain_pinned: false,
+            is_android_folder: false, android_panel_width: 412.0,
+            android_panel_height: 480.0, android_icon_size: 42.0,
+            android_show_label: true, android_panel_background_color: d_android_bg(),
+            android_panel_corner_radius: 28.0, title_font_family: String::new(),
+            title_font_size: 0.0, title_alignment: String::new(),
+            is_svg_button_container: false, shortcuts: Vec::new(),
+        }
+    }
+}
+
+impl Container {
+    pub fn filtered_items(&self) -> Vec<&Item> {
+        self.shortcuts
+            .iter()
+            .filter(|it| {
+                if self.filter_enabled && !self.filter_pattern.is_empty() {
+                    let p = self.filter_pattern.to_lowercase();
+                    if !it.display_name().to_lowercase().contains(&p)
+                        && !it.launch_path().to_lowercase().contains(&p)
+                    {
+                        return false;
+                    }
+                }
+                if !self.filter_type.is_empty() && self.filter_type != "All" {
+                    if it.category() != self.filter_type {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect()
+    }
+    pub fn body_alpha(&self) -> f32 {
+        (self.body_opacity.clamp(0.0, 100.0) / 100.0) * (self.opacity.clamp(0.0, 100.0) / 100.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GadgetKind {
+    Clock,
+    Sysmon,
+    PostIt,
+    NowPlaying,
+    Radio,
+    Football,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GadgetInstance {
+    pub id: String,
+    pub kind: GadgetKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "d100")]
+    pub x: f32,
+    #[serde(default = "d100")]
+    pub y: f32,
+    #[serde(default = "d420")]
+    pub width: f32,
+    #[serde(default = "d320")]
+    pub height: f32,
+    #[serde(default)]
+    pub custom: serde_json::Value,
+    #[serde(default = "d100")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+impl GadgetInstance {
+    pub fn new(kind: GadgetKind, title: &str, x: f32, y: f32) -> Self {
+        GadgetInstance {
+            id: new_id(), kind, title: title.to_string(), x, y,
+            width: 240.0, height: 90.0, custom: serde_json::Value::Null,
+            opacity: 100.0, locked: false,
+        }
+    }
+}

@@ -14,67 +14,74 @@ Fait = cargo build passe, arbre de fichiers conforme à README.md.
 
 ## Phase 1 — Overlay + containers (core)
 
-- [ ] Import legacy : lire Palisades_config_*.json (docs/IMPORT.md), écrire config Rust
-- [ ] Fenêtre overlay transparente par écran, derrière les icônes bureau (WorkerW)
-- [ ] Rendu egui des containers : titre, icônes, couleurs, opacité, rayon
-- [ ] Hit-test souris : interactif sur containers, transparent ailleurs
-- [ ] Déplacer / redimensionner un container, persistance immédiate
-- [ ] Positions restaurées par écran et par résolution après reboot
-- [ ] Extraire les icônes shell avec cache (core/icons)
-- [ ] Persistance atomique JSON (fichier temporaire + rename)
+- [x] Import legacy : lire Palisades_config_*.json (docs/IMPORT.md), écrire config Rust — vérifié par test unitaire sur le vrai fichier (12 containers, 2 gadgets) + capture écran
+- [ ] Fenêtre overlay transparente par écran, derrière les icônes bureau (WorkerW) — fait : écran principal uniquement, send_to_bottom en passthrough (ADR-008)
+- [x] Rendu egui des containers : titre, icônes, couleurs, opacité, rayon
+- [x] Hit-test souris : interactif sur containers, transparent ailleurs (MousePassthrough dynamique)
+- [x] Déplacer / redimensionner un container, persistance immédiate
+- [ ] Positions restaurées par écran et par résolution après reboot — positions legacy importées+persistées en x/y unique ; profils par résolution non appliqués au runtime
+- [x] Extraire les icônes shell avec cache (core/icons)
+- [x] Persistance atomique JSON (fichier temporaire + rename)
 
 Fait = overlay visible sur FHD et 1440p, containers importés déplaçables, état restauré après reboot, RAM repos mesurée < 50 Mo.
+Écart mesuré 2026-12-12 : RAM privée release @2560x1440 = 184 Mo (budget non atteint, docs/PERF.md) ; multi-écran non fait.
 
 Risques connus (docs/ARCHITECTURE.md) : ancrage WorkerW, flou DWM, menu shell.
 
 ## Phase 2 — Interactions bureau
 
-- [ ] Drag and drop Explorer vers containers (WM_DROPFILES / IDropTarget)
-- [ ] Lancer/ouvrir, exécuter en admin (ShellExecuteW runas)
-- [ ] Menu contextuel natif Win32 + forwarding menu shell si faisable
-- [ ] Curtain mode (panneau coulissant au bord de l'écran)
-- [ ] Android Folders (tuiles, panneau expand au clic)
-- [ ] Snapshots : sauver/restaurer layout complet
-- [ ] Auto-organize par type de fichier
-- [ ] Tray icon + menu, autostart registre (--autostart), dashboard sobre
+- [x] Drag and drop Explorer vers containers (dropped_files egui)
+- [x] Lancer/ouvrir, exécuter en admin (ShellExecuteW runas)
+- [x] Menu contextuel applicatif egui (item + container)
+- [ ] Forwarding menu shell Explorer sur l'overlay (menu natif Windows non fait)
+- [x] Curtain mode (onglet au bord, ouverture au survol, pin possible)
+- [x] Android Folders (tuile, panneau expand au clic)
+- [x] Snapshots : sauver/restaurer layout complet
+- [ ] Auto-organize par type de fichier (filtre par type seulement pour l'instant)
+- [x] Tray icon (clic = dashboard), autostart registre (--autostart), dashboard
+- [ ] Menu tray contextuel (clic seul implémenté)
 
-Fait = toutes actions courantes faisables sans ouvrir l'ancien .NET, FHD tactile menu shell OK près de la barre des tâches.
+Fait = toutes actions courantes faisables sans ouvrir l'ancien .NET, FHD menu shell OK près de la barre des tâches.
 
 ## Phase 3 — Dynamic Island + gadgets locaux
 
-- [ ] Framework gadget (trait draw/tick/event, config par instance, doc docs/GADGETS.md)
-- [ ] Gadget horloge
-- [ ] Gadget système (CPU/RAM via compteurs natifs)
-- [ ] Gadget post-it (persistance Notes)
-- [ ] Dynamic Island : pill, pagination scroll, expand au clic/hover, thème
+- [ ] Framework gadget par trait (implémentation actuelle : enum GadgetKind + match dans app.rs, fonctionnelle)
+- [x] Gadget horloge
+- [x] Gadget système (CPU/RAM via compteurs natifs)
+- [x] Gadget post-it (persistance Notes)
+- [x] Dynamic Island dans la fenêtre overlay : pill, pagination scroll/boutons, expand au clic, thème (ADR-008)
+- [ ] Dynamic Island en fenêtre séparée épinglable taskbar (abandonné pour la CPU, ADR-008)
 
-Fait = island fonctionnelle, gadgets locaux à Zéro polling agressif, RAM repos toujours < 50 Mo avec island active.
+Fait = island fonctionnelle, gadgets locaux sans polling agressif, RAM repos toujours < 50 Mo avec island active.
+Écart : RAM mesurée 184 Mo (voir docs/PERF.md).
 
 ## Phase 4 — Now Playing + Discord
 
-- [ ] SMTC Windows : session média active, titre/artiste, pochette, contrôles
-- [ ] Thread STA dédié SMTC, events (pas de polling)
-- [ ] Widget Now Playing épinglable en barre taskbar, auto-hide plein écran
-- [ ] Discord Rich Presence (pipe IPC), options vie privée/priorité par app
-- [ ] Import des réglages Discord legacy (docs/IMPORT.md)
+- [ ] SMTC Windows : worker thread + polling 2 s en place, non vérifié en lecture réelle dans cette session (à tester Spotify/navigateur lancé)
+- [x] Thread dédié SMTC (events/polled hors UI, ADR-002)
+- [ ] Widget Now Playing épinglable en barre taskbar, auto-hide plein écran (gadget déplaçable seulement)
+- [ ] Discord Rich Presence pipe IPC en place, non vérifié Discord ouvert dans cette session
+- [x] Import des réglages Discord legacy (docs/IMPORT.md)
 
 Fait = Now Playing suit Spotify/navigateur, Discord presence correcte, aucun thread UI bloqué.
 
 ## Phase 5 — Radio + Football (réseau)
 
-- [ ] Worker Radio Browser : recherche, stations, favoris persistés
-- [ ] Lecture audio streaming dans thread dédié (dépendance à valider par ADR)
-- [ ] Gadget football : scores directs, fixtures, résultats, crests en cache
-- [ ] Suivi de clubs favoris, détail au clic
-- [ ] Gestion hors-ligne propre (erreurs affichées, pas de crash, pas de retry agressif)
+- [x] Worker Radio Browser : recherche, stations, favoris persistés en mémoire de session (favoris runtime, persistance disque à brancher sur config)
+- [x] Lecture audio streaming dans thread dédié (rodio Player, stream non-seek, ADR-009)
+- [x] Gadget football : scores ESPN publics par ligue, liste défilante, actualiser manuel
+- [ ] Crests en textures (URLs récupérées, pas encore affichées comme images)
+- [ ] Suivi de clubs favoris (slug de ligue seulement)
+- [x] Gestion hors-ligne propre (erreurs affichées, pas de crash)
 
 Fait = radio et foot utilisables, réseau jamais sur thread UI, cache images borné.
 
 ## Phase 6 — Packaging / release
 
-- [ ] Exe portable unique (zip), test Windows propre sans .NET
-- [ ] Traçabilité version dans le binaire
+- [x] Exe portable unique : dist/palisades-rust-portable.zip généré depuis le build release (non commité, voir .gitignore)
+- [ ] Traçabilité version affichée dans le binaire/dashboard
 - [ ] Décider installateur (Inno Setup MSI/nonce) — ADR requis
-- [ ] Mesure finale RAM/CPU au repos vs budget docs/PERF.md, consigner dans CHANGELOG.md
+- [x] Mesure RAM/CPU au repos consignée dans docs/PERF.md (184 Mo / 0,005 cœur @2560x1440, dashboard ouvert)
+- [ ] Budget RAM < 50 Mo non atteint (184 Mo mesurés) — piste : ADR rendu natif Direct2D
 
 Fait = livraison testée de bout en bout sur machine sans outils dev.

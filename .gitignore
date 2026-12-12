@@ -1,4 +1,6 @@
 /target/
+/dist/
+*.zip
 *.pdb
 *.log
 config_test.json

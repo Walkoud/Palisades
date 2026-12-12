@@ -1,3 +1,166 @@
-// Client Radio Browser API (recherche stations, favoris). Worker bloquant court (phase 5).
+use crate::gadgets::radio::Station;
+use serde_json::Value;
+use std::io::BufReader;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
 
-// TODO: implementer dans la phase correspondante (voir TODO.md).
+#[derive(Clone, Debug)]
+pub enum RadioCmd {
+    Search(String),
+    Play { url: String, name: String },
+    Stop,
+    Volume(f32),
+}
+
+#[derive(Clone, Debug)]
+pub enum RadioEvent {
+    Stations(Vec<Station>),
+    Playing(String),
+    Stopped,
+    Error(String),
+}
+
+pub fn spawn_worker(cmd_rx: Receiver<RadioCmd>, ev_tx: Sender<RadioEvent>) {
+    std::thread::spawn(move || {
+        let mut stream: Option<rodio::MixerDeviceSink> = None;
+        let mut sink: Option<rodio::Player> = None;
+        let mut volume: f32 = 0.8;
+        let mut playing_name = String::new();
+        loop {
+            match cmd_rx.recv_timeout(Duration::from_millis(300)) {
+                Ok(RadioCmd::Search(q)) => match search(&q) {
+                    Ok(stations) => {
+                        let _ = ev_tx.send(RadioEvent::Stations(stations));
+                    }
+                    Err(e) => {
+                        let _ = ev_tx.send(RadioEvent::Error(e));
+                    }
+                },
+                Ok(RadioCmd::Play { url, name }) => {
+                    match start_playback(&url, &mut stream, &mut sink, volume) {
+                        Ok(()) => {
+                            playing_name = name.clone();
+                            let _ = ev_tx.send(RadioEvent::Playing(name));
+                        }
+                        Err(e) => {
+                            let _ = ev_tx.send(RadioEvent::Error(format!("Lecture impossible: {}", e)));
+                        }
+                    }
+                }
+                Ok(RadioCmd::Stop) => {
+                    if let Some(s) = &sink {
+                        s.stop();
+                    }
+                    sink = None;
+                    playing_name.clear();
+                    let _ = ev_tx.send(RadioEvent::Stopped);
+                }
+                Ok(RadioCmd::Volume(v)) => {
+                    volume = v.clamp(0.0, 1.0);
+                    if let Some(s) = &sink {
+                        s.set_volume(volume);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if !playing_name.is_empty()
+                        && sink.as_ref().map(|s| s.empty()).unwrap_or(false)
+                    {
+                        sink = None;
+                        playing_name.clear();
+                        let _ = ev_tx.send(RadioEvent::Stopped);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
+
+struct NonSeekReader<R>(R);
+
+impl<R: std::io::Read> std::io::Read for NonSeekReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl<R: std::io::Read> std::io::Seek for NonSeekReader<R> {
+    fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "stream radio"))
+    }
+}
+
+fn start_playback(
+    url: &str,
+    stream: &mut Option<rodio::MixerDeviceSink>,
+    sink: &mut Option<rodio::Player>,
+    volume: f32,
+) -> Result<(), String> {
+    if stream.is_none() {
+        *stream = Some(
+            rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?,
+        );
+    }
+    let resp = ureq::get(url)
+        .timeout(Duration::from_secs(15))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let reader = BufReader::new(resp.into_reader());
+    let decoder = rodio::decoder::DecoderBuilder::new().with_data(NonSeekReader(reader)).with_seekable(false).build().map_err(|e| e.to_string())?;
+    let player = rodio::Player::connect_new(&stream.as_ref().unwrap().mixer());
+    player.set_volume(volume);
+    player.append(decoder);
+    *sink = Some(player);
+    Ok(())
+}
+
+pub fn search(query: &str) -> Result<Vec<Station>, String> {
+    let encoded = percent_encode(query);
+    let url = if encoded.is_empty() {
+        "https://de1.api.radio-browser.info/json/stations/topvote/40?hidebroken=true".to_string()
+    } else {
+        format!(
+            "https://de1.api.radio-browser.info/json/stations/search?name={}&limit=40&hidebroken=true&order=clickcount&reverse=true",
+            encoded
+        )
+    };
+    let body = ureq::get(&url)
+        .set("User-Agent", "PalisadesRust/0.1")
+        .timeout(Duration::from_secs(15))
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    let items: Vec<Value> = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    Ok(items
+        .iter()
+        .map(|v| {
+            let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let resolved = get("url_resolved");
+            Station {
+                name: get("name"),
+                url: if resolved.is_empty() { get("url") } else { resolved },
+                country: get("country"),
+                tags: get("tags"),
+                bitrate: v.get("bitrate").and_then(|x| x.as_i64()).unwrap_or(0),
+                homepage: get("homepage"),
+                favicon: get("favicon"),
+            }
+        })
+        .filter(|s| !s.url.is_empty())
+        .collect())
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}

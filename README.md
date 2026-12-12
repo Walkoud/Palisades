@@ -4,7 +4,7 @@ Portage Rust de Palisades (.NET/WPF) : containers d'icônes sur le bureau Window
 
 ## Statut
 
-Phase 0 — squelette et documentation. Aucune fonctionnalité UI encore. Voir TODO.md pour les phases.
+Phases 1-5 implémentées (overlay, containers importés du .NET, gadgets, island, tray). Limites connues : écran principal uniquement, RAM privée mesurée 184 Mo au repos en release @2560x1440 (budget <50 Mo non atteint — voir docs/PERF.md), SMTC/Discord/radio en place mais à valider en lecture réelle. Détail des cases restantes dans TODO.md.
 
 ## Stack cible
 
