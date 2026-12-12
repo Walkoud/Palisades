@@ -8,7 +8,7 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 - [x] Cargo.toml avec profil release optimisé
 - [x] Docs : architecture, décisions, perf, import, workflow IA, gadgets
 - [x] Squelette Rust compilable (cargo build vert, modules vides documentés)
-- [ ] git init + premier commit (si pas déjà fait)
+- [x] git init + premier commit (branche rust_dev poussée sur origin)
 
 Fait = cargo build passe, arbre de fichiers conforme à README.md.
 
