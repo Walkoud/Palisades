@@ -133,6 +133,7 @@ struct PalisadesApp {
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
+    restore_phase: u8,
     lock_new_pw: String,
     lock_confirm_pw: String,
 }
@@ -386,6 +387,7 @@ impl PalisadesApp {
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
+            restore_phase: 0,
             lock_new_pw: String::new(),
             lock_confirm_pw: String::new(),
         }
@@ -1527,8 +1529,12 @@ impl PalisadesApp {
             dwm::apply_toolwindow("Palisades Overlay");
             dwm::send_to_bottom("Palisades Overlay");
         }
-        if self.last_bottom.elapsed() >= Duration::from_secs(2) && !dwm::foreground_is_ours() {
-            dwm::send_to_bottom("Palisades Overlay");
+        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+            if dwm::is_minimized("Palisades Overlay") {
+                dwm::restore_and_bottom("Palisades Overlay");
+            } else if !dwm::foreground_is_ours() {
+                dwm::send_to_bottom("Palisades Overlay");
+            }
             self.last_bottom = Instant::now();
         }
 
@@ -1576,6 +1582,40 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
 }
 
 impl eframe::App for PalisadesApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+            if dwm::is_minimized("Palisades Overlay") {
+                dwm::restore_and_bottom("Palisades Overlay");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.restore_phase = 1;
+            } else if !dwm::foreground_is_ours() {
+                dwm::send_to_bottom("Palisades Overlay");
+            }
+            if dwm::is_minimized("Palisades Island") {
+                dwm::restore_window("Palisades Island");
+            }
+            if dwm::is_minimized("Palisades Now Playing") {
+                dwm::restore_window("Palisades Now Playing");
+            }
+            self.last_bottom = Instant::now();
+        }
+        if self.restore_phase == 1 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            self.restore_phase = 2;
+        } else if self.restore_phase == 2 {
+            let (cx, cy) = dwm::screen_size();
+            dwm::resize_window("Palisades Overlay", cx - 1, cy);
+            self.restore_phase = 3;
+        } else if self.restore_phase == 3 {
+            let (cx, cy) = dwm::screen_size();
+            dwm::resize_window("Palisades Overlay", cx, cy);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            self.restore_phase = 0;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.update_impl(&ctx, frame);

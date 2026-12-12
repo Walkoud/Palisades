@@ -47,6 +47,10 @@ fn find_window_ex(parent: Option<HWND>, after: Option<HWND>, class: &str) -> Opt
     unsafe { FindWindowExW(parent, after, PCWSTR(w.as_ptr()), PCWSTR::null()).ok() }
 }
 
+pub fn log_line(msg: &str) {
+    embed_log(msg);
+}
+
 fn embed_log(msg: &str) {
     use std::io::Write;
     if let Ok(temp) = std::env::var("TEMP") {
@@ -141,12 +145,106 @@ pub fn foreground_is_ours() -> bool {
     }
 }
 
+fn window_rect_str(h: HWND) -> String {
+    unsafe {
+        let mut r = windows::Win32::Foundation::RECT::default();
+        let _ = GetWindowRect(h, &mut r);
+        format!("{},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top)
+    }
+}
+
+pub fn is_minimized(title: &str) -> bool {
+    match find_by_title(title) {
+        Some(h) => {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() }
+        }
+        None => false,
+    }
+}
+
+pub fn restore_window(title: &str) {
+    if let Some(h) = find_by_title(title) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                h,
+                windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+            );
+        }
+    }
+}
+
+pub fn restore_and_bottom(title: &str) {
+    restore_window(title);
+    send_to_bottom(title);
+    if let Some(h) = find_by_title(title) {
+        unsafe {
+            let cx = GetSystemMetrics(SM_CXSCREEN);
+            let cy = GetSystemMetrics(SM_CYSCREEN);
+            let _ = SetWindowPos(h, find_window_ex(None, None, "Progman"), 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(h, find_window_ex(None, None, "Progman"), 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        }
+    } else {
+        embed_log(&format!("restore_and_bottom {} NOT FOUND by title", title));
+    }
+}
+
+pub fn screen_size() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+pub fn resize_window(title: &str, w: i32, h: i32) {
+    if let Some(hw) = find_by_title(title) {
+        unsafe {
+            let _ = SetWindowPos(hw, find_window_ex(None, None, "Progman"), 0, 0, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        }
+    }
+}
+
+pub fn describe_window(title: &str) -> String {
+    match find_by_title(title) {
+        Some(h) => {
+            let mut cloaked: u32 = 0;
+            unsafe {
+                let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+                    h,
+                    windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+                    &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+                    4,
+                );
+            }
+            format!(
+                "{} vis={} icon={} cloak={} rect={}",
+                title,
+                unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h).as_bool() },
+                unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() },
+                cloaked,
+                window_rect_str(h)
+            )
+        }
+        None => format!("{} NOT FOUND", title),
+    }
+}
+
+pub fn apply_no_minimize(title: &str) {
+    if let Some(h) = find_by_title(title) {
+        unsafe {
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let _ = style;
+            let cur = GetWindowLongPtrW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE);
+            const WS_MINIMIZE: isize = 0x2000_0000;
+            if cur & WS_MINIMIZE != 0 {
+                let _ = SetWindowLongPtrW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE, cur & !WS_MINIMIZE);
+            }
+        }
+    }
+}
+
 pub fn send_to_bottom(title: &str) {
     if let Some(hwnd) = find_by_title(title) {
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
-                Some(HWND_BOTTOM),
+                find_window_ex(None, None, "Progman"),
                 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );

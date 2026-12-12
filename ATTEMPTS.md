@@ -41,3 +41,15 @@ Format d'entrée :
 - Erreur / résultat : log d'ancrage OK (parent=Progman, rect 2576x1408 correct) mais bureau nu sur captures — eframe/winit considère la fenêtre enfant occluded et n'appelle plus ui().
 - Raison de l'échec : incompatibilité winit enfant/occlusion, pas géométrique.
 - Piste suivante : fenêtre top-level WS_EX_TOOLWINDOW maintenue en bas de z-order quand une autre app a le focus (foreground_is_ours), dashboard/island en viewports séparés. Comportement bureau-only équivalent sans casser le rendu.
+
+## 2026-12-12 — Restauration Win+D dans update_impl : jamais exécutée fenêtre minimisée
+- Méthode tentée : check IsIconic + restore toutes les 500 ms dans update_impl (appelé depuis ui()).
+- Erreur / résultat : après Win+D, bureau nu sur capture — ni containers ni island.
+- Raison de l'échec : fenêtre minimisée = eframe en mode hidden, ui() n'est plus appelé, seul logic() tourne (sur request_repaint).
+- Piste suivante : même check dans App::logic() avec request_repaint_after(500ms) auto-entretenu, restauration overlay + island + barre Now Playing.
+
+## 2026-12-12 — Win+D : restauration seule insuffisante, surface GL morte après restore
+- Méthode tentée : check IsIconic dans logic() + SW_RESTORE + replacer au-dessus de Progman + nudge resize ±1px dans le même tick, puis Maximized(true), puis retrait du style WS_MINIMIZE.
+- Erreur / résultat : fenêtre restaurée (vis=true, cloak=0, rect plein écran, ui() rappelé avec la bonne taille) mais bureau nu sur captures — présentation transparente.
+- Raison de l'échec : la surface glutin/glow détruite par la minimisation n'est pas recréée par un resize fusionné dans le même tick ; WS_MINIMIZE retiré n'empêche pas Explorer de minimiser.
+- Piste suivante (validée par capture) : toggle Visible(false)->Visible(true) en ticks séparés + resize échelonné + Maximized, dans logic().

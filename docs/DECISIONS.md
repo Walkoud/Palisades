@@ -60,4 +60,10 @@ Conséquence : SMTC/Discord/radio restent des workers hors thread UI, mais leur 
 
 Décision : l'overlay reste une fenêtre top-level WS_EX_TOOLWINDOW, maintenue en bas de la z-order (HWND_BOTTOM toutes les 2 s) tant que le focus appartient à une autre app (GetForegroundWindow != notre PID). Dashboard, Dynamic Island et barre Now Playing sont des viewports immédiats séparés.
 Raison : l'ancrage SetParent Progman/WorkerW du .NET rend la fenêtre enfant occluded pour winit/eframe (plus aucun rendu, voir ATTEMPTS.md 2026-12-12). Le bas de z-order reproduit le comportement visible : widgets cachés derrière les apps, visibles sur le bureau, souris en passthrough hors containers (vérifié par captures + lancement Spotify par double-clic dans un container).
-Conséquence : pas de vraie filiation bureau (Win+D peut masquer la fenêtre comme une app normale) ; l'island viewport immediate coûte ~0,006 coeur en idle release, acceptable.
+Conséquence : pas de vraie filiation bureau ; l'island viewport immediate coûte ~0,006 coeur en idle release, acceptable.
+
+## ADR-011 — Win+D : restauration dans logic() + recréation de surface par toggle Visible (2026-12-12, accepté)
+
+Décision : la fenêtre overlay (TOOLWINDOW bas de z-order au-dessus de Progman) ne doit jamais rester minimisée par Win+D. App::logic() (seul chemin exécuté fenêtre minimisée/hidden) vérifie toutes les 500 ms via IsIconic et restaure overlay/island/barre ; la restauration racine enchaîne Visible(false) -> Visible(true) + Maximized + resize échelonné sur ticks séparés pour forcer la recréation de la surface GL (les SetWindowPos seuls, fusionnés par Windows, ne suffisaient pas).
+Raison : Win+D minimise l'overlay ; la surface glow détruite à la minimisation ne se recrée pas toute seule à la restauration (fenêtre visible, rect correct, ui() rappelé, mais présentation transparente — vérifié par logs et captures). Le toggle Visible force la reconstruction de surface chez winit/glutin.
+Conséquence : au Win+D, l'overlay réapparaît sous ~1,5 s (clignotement bref) ; le dashboard, fenêtre normale, se comporte comme une app classique.
