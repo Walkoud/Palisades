@@ -755,8 +755,9 @@ namespace Palisades.Plugins
 
                 RefreshSessions();
             }
-            catch { }
+            catch (Exception ex) { App.Log(ex, "NowPlayingView_Loaded"); }
 
+            _positionTimer?.Stop();
             _positionTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(1)
@@ -1285,7 +1286,7 @@ namespace Palisades.Plugins
                 if (_currentSession != null)
                     await _currentSession.TrySkipPreviousAsync();
             }
-            catch { }
+            catch (Exception ex) { App.Log(ex, "NowPlaying Prev"); }
         }
 
         private async void PlayBtn_Click(object sender, RoutedEventArgs e)
@@ -1302,7 +1303,7 @@ namespace Palisades.Plugins
                 if (_currentSession != null)
                     await _currentSession.TryTogglePlayPauseAsync();
             }
-            catch { }
+            catch (Exception ex) { App.Log(ex, "NowPlaying PlayPause"); }
         }
 
         private async void NextBtn_Click(object sender, RoutedEventArgs e)
@@ -1319,7 +1320,7 @@ namespace Palisades.Plugins
                 if (_currentSession != null)
                     await _currentSession.TrySkipNextAsync();
             }
-            catch { }
+            catch (Exception ex) { App.Log(ex, "NowPlaying Next"); }
         }
 
         private void ShowEmpty()

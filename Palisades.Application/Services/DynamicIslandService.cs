@@ -60,9 +60,9 @@ namespace Palisades.Services
         public double BarLeft { get; set; } = double.NaN;
         public double BarTop { get; set; } = double.NaN;
         /// <summary>All animation timings (ms), customizable from the dashboard.</summary>
-        public int HoverOpenDelayMs { get; set; } = 250;
+        public int HoverOpenDelayMs { get; set; } = 0;
         public int HoverCloseDelayMs { get; set; } = 700;
-        public int ExpandDurationMs { get; set; } = 380;
+        public int ExpandDurationMs { get; set; } = 180;
         public int ExpandFadeMs { get; set; } = 240;
     }
 
@@ -131,15 +131,49 @@ namespace Palisades.Services
             {
                 _settings.OffsetX = 0;
                 _settings.OffsetY = 8;
-                try { Save(); } catch { }
+                try { WriteNow(); } catch { }
             }
         }
 
         /// <summary>Save robuste : écriture atomique (temp + replace, jamais de
         /// fichier tronqué en cas de kill) + retry car la copie backup toutes
         /// les 5 min verrouille les *.json en lecture (sinon save perdue, silencieuse).</summary>
+        private System.Windows.Threading.DispatcherTimer? _saveTimer;
+        private bool _savePending;
+
+        /// <summary>Debounced save for property setters: dashboard sliders fire
+        /// per tick, and each used to serialize + write the whole JSON on the UI
+        /// thread. Bursts now coalesce into one atomic write after 250ms idle.
+        /// Discrete actions (drag end, pin, order) call WriteNow directly.</summary>
         public void Save()
         {
+            _savePending = true;
+            try
+            {
+                _saveTimer ??= CreateSaveTimer();
+                _saveTimer.Stop();
+                _saveTimer.Start();
+            }
+            catch { WriteNow(); }
+        }
+
+        /// <summary>Flush a pending debounced save (app exit / suspend).</summary>
+        public void FlushSave()
+        {
+            try { _saveTimer?.Stop(); } catch { }
+            if (_savePending) WriteNow();
+        }
+
+        private System.Windows.Threading.DispatcherTimer CreateSaveTimer()
+        {
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            t.Tick += (_, _) => { t.Stop(); if (_savePending) WriteNow(); };
+            return t;
+        }
+
+        private void WriteNow()
+        {
+            _savePending = false;
             string json;
             try { json = JsonConvert.SerializeObject(_settings, Formatting.Indented); }
             catch { return; }
@@ -260,14 +294,14 @@ namespace Palisades.Services
             double cur = key == null ? 260 : _settings.WidgetHeights[key];
             if (Math.Abs(cur - height) < 0.5) return;
             _settings.WidgetHeights[gadgetType] = height;
-            Save(); IslandDiag.Log($"SET WidgetHeight {gadgetType}={height:0}"); Notify();
+            WriteNow(); IslandDiag.Log($"SET WidgetHeight {gadgetType}={height:0}"); Notify();
         }
 
         public void SetBarPosition(double left, double top)
         {
             _settings.BarLeft = left;
             _settings.BarTop = top;
-            Save(); IslandDiag.Log($"SET BarPos=({left:0},{top:0})"); Notify();
+            WriteNow(); IslandDiag.Log($"SET BarPos=({left:0},{top:0})"); Notify();
         }
 
         public int HoverOpenDelayMs
@@ -306,7 +340,7 @@ namespace Palisades.Services
             _settings.SelectedIndex = _settings.PinnedWidgets.Count == 0
                 ? 0
                 : Math.Clamp(_settings.SelectedIndex, 0, _settings.PinnedWidgets.Count - 1);
-            Save(); IslandDiag.Log($"SET pin {gadgetType}={pinned} list=[{string.Join(",", _settings.PinnedWidgets)}]"); Notify();
+            WriteNow(); IslandDiag.Log($"SET pin {gadgetType}={pinned} list=[{string.Join(",", _settings.PinnedWidgets)}]"); Notify();
         }
 
         public void MovePinned(string gadgetType, int delta)
@@ -315,14 +349,14 @@ namespace Palisades.Services
             int j = i + delta;
             if (i < 0 || j < 0 || j >= _settings.PinnedWidgets.Count) return;
             (_settings.PinnedWidgets[i], _settings.PinnedWidgets[j]) = (_settings.PinnedWidgets[j], _settings.PinnedWidgets[i]);
-            Save(); IslandDiag.Log($"SET order [{string.Join(",", _settings.PinnedWidgets)}]"); Notify();
+            WriteNow(); IslandDiag.Log($"SET order [{string.Join(",", _settings.PinnedWidgets)}]"); Notify();
         }
 
         public void SetCustomPosition(double left, double top)
         {
             _settings.CustomLeft = Math.Max(0, left);
             _settings.CustomTop = Math.Max(0, top);
-            Save(); IslandDiag.Log($"SET CustomPos=({left:0},{top:0})"); Notify();
+            WriteNow(); IslandDiag.Log($"SET CustomPos=({left:0},{top:0})"); Notify();
         }
 
         public Brush BackgroundBrush => BrushOf(CurrentTheme.Background);

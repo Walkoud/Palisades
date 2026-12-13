@@ -2812,13 +2812,13 @@ namespace Palisades.ViewModels
             });
 
             // Load existing snapshots
-            foreach (var snap in SnapshotManager.Instance.Snapshots)
+            foreach (var snap in SnapshotManager.Instance.Snapshots.OrderBy(s => s.Type == "Auto" ? 1 : 0))
                 Snapshots.Add(snap);
 
             SnapshotManager.Instance.SnapshotsChanged += () =>
             {
                 Snapshots.Clear();
-                foreach (var snap in SnapshotManager.Instance.Snapshots)
+                foreach (var snap in SnapshotManager.Instance.Snapshots.OrderBy(s => s.Type == "Auto" ? 1 : 0))
                     Snapshots.Add(snap);
                 OnPropertyChanged(nameof(Snapshots));
             };

@@ -737,6 +737,8 @@
   "DesktopCtx_MoreShellOptions": "Desktop menu…",
   "Db_AutoSnapshot": "Automatic snapshots on display change",
   "Db_AutoSnapshotTip": "Off = no automatic snapshots (manual capture still available)",
+  "Db_SnapshotsManual": "Manual snapshots",
+  "Db_SnapshotsAuto": "Automatic snapshots",
   "Db_DiscordLargeImage": "Large image asset key",
   "Db_DiscordSmallImage": "Small image asset key (empty = none)",
   "Db_DiscordAdvanced": "Advanced settings",

@@ -65,7 +65,7 @@ namespace Palisades.Services
             {
                 string? dir = System.IO.Path.GetDirectoryName(Path);
                 if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                File.WriteAllText(Path, new JObject
+                AtomicFile.TryWriteAllText(Path, new JObject
                 {
                     ["scrollbarMode"] = _scrollbarMode,
                     ["headerOnHover"] = _headerOnHover

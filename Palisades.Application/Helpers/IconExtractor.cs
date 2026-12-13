@@ -75,6 +75,7 @@ namespace Palisades.Helpers
 #pragma warning restore CS8601
             IntPtr hIcon = IntPtr.Zero;
             iml.GetIcon(iconIndex, ILD_TRANSPARENT, ref hIcon);
+            if (iml != null && Marshal.IsComObject(iml)) Marshal.ReleaseComObject(iml);
             return hIcon;
         }
     }

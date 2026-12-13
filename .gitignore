@@ -425,3 +425,7 @@ task.md
 
 # Personal config export (test artifact with user's shortcuts)
 Palisades_config_*.json
+energy-report.html
+sleepstudy-report.html
+PALISADES_ANIM_DEBUG_REPORT.txt
+AGENT_HANDOFF_ANIMATIONS.md

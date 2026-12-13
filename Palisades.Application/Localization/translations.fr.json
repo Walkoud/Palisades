@@ -1,4 +1,4 @@
-﻿{
+{
   "MainWindow_Title": "Palisades",
 
   "Toolbar_Home": "\uD83C\uDFE0 Accueil",
@@ -735,6 +735,8 @@
   "DesktopCtx_MoreShellOptions": "Menu du bureau…",
   "Db_AutoSnapshot": "Snapshots automatiques au changement d'écran",
   "Db_AutoSnapshotTip": "Désactivé = aucun snapshot auto (capture manuelle toujours dispo)",
+  "Db_SnapshotsManual": "Snapshots manuels",
+  "Db_SnapshotsAuto": "Snapshots automatiques",
   "Db_DiscordLargeImage": "Clé d'image principale",
   "Db_DiscordSmallImage": "Clé de petite image (vide = aucune)",
   "Db_DiscordAdvanced": "Paramètres avancés",

@@ -128,7 +128,8 @@ namespace Palisades.Views
         {
             try
             {
-                try { App.Log($"[IslandBarGeom] L={Left:0} T={Top:0} W={ActualWidth:0} H={ActualHeight:0} glue={_gluedBottom:0} est={_glueEstimated} drag={!_glueActive}"); } catch { }
+                // (Removed per-SizeChanged App.Log: synchronous file IO in the
+                // middle of layout, on every open/resize - random open delays.)
                 try { if (!Palisades.ViewModels.DynamicIslandViewModel.Instance.IsExpanded && ActualHeight > 2 && ActualHeight < 120) _collapsedHeight = ActualHeight; } catch { }
                 // Pendant un drag, on ne recolle PAS (sinon la fenêtre revient en arrière).
                 if (_glueActive && !double.IsNaN(_gluedBottom) && ActualHeight > 0)
@@ -231,6 +232,24 @@ namespace Palisades.Views
                 menu.IsOpen = true;
             }
             catch { }
+        }
+
+        /// <summary>Screen rect (DIPs, same convention as the control poll) for the overlay mouse hook.</summary>
+        public bool TryGetScreenRect(out System.Windows.Rect dip)
+        {
+            dip = System.Windows.Rect.Empty;
+            try
+            {
+                var o = _island.PointToScreen(new System.Windows.Point(0, 0));
+                dip = new System.Windows.Rect(o.X, o.Y, _island.ActualWidth, _island.ActualHeight);
+                return dip.Width > 0 && dip.Height > 0;
+            }
+            catch { return false; }
+        }
+
+        public void NotifyMouseEntered()
+        {
+            try { _island.NotifyHookEnter(); } catch { }
         }
 
         public void RefreshGeometry()

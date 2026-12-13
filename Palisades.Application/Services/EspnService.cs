@@ -219,7 +219,7 @@ namespace Palisades.Services
                 };
                 string? dir = System.IO.Path.GetDirectoryName(RosterCachePath);
                 if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                File.WriteAllText(RosterCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
+                AtomicFile.TryWriteAllText(RosterCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
             }
             catch { }
             }
@@ -460,7 +460,7 @@ namespace Palisades.Services
                     };
                     string? dir = System.IO.Path.GetDirectoryName(LeagueListCachePath);
                     if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                    File.WriteAllText(LeagueListCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
+                    AtomicFile.TryWriteAllText(LeagueListCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
                 }
                 catch { }
             }
@@ -540,7 +540,7 @@ namespace Palisades.Services
                     };
                     string? dir = System.IO.Path.GetDirectoryName(LeagueLogoCachePath);
                     if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                    File.WriteAllText(LeagueLogoCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
+                    AtomicFile.TryWriteAllText(LeagueLogoCachePath, root.ToString(Newtonsoft.Json.Formatting.None));
                 }
                 catch { }
             }

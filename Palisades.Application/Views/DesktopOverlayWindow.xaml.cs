@@ -32,6 +32,9 @@ namespace Palisades.Views
         private MainViewModel? _mainViewModel;
         private readonly Dictionary<string, ContainerWindow> _containerWindows = new();
         private readonly Dictionary<string, ContainerControl> _containerControls = new();
+        private readonly Dictionary<string, (System.ComponentModel.PropertyChangedEventHandler Pch, Action Close, Action? Android)> _containerHandlers = new();
+        private bool _overlaySingletonSubscribed;
+        private bool _islandSingletonSubscribed;
         private readonly Dictionary<string, Border> _iconElements = new();
         private readonly Dictionary<Guid, NoteControl> _noteControls = new();
         private readonly Dictionary<Guid, PluginGadgetWrapper> _gadgetControls = new();
@@ -297,6 +300,10 @@ namespace Palisades.Views
             PreviewKeyDown += Window_KeyDown;
             Unloaded += (_, _) =>
             {
+                _overlaySingletonSubscribed = false;
+                _islandSingletonSubscribed = false;
+                try { ContainerManager.Instance.UnassignedShortcutsChanged -= RebuildDesktopIcons; } catch { }
+                try { DynamicIslandService.Instance.Changed -= SyncDynamicIsland; } catch { }
                 StopLoopTimers();
                 try { _nowPlayingBarWindow?.Close(); } catch { }
                 _nowPlayingBarWindow = null;
@@ -356,7 +363,11 @@ namespace Palisades.Views
             RepositionOverlay();
             ContainerManager.Instance.RefreshUnassignedShortcuts();
             RebuildDesktopIcons();
-            ContainerManager.Instance.UnassignedShortcutsChanged += RebuildDesktopIcons;
+            if (!_overlaySingletonSubscribed)
+            {
+                _overlaySingletonSubscribed = true;
+                ContainerManager.Instance.UnassignedShortcutsChanged += RebuildDesktopIcons;
+            }
             RebuildNotes();
             StartLoopTimers();
 
@@ -376,12 +387,19 @@ namespace Palisades.Views
             this.DragOver += OverlayCanvas_DragOver;
             this.Drop += OverlayCanvas_Drop;
             SyncDynamicIsland();
-            DynamicIslandService.Instance.Changed += SyncDynamicIsland;
+            if (!_islandSingletonSubscribed)
+            {
+                _islandSingletonSubscribed = true;
+                DynamicIslandService.Instance.Changed += SyncDynamicIsland;
+            }
             DynamicIslandHost.SizeChanged += (_, _) => CacheIslandRect();
             DynamicIslandHost.LayoutUpdated += (_, _) => CacheIslandRect();
         }
 
         private Rect _islandRect = Rect.Empty;
+        private bool _hookOverIsland;
+        private Rect _hookBarRect = Rect.Empty;
+        private int _hookBarRectTick;
         private volatile bool _islandVisible;
 
         private void SyncDynamicIsland()
@@ -394,7 +412,7 @@ namespace Palisades.Views
                     bool pinned = svc.Enabled && svc.PinToTaskbar;
                     DynamicIslandHost.Visibility = (svc.Enabled && !pinned) ? Visibility.Visible : Visibility.Collapsed;
                     DynamicIslandHost.SyncPanelToVm();
-                    try { App.Log($"[IslandHost] vis={DynamicIslandHost.Visibility} pinned={pinned} margin={DynamicIslandHost.Margin} placement={svc.Settings.Placement}"); } catch { }
+                    // Per-change [IslandHost] debug log removed: file append on every settings tick.
                     ApplyIslandPlacement();
                     RefreshIslandPin(pinned);
                     CacheIslandRect();
@@ -1156,6 +1174,48 @@ namespace Palisades.Views
 
                 bool onOverlay = canvasPt.X >= 0 && canvasPt.X <= Width
                     && canvasPt.Y >= 0 && canvasPt.Y <= Height;
+
+                // Island hover via hook: mouse-move messages arrive immediately,
+                // unlike poll timers which Windows coalesces for background
+                // processes (measured 800ms+ delays). Rect test only; the
+                // expensive hit-tests below stay skipped on moves. The poll
+                // remains authoritative for exit/occlusion.
+                if (wParam.ToInt32() == WM_MOUSEMOVE && DynamicIslandService.Instance.Enabled)
+                {
+                    bool overNow = false;
+                    try
+                    {
+                        if (_islandBarWindow != null && _islandBarWindow.IsLoaded)
+                        {
+                            var barRect = _hookBarRect;
+                            if (barRect.IsEmpty || Environment.TickCount - _hookBarRectTick > 250)
+                            {
+                                if (_islandBarWindow.TryGetScreenRect(out var fresh))
+                                {
+                                    barRect = fresh;
+                                    _hookBarRect = fresh;
+                                    _hookBarRectTick = Environment.TickCount;
+                                }
+                            }
+                            if (!barRect.IsEmpty)
+                            {
+                                double bx = hookStruct.pt.X / dpiX, by = hookStruct.pt.Y / dpiY;
+                                overNow = bx >= barRect.X && bx <= barRect.X + barRect.Width
+                                    && by >= barRect.Y && by <= barRect.Y + barRect.Height;
+                                if (overNow && !_hookOverIsland)
+                                    _islandBarWindow.NotifyMouseEntered();
+                            }
+                        }
+                        else if (onOverlay)
+                        {
+                            overNow = IsOverDynamicIsland(canvasPt);
+                            if (overNow && !_hookOverIsland && DynamicIslandHost is Controls.DynamicIslandControl dic)
+                                dic.NotifyHookEnter();
+                        }
+                    }
+                    catch { }
+                    _hookOverIsland = overNow;
+                }
 
                 // Android folder open: a click outside the panel closes it.
                 // Over real apps the folder closes and the click reaches the app;
@@ -3228,12 +3288,12 @@ private bool RouteClipboardCopy(Key key)
                 history.RemoveAll(t => t < cutoff);
                 if (history.Count >= MaxExplorerRestarts)
                 {
-                    try { File.WriteAllText(ExplorerRestartHistoryPath, Newtonsoft.Json.JsonConvert.SerializeObject(history)); } catch { }
+                    try { AtomicFile.TryWriteAllText(ExplorerRestartHistoryPath, Newtonsoft.Json.JsonConvert.SerializeObject(history)); } catch { }
                     App.Log($"[Watchdog] explorer restarted {history.Count}x in 10min — NOT restarting Palisades (loop guard)");
                     return;
                 }
                 history.Add(now);
-                try { File.WriteAllText(ExplorerRestartHistoryPath, Newtonsoft.Json.JsonConvert.SerializeObject(history)); } catch { }
+                try { AtomicFile.TryWriteAllText(ExplorerRestartHistoryPath, Newtonsoft.Json.JsonConvert.SerializeObject(history)); } catch { }
                 App.Log("[Watchdog] explorer restarted — restarting Palisades");
                 if (Application.Current is App app)
                     app.RestartApplication();
@@ -3288,16 +3348,25 @@ private bool RouteClipboardCopy(Key key)
 
                 control.Visibility = vm.IsVisible ? Visibility.Visible : Visibility.Collapsed;
 
-                vm.PropertyChanged += (_, e) =>
+                // Stored delegates, unsubscribed in RemoveContainer: anonymous
+                // lambdas on the long-lived VM rooted every removed/rebuilt
+                // control forever (one leaked subtree per RebuildContainers).
+                var pch = (System.ComponentModel.PropertyChangedEventHandler)((_, e) =>
                 {
                     if (e.PropertyName == nameof(ContainerViewModel.IsVisible))
                         control.Visibility = vm.IsVisible ? Visibility.Visible : Visibility.Collapsed;
-                };
+                });
+                Action close = () => RemoveContainer(vm.Identifier);
+                vm.PropertyChanged += pch;
+                vm.RequestClose += close;
 
-                vm.RequestClose += () => RemoveContainer(vm.Identifier);
-
+                Action? android = null;
                 if (vm.IsAndroidFolderContainer)
-                    control.AndroidFolderOpenRequested += () => OpenAndroidFolder(vm);
+                {
+                    android = () => OpenAndroidFolder(vm);
+                    control.AndroidFolderOpenRequested += android;
+                }
+                _containerHandlers[vm.Identifier] = (pch, close, android);
             }
             catch (Exception ex)
             {
@@ -3311,6 +3380,17 @@ private bool RouteClipboardCopy(Key key)
             if (_androidFolderVm != null && _androidFolderVm.Identifier == identifier)
                 CloseAndroidFolder();
 
+            if (_containerHandlers.TryGetValue(identifier, out var h))
+            {
+                if (_containerControls.TryGetValue(identifier, out var c0) && c0.DataContext is ContainerViewModel vm0)
+                {
+                    vm0.PropertyChanged -= h.Pch;
+                    vm0.RequestClose -= h.Close;
+                    if (h.Android != null) c0.AndroidFolderOpenRequested -= h.Android;
+                }
+                _containerHandlers.Remove(identifier);
+            }
+
             if (_containerControls.TryGetValue(identifier, out var control))
             {
                 OverlayCanvas.Children.Remove(control);
@@ -3320,9 +3400,10 @@ private bool RouteClipboardCopy(Key key)
 
         public void RebuildContainers(System.Collections.Generic.IEnumerable<ContainerViewModel> viewModels)
         {
-            foreach (var kvp in _containerControls)
-                OverlayCanvas.Children.Remove(kvp.Value);
-            _containerControls.Clear();
+            // Through RemoveContainer so VM handlers get unsubscribed; merely
+            // removing from the canvas leaked every previous control subtree.
+            foreach (var id in _containerControls.Keys.ToList())
+                RemoveContainer(id);
 
             foreach (var vm in viewModels)
                 AddContainer(vm);

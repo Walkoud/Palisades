@@ -129,6 +129,7 @@ namespace Palisades.Plugins
 
         private void ClockGadgetView_Loaded(object sender, RoutedEventArgs e)
         {
+            _timer?.Stop();
             _timer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(1)

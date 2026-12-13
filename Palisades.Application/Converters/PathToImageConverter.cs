@@ -15,6 +15,16 @@ namespace Palisades.Converters
     {
         private static readonly ConcurrentDictionary<string, BitmapSource> _cache = new(StringComparer.OrdinalIgnoreCase);
 
+        // Bounded: unbounded growth here was a real RAM leak (one frozen bitmap per
+        // distinct path/size ever displayed, kept for the process lifetime).
+        private const int MaxCacheEntries = 800;
+
+        private static void StoreInCache(string key, BitmapSource source)
+        {
+            if (_cache.Count >= MaxCacheEntries) _cache.Clear();
+            _cache[key] = source;
+        }
+
         private static readonly ConcurrentDictionary<int, BitmapSource> _arrowCache = new();
 
         public bool ShowArrow { get; set; } = true;
@@ -49,7 +59,7 @@ namespace Palisades.Converters
                         if (baseSource != null)
                         {
                             baseSource.Freeze();
-                            _cache[cacheKeyRb] = baseSource;
+                            StoreInCache(cacheKeyRb, baseSource);
                             return baseSource;
                         }
                     }
@@ -101,6 +111,7 @@ namespace Palisades.Converters
 
                 IntPtr hIcon = IntPtr.Zero;
                 iml.GetIcon(baseIconIndex, ILD_TRANSPARENT, ref hIcon);
+                if (iml != null && Marshal.IsComObject(iml)) Marshal.ReleaseComObject(iml);
 
                 if (hIcon == IntPtr.Zero)
                     return null;
@@ -120,7 +131,7 @@ namespace Palisades.Converters
                 }
 
                 finalSource.Freeze();
-                _cache[cacheKey] = finalSource;
+                StoreInCache(cacheKey, finalSource);
                 return finalSource;
             }
             catch { }

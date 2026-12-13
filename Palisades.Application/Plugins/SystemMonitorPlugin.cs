@@ -174,6 +174,7 @@ namespace Palisades.Plugins
 
         private void SystemMonitorView_Loaded(object sender, RoutedEventArgs e)
         {
+            _timer?.Stop();
             _timer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(_refreshInterval)
