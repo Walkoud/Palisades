@@ -294,8 +294,12 @@ namespace Palisades.ViewModels
             _clockTimer.Tick += (_, _) =>
             {
                 var now = DateTime.Now;
-                ClockText = now.ToString("HH:mm");
-                DateText = now.ToString("ddd d MMM");
+                // Only push changes: re-setting identical text every second still
+                // invalidated bindings 60x per minute for nothing.
+                string t = now.ToString("HH:mm");
+                if (!string.Equals(t, ClockText, StringComparison.Ordinal)) ClockText = t;
+                string d = now.ToString("ddd d MMM");
+                if (!string.Equals(d, DateText, StringComparison.Ordinal)) DateText = d;
             };
 
             _posTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };

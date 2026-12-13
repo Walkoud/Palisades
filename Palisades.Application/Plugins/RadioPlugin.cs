@@ -1155,7 +1155,7 @@ namespace Palisades.Plugins
                     bmp.Freeze();
                 }
                 catch { bmp = null; }
-                if (bmp != null) Cache[url] = bmp; // échec non mis en cache -> retry possible
+                if (bmp != null) { if (Cache.Count > 200) Cache.Clear(); Cache[url] = bmp; } // échec non mis en cache -> retry possible
                 if (bmp != null)
                     target.Dispatcher.InvokeAsync(() =>
                     {

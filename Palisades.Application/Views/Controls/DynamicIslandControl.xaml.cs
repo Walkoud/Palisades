@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -152,45 +152,29 @@ namespace Palisades.Views.Controls
             _hoverOpenTimer.Tick += (_, _) =>
             {
                 _hoverOpenTimer.Stop();
-                var svc = DynamicIslandService.Instance;
-                bool flap = HoverFlapGuard();
-                HLog($"OPEN-TICK hover={svc.ExpandOnHover} over={_hoverInside} state={IslandVm.State} drag={_dragging} armed={_dragArmed} anim={_animating} alt={IsAltHeld()} flapOk={flap}");
-                if (!flap) return;
-                // Seulement depuis l'Ã©tat repliÃ©, jamais en drag/anim/ALT : pas de boucle.
-                // _hoverInside (sonde gÃ©o) et non IsMouseOver : sur l'overlay
-                // click-through, IsMouseOver se pÃ©rime dÃ¨s que la gÃ©o bouge.
-                if (svc.ExpandOnHover
-                    && _hoverInside && IslandVm.State == IslandState.Compact
-                    && !_dragging && !_dragArmed && !_animating && !IsAltHeld())
-                {
-                    _hoverOpened = true;
-                    IslandVm.State = IslandState.Expanded;
-                }
+                _openPending = false;
+                DoHoverOpen(IslandVm.IsClosing);
             };
             _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
             _hoverCloseTimer.Tick += (_, _) =>
             {
                 _hoverCloseTimer.Stop();
-                bool flap = HoverFlapGuard();
-                HLog($"CLOSE-TICK hoverOpened={_hoverOpened} over={_hoverInside} state={IslandVm.State} anim={_animating} flapOk={flap}");
-                if (!flap) return;
-                if (_hoverOpened && !_hoverInside && IslandVm.State == IslandState.Expanded && !_animating)
-                {
-                    // _hoverOpened RESTE true (= pilotage survol) : si la souris
-                    // revient pendant la fermeture, FinishClose rouvre.
-                    IslandVm.State = IslandState.Compact;
-                }
+                _hoverCloseTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(100, DynamicIslandService.Instance.HoverCloseDelayMs));
+                DoHoverClose();
             };
-
-            // Sondage : l'Ã©tat de survol est rÃ©Ã©valuÃ© pÃ©riodiquement sur la
-            // position live (avec hystÃ©rÃ©sis), pas sur les events de bordure
-            // qui sont faussÃ©s dÃ¨s que les bornes bougent (resize, shift, anim).
-            _hoverPoll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _hoverPoll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
             _hoverPoll.Tick += (_, _) => HoverPollTick();
             if (DynamicIslandService.Instance.Enabled) _hoverPoll.Start();
         }
 
         private bool _hoverInside;
+        private bool _openPending;
+        private bool _closePending;
+        private DateTime _closeDueAt = DateTime.MinValue;
+        private Point _lastPollMouse;
+        private bool _hasLastPollMouse;
+        private bool _blockedLogged;
+        private DateTime _retryOpenUntil = DateTime.MinValue;
 
         /// <summary>True pendant un drag de la barre : gèle l'ouverture/fermeture
         /// par survol (sinon l'îlot se rouvre/ferme pendant qu'on le déplace).</summary>
@@ -198,6 +182,56 @@ namespace Palisades.Views.Controls
 
         /// <summary>Présence souris évaluée sur géométrie live + hystérésis 8px :
         /// les bornes qui bougent sous un curseur fixe ne génèrent aucun flip.</summary>
+        /// <summary>Mouse-hook entry (see DesktopOverlayWindow.LowLevelMouseProc):
+        /// poll timers in this background process are subject to OS timer
+        /// coalescing, hook move messages are not. Queues the same entry logic
+        /// as the poll transition at Input priority; poll remains the fallback
+        /// and still owns exit/occlusion handling.</summary>
+        public void NotifyHookEnter()
+        {
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        if (!DynamicIslandService.Instance.Enabled) return;
+                        if (IslandVm.State != IslandState.Compact) return;
+                        _hoverInside = true;
+                        _retryOpenUntil = DateTime.UtcNow.AddMilliseconds(600);
+                        HLog("HOOK-ENTER");
+                        TryStartOpen();
+                    }
+                    catch { }
+                }), System.Windows.Threading.DispatcherPriority.Input);
+            }
+            catch { }
+        }
+
+        private static bool SegmentIntersectsRect(Point a, Point b, double x, double y, double w, double h)
+        {
+            // Liang-Barsky clip of segment [a,b] against the rect.
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double t0 = 0, t1 = 1;
+            if (Math.Abs(dx) < 1e-9) { if (a.X < x || a.X > x + w) return false; }
+            else
+            {
+                double ta = (x - a.X) / dx, tb = (x + w - a.X) / dx;
+                if (ta > tb) (ta, tb) = (tb, ta);
+                t0 = Math.Max(t0, ta); t1 = Math.Min(t1, tb);
+                if (t0 > t1) return false;
+            }
+            if (Math.Abs(dy) < 1e-9) { if (a.Y < y || a.Y > y + h) return false; }
+            else
+            {
+                double ta = (y - a.Y) / dy, tb = (y + h - a.Y) / dy;
+                if (ta > tb) (ta, tb) = (tb, ta);
+                t0 = Math.Max(t0, ta); t1 = Math.Min(t1, tb);
+                if (t0 > t1) return false;
+            }
+            return true;
+        }
+
         private void HoverPollTick()
         {
             try
@@ -205,6 +239,11 @@ namespace Palisades.Views.Controls
                 if (!DynamicIslandService.Instance.Enabled) return;
                 if (Visibility != Visibility.Visible) return;
                 if (SuppressHover) return;
+                // Suspended (fullscreen auto-pause) / host window hidden: the
+                // poll used to keep doing PointToScreen on an invisible window.
+                var hostWin = Window.GetWindow(this);
+                if (hostWin == null || !hostWin.IsVisible) return;
+                if (hostWin is DesktopOverlayWindow dov && dov.IsSuspended) return;
                 if (_pillMenuOpen) return;
                 if (_dragging || _dragArmed) return;
                 double w = ActualWidth, h = ActualHeight;
@@ -230,6 +269,14 @@ namespace Palisades.Views.Controls
                     && my >= origin.Y && my <= origin.Y + h;
                 bool outside = mx < origin.X - 8 || mx > origin.X + w + 8
                     || my < origin.Y - 8 || my > origin.Y + h + 8;
+                // Fast flicks cross the 44px pill entirely between two polls:
+                // no tick ever samples the cursor inside and the hover is
+                // simply missed. A segment crossing counts as an entry (the
+                // open tick re-checks live state anyway).
+                bool crossed = _hasLastPollMouse
+                    && SegmentIntersectsRect(_lastPollMouse, new Point(mx, my), origin.X, origin.Y, w, h);
+                _lastPollMouse = new Point(mx, my);
+                _hasLastPollMouse = true;
                 // Occultation : une vraie fenÃªtre par-dessus avec curseur fixe ne
                 // gÃ©nÃ¨re ni event ni changement gÃ©o -> sans ce test l'Ã®lot reste
                 // ouvert sous l'app ("se ferme plus") ou ne s'ouvre pas au
@@ -239,14 +286,31 @@ namespace Palisades.Views.Controls
                 {
                     try { blocked = IsOccludedByForeignWindow(mp.X, mp.Y); } catch { blocked = false; }
                 }
-                string geo = $"rect=({origin.X:0},{origin.Y:0},{w:0}x{h:0}) mouse=({mx:0},{my:0}) occ={blocked} shift={RootShift.Y:0} panelH={ExpandedPanel.ActualHeight:0}";
-                if (inside && !blocked)
+                if (inside && blocked && !_blockedLogged)
+                {
+                    _blockedLogged = true;
+                    HLog($"HOVER-BLOCKED mouse=({mx:0},{my:0})");
+                }
+                else if (!blocked) _blockedLogged = false;
+                // Lazy: formatting this every 120ms tick was pure waste; it is
+                // only consumed by the HOVER-IN/OUT log lines below.
+                string Geo() => $"rect=({origin.X:0},{origin.Y:0},{w:0}x{h:0}) mouse=({mx:0},{my:0}) occ={blocked} shift={RootShift.Y:0} panelH={ExpandedPanel.ActualHeight:0}";
+                if ((inside || crossed) && !blocked)
                 {
                     if (!_hoverInside)
                     {
                         _hoverInside = true;
-                        HLog($"HOVER-IN state={IslandVm.State} anim={_animating} {geo}");
+                        HLog($"HOVER-IN state={IslandVm.State} anim={_animating} synth={crossed && !inside} {Geo()}");
                         _hoverCloseTimer.Stop();
+                        _closePending = false;
+                        TryStartOpen();
+                        // If the entry landed during the previous animation's tail,
+                        // the _animating gate above drops the open: arm a short
+                        // retry window instead of missing the hover entirely.
+                        _retryOpenUntil = DateTime.UtcNow.AddMilliseconds(600);
+                    }
+                    else if (!_openPending && IslandVm.State == IslandState.Compact && DateTime.UtcNow < _retryOpenUntil)
+                    {
                         TryStartOpen();
                     }
                 }
@@ -255,14 +319,78 @@ namespace Palisades.Views.Controls
                     if (_hoverInside)
                     {
                         _hoverInside = false;
-                        HLog($"HOVER-OUT hoverOpened={_hoverOpened} state={IslandVm.State} anim={_animating} {geo}");
+                        HLog($"HOVER-OUT hoverOpened={_hoverOpened} state={IslandVm.State} anim={_animating} {Geo()}");
                         _hoverOpenTimer.Stop();
+                        _openPending = false;
                         TryStartClose();
                     }
                 }
+                if (_closePending && !_hoverInside && DateTime.UtcNow >= _closeDueAt)
+                    DoHoverClose();
+
                 // Bande morte 0-8px non occultÃ©e : garde l'Ã©tat (pas de flip sur micro-jitter)
             }
             catch { }
+        }
+
+        private void DoHoverClose()
+        {
+            bool flap = HoverFlapGuard();
+            HLog($"CLOSE-TICK hoverOpened={_hoverOpened} over={_hoverInside} state={IslandVm.State} anim={_animating} flapOk={flap}");
+            if (!flap)
+            {
+                // Flap-guard calm: retry at expiry instead of dropping the close
+                // (dropping it here left the island stuck open after spam).
+                _closePending = true;
+                _closeDueAt = _hoverCalmUntil.AddMilliseconds(50);
+                try
+                {
+                    double waitMs = Math.Clamp((_hoverCalmUntil - DateTime.UtcNow).TotalMilliseconds + 50, 200, 10500);
+                    _hoverCloseTimer.Interval = TimeSpan.FromMilliseconds(waitMs);
+                    _hoverCloseTimer.Start();
+                }
+                catch { }
+                return;
+            }
+            if (_hoverOpened && !_hoverInside && IslandVm.State == IslandState.Expanded && !_animating)
+            {
+                _closePending = false;
+                IslandVm.State = IslandState.Compact;
+            }
+            // else: mouse back inside (pending cleared at HOVER-IN) or still
+            // animating - the poll re-checks the due close every tick.
+        }
+
+        private void DoHoverOpen(bool interruptClose)
+        {
+            var svc = DynamicIslandService.Instance;
+            bool flap = HoverFlapGuard();
+            HLog($"OPEN-TICK hover={svc.ExpandOnHover} over={_hoverInside} state={IslandVm.State} drag={_dragging} armed={_dragArmed} anim={_animating} alt={IsAltHeld()} flapOk={flap}");
+            if (!flap)
+            {
+                // Retry at calm expiry instead of dropping the open; the poll
+                // retry window (600ms) is far shorter than the calm (10s).
+                _openPending = true;
+                try
+                {
+                    double waitMs = Math.Clamp((_hoverCalmUntil - DateTime.UtcNow).TotalMilliseconds + 50, 200, 10500);
+                    _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(waitMs);
+                    _hoverOpenTimer.Start();
+                }
+                catch { }
+                return;
+            }
+            // Seulement depuis l'etat replie, jamais en drag/ALT : pas de boucle.
+            // interruptClose: re-hover during the closing fold reopens at once
+            // instead of waiting for the fold to finish (PlayOpenAnim resets
+            // the close transforms/clip).
+            if (svc.ExpandOnHover
+                && _hoverInside && IslandVm.State == IslandState.Compact
+                && !_dragging && !_dragArmed && (!_animating || interruptClose) && !IsAltHeld())
+            {
+                _hoverOpened = true;
+                IslandVm.State = IslandState.Expanded;
+            }
         }
 
         private void TryStartOpen()
@@ -270,12 +398,26 @@ namespace Palisades.Views.Controls
             try
             {
                 var svc = DynamicIslandService.Instance;
-                if (svc.ExpandOnHover
+                bool interruptClose = IslandVm.IsClosing;
+                if (svc.ExpandOnHover && !_openPending
                     && IslandVm.State == IslandState.Compact
-                    && !_dragging && !_dragArmed && !_animating && !IsAltHeld())
+                    && !_dragging && !_dragArmed && (!_animating || interruptClose) && !IsAltHeld())
                 {
                     HLog($"TIMER-OPEN start ({svc.HoverOpenDelayMs}ms)");
-                    _hoverOpenTimer.Start();
+                    _openPending = true;
+                    if (svc.HoverOpenDelayMs <= 0)
+                    {
+                        // A zero-interval DispatcherTimer is at the mercy of OS
+                        // timer coalescing for background windows (measured
+                        // 271-878ms delays on a 0ms timer). Open synchronously.
+                        _openPending = false;
+                        DoHoverOpen(interruptClose);
+                    }
+                    else
+                    {
+                        _hoverOpenTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, svc.HoverOpenDelayMs));
+                        _hoverOpenTimer.Start();
+                    }
                 }
             }
             catch { }
@@ -285,8 +427,11 @@ namespace Palisades.Views.Controls
         {
             try
             {
-                if (_hoverOpened && IslandVm.State == IslandState.Expanded && !_animating)
+                if (_hoverOpened && IslandVm.State == IslandState.Expanded)
                 {
+                    _hoverCloseTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(100, DynamicIslandService.Instance.HoverCloseDelayMs));
+                    _closePending = true;
+                    _closeDueAt = DateTime.UtcNow.AddMilliseconds(Math.Max(100, DynamicIslandService.Instance.HoverCloseDelayMs));
                     HLog($"TIMER-CLOSE start ({DynamicIslandService.Instance.HoverCloseDelayMs}ms)");
                     _hoverCloseTimer.Start();
                 }
@@ -302,6 +447,9 @@ namespace Palisades.Views.Controls
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindow")]
+        private static extern IntPtr GetWindowNative(IntPtr hWnd, uint uCmd);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -337,7 +485,7 @@ namespace Palisades.Views.Controls
 
         /// <summary>True si une fenÃªtre d'un AUTRE processus recouvre le point
         /// (pixels Ã©cran). Nos propres fenÃªtres/popups = dedans.</summary>
-        private static bool IsOccludedByForeignWindow(int x, int y)
+        private bool IsOccludedByForeignWindow(int x, int y)
         {
             try
             {
@@ -349,15 +497,36 @@ namespace Palisades.Views.Controls
                 try
                 {
                     using var me = System.Diagnostics.Process.GetCurrentProcess();
-                    return pid != (uint)me.Id;
+                    if (pid == (uint)me.Id) return false;
                 }
                 catch { return true; }
+                // Foreign window at the point: occluding only if it sits ABOVE
+                // us in z-order. WindowFromPoint also returns windows BELOW us
+                // (e.g. the taskbar under the pinned bar) wherever our pixels
+                // are transparent - the pill's rounded ends. Those cannot
+                // occlude us; treating them as blockers made corner hovers
+                // silently never open.
+                try
+                {
+                    if (PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource src && src.Handle != IntPtr.Zero && h != src.Handle)
+                    {
+                        IntPtr cur = src.Handle;
+                        for (int i = 0; i < 300; i++)
+                        {
+                            cur = GetWindowNative(cur, 2); // GW_HWNDNEXT
+                            if (cur == IntPtr.Zero) break;
+                            if (cur == h) return false; // h is below us
+                        }
+                    }
+                }
+                catch { }
+                return true;
             }
             catch { return true; }
         }
 
         // Coupe-circuit anti-boucle : rafale de bascules RAPPROCHÃ‰ES (< 500 ms
-        // d'intervalle) = events fantÃ´mes qui s'auto-entretiennent -> pause 10 s.
+        // d'intervalle) = events fantÃ´mes qui s'auto-entretiennent -> pause 3 s.
         // L'usage humain normal (rythme lent) ne dÃ©clenche jamais.
         private int _hoverStreak;
         private DateTime _hoverLastFlip = DateTime.MinValue;
@@ -365,21 +534,11 @@ namespace Palisades.Views.Controls
 
         /// <summary>Trace DIAG du survol : %LocalAppData%/Palisades/island_hover.log.
         /// Chaque dÃ©cision loggÃ©e avec ses gardes (pourquoi Ã§a ouvre / pas).</summary>
-        private static readonly string HoverLogPath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Palisades", "island_hover.log");
+        // Hover trace file handling lives in IslandDiag (gated, no per-call IO).
 
         private static void HLog(string msg)
         {
-            try
-            {
-                var f = new System.IO.FileInfo(HoverLogPath);
-                if (f.Exists && f.Length > 300 * 1024)
-                    f.Delete();
-                System.IO.File.AppendAllText(HoverLogPath,
-                    $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
-            }
-            catch { }
+            try { IslandDiag.Log(msg); } catch { }
         }
 
         private bool HoverFlapGuard()
@@ -394,9 +553,9 @@ namespace Palisades.Views.Controls
                 if (_hoverStreak >= 8)
                 {
                     _hoverStreak = 0;
-                    _hoverCalmUntil = now.AddSeconds(10);
-                    HLog("FLAP-GUARD automation paused 10s");
-                    try { App.Log("[Island] hover flap guard: automation paused 10s"); } catch { }
+                    _hoverCalmUntil = now.AddSeconds(3);
+                    HLog("FLAP-GUARD automation paused 3s");
+                    try { App.Log("[Island] hover flap guard: automation paused 3s"); } catch { }
                     return false;
                 }
                 return true;
@@ -860,6 +1019,7 @@ namespace Palisades.Views.Controls
         {
             try
             {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 var svc = DynamicIslandService.Instance;
                 bool up = EffectiveExpandUp;
                 _animating = true;
@@ -880,7 +1040,8 @@ namespace Palisades.Views.Controls
                     + IslandRoot.Padding.Left + IslandRoot.Padding.Right
                     + IslandRoot.BorderThickness.Left + IslandRoot.BorderThickness.Right;
                 ExpandedPanel.MaxWidth = Math.Max(180, IslandRoot.ActualWidth - chrome);
-                HLog($"OPEN-START up={up} bar={IsBarHost} expandMs={svc.ExpandDurationMs} fadeMs={svc.ExpandFadeMs} capW={ExpandedPanel.MaxWidth:0}");
+                double prepMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                HLog($"OPEN-START up={up} bar={IsBarHost} expandMs={svc.ExpandDurationMs} fadeMs={svc.ExpandFadeMs} capW={ExpandedPanel.MaxWidth:0} prepMs={prepMs:0}");
                 // Ombre constante pendant les anims : le on/off crÃ©ait un pop
                 // visible (mesurÃ© Ã  op=0.10 en pleine fermeture = 2e temps).
 
@@ -892,7 +1053,9 @@ namespace Palisades.Views.Controls
                 // descend d'abord puis remonte = elle "bouge".
                 if (up && !IsBarHost)
                 {
+                    long tLayout = System.Diagnostics.Stopwatch.GetTimestamp();
                     ExpandedPanel.UpdateLayout();
+                    HLog($"OPEN-LAYOUT ms={(System.Diagnostics.Stopwatch.GetTimestamp() - tLayout) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0}");
                     if (ExpandedPanel.ActualHeight <= 1)
                     {
                         // Contenu pas encore mesurÃ© : repli de sÃ©cu, le suivi
@@ -932,8 +1095,17 @@ namespace Palisades.Views.Controls
                 };
                 ExpandSlide.BeginAnimation(TranslateTransform.YProperty, slide);
 
-                var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(svc.ExpandFadeMs));
+                var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(svc.ExpandFadeMs)) { EasingFunction = EaseOut };
                 ExpandedPanel.BeginAnimation(OpacityProperty, fade);
+                // Diagnostic: OPEN-START -> first rendered frame (layout, bar-window
+                // resize and DWM composition all hide in this gap).
+                System.Windows.Media.CompositionTarget.Rendering += OpenFirstFrame;
+                void OpenFirstFrame(object? s, EventArgs e)
+                {
+                    System.Windows.Media.CompositionTarget.Rendering -= OpenFirstFrame;
+                    double ffMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    HLog($"OPEN-FIRSTFRAME gen={gen} ms={ffMs:0}");
+                }
             }
             catch (Exception ex)
             {
@@ -1181,6 +1353,8 @@ namespace Palisades.Views.Controls
         private void ToggleButton_Click(object sender, RoutedEventArgs e)
         {
             _hoverOpened = false;
+            _retryOpenUntil = DateTime.MinValue;
+            _openPending = false;
             _hoverOpenTimer.Stop();
             _hoverCloseTimer.Stop();
             HLog("TOGGLE-BTN manual (hover drive off)");

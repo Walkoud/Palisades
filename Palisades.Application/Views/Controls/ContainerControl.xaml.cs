@@ -20,6 +20,14 @@ namespace Palisades.Views.Controls
     public partial class ContainerControl : UserControl
     {
         private readonly ContainerViewModel _vm = null!;
+        // Stored VM-handler delegates so Unloaded can unsubscribe. Anonymous
+        // lambdas += on the long-lived VM rooted every dead ContainerControl
+        // (and its whole subtree) forever: each RebuildContainers leaked a copy.
+        private System.ComponentModel.PropertyChangedEventHandler? _vmCurtainChanged;
+        private System.ComponentModel.PropertyChangedEventHandler? _vmChanged;
+        private System.Collections.Specialized.NotifyCollectionChangedEventHandler? _vmShortcutsChanged;
+        private Action? _vmReDockHandler;
+        private bool _vmSubscribed;
         private Canvas? _parentCanvas;
         private bool _isDragging;
         private bool _snapEnabledForDrag = true;
@@ -240,7 +248,7 @@ namespace Palisades.Views.Controls
 
                 // Set curtain/normal layout visibility explicitly (not via binding)
                 UpdateCurtainModeVisibility();
-                viewModel.PropertyChanged += (_, e) =>
+                _vmCurtainChanged = (_, e) =>
                 {
                     if (e.PropertyName == nameof(ContainerViewModel.IsCurtainActive))
                     {
@@ -252,7 +260,7 @@ namespace Palisades.Views.Controls
                     }
                 };
 
-                viewModel.Shortcuts.CollectionChanged += (_, _) =>
+                _vmShortcutsChanged = (_, _) =>
                 {
                     _selectedShortcuts.RemoveWhere(s => !viewModel.Shortcuts.Contains(s));
                     foreach (var s in _vm.SelectedShortcuts.ToList())
@@ -260,7 +268,7 @@ namespace Palisades.Views.Controls
                             _vm.SelectedShortcuts.Remove(s);
                 };
 
-                viewModel.PropertyChanged += (_, e) =>
+                _vmChanged = (_, e) =>
                 {
                     if (e.PropertyName == nameof(ContainerViewModel.CurrentOpacity))
                         UpdateOpacity();
@@ -387,15 +395,47 @@ namespace Palisades.Views.Controls
                     }
                 };
 
-                viewModel.RequestCreateShortcut += OnRequestCreateShortcut;
-                viewModel.RequestDockCurtain += DockCurtainToScreenEdge;
-
                 Loaded += OnLoaded;
+                Unloaded += OnControlUnloaded;
+                SubscribeToViewModel();
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Error creating container control: {ex.Message}");
             }
+        }
+
+        private void SubscribeToViewModel()
+        {
+            if (_vmSubscribed || _vm == null) return;
+            _vmSubscribed = true;
+            if (_vmCurtainChanged != null) _vm.PropertyChanged += _vmCurtainChanged;
+            if (_vmShortcutsChanged != null) _vm.Shortcuts.CollectionChanged += _vmShortcutsChanged;
+            if (_vmChanged != null) _vm.PropertyChanged += _vmChanged;
+            _vm.RequestCreateShortcut += OnRequestCreateShortcut;
+            _vm.RequestDockCurtain += DockCurtainToScreenEdge;
+            _vmReDockHandler ??= () =>
+            {
+                if (_vm.IsCurtainMode)
+                    DockCurtainToScreenEdge();
+            };
+            _vm.RequestReDock += _vmReDockHandler;
+        }
+
+        private void OnControlUnloaded(object sender, RoutedEventArgs e)
+        {
+            try { _snapFlashTimer.Stop(); } catch { }
+            try { _searchIdleTimer?.Stop(); } catch { }
+            try { _autoLockTimer?.Stop(); } catch { }
+            try { _clickTimer?.Stop(); } catch { }
+            if (!_vmSubscribed || _vm == null) return;
+            _vmSubscribed = false;
+            if (_vmCurtainChanged != null) _vm.PropertyChanged -= _vmCurtainChanged;
+            if (_vmShortcutsChanged != null) _vm.Shortcuts.CollectionChanged -= _vmShortcutsChanged;
+            if (_vmChanged != null) _vm.PropertyChanged -= _vmChanged;
+            _vm.RequestCreateShortcut -= OnRequestCreateShortcut;
+            _vm.RequestDockCurtain -= DockCurtainToScreenEdge;
+            if (_vmReDockHandler != null) _vm.RequestReDock -= _vmReDockHandler;
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -447,12 +487,10 @@ namespace Palisades.Views.Controls
 
             // Chevron angle is data-bound (ChevronAngle); no manual init needed.
 
-            // Re-dock after close animation completes (fix position drift)
-            _vm.RequestReDock += () =>
-            {
-                if (_vm.IsCurtainMode)
-                    DockCurtainToScreenEdge();
-            };
+            // Re-subscribe after a reparent/Unloaded cycle. The handler itself lives
+            // in SubscribeToViewModel: += here accumulated one per Loaded (Loaded
+            // refires), rooting this control from the long-lived VM forever.
+            SubscribeToViewModel();
 
             // Android folder: capture the frosted-glass backdrop once laid out
             if (_vm.IsAndroidFolderContainer)

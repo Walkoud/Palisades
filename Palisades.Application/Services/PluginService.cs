@@ -187,7 +187,7 @@ namespace Palisades.Services
             {
                 var dict = _plugins.ToDictionary(p => p.Plugin.Id, p => p.IsEnabled);
                 var json = JsonConvert.SerializeObject(dict, Formatting.Indented);
-                File.WriteAllText(_pluginsConfigPath, json);
+                if (!AtomicFile.TryWriteAllText(_pluginsConfigPath, json)) App.Log("[PluginService] SaveSettings failed");
             }
             catch { }
         }
@@ -208,12 +208,20 @@ namespace Palisades.Services
             }
         }
 
+        private string? _lastSavedGadgetsJson;
+
         public void SaveGadgets(List<PluginGadgetItem> gadgets)
         {
             try
             {
                 var json = JsonConvert.SerializeObject(gadgets, Formatting.Indented);
-                File.WriteAllText(_gadgetsConfigPath, json);
+                // The 5s auto-save calls this constantly. When nothing changed,
+                // skip both the write AND the GadgetsChanged storm (full
+                // SyncGadgets re-sync of every wrapper on the UI thread) - that
+                // periodic burst randomly delayed hover/open timers.
+                if (string.Equals(json, _lastSavedGadgetsJson, StringComparison.Ordinal)) return;
+                if (!AtomicFile.TryWriteAllText(_gadgetsConfigPath, json)) App.Log("[PluginService] SaveGadgets failed");
+                _lastSavedGadgetsJson = json;
                 try { GadgetTypeDefaults.Instance.RememberFrom(gadgets); } catch { }
                 GadgetsChanged?.Invoke();
             }

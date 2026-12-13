@@ -49,7 +49,7 @@ namespace Palisades.Services
             try
             {
                 var json = JsonConvert.SerializeObject(_snapshots, Formatting.Indented);
-                File.WriteAllText(_savePath, json);
+                if (!AtomicFile.TryWriteAllText(_savePath, json)) App.Log("[SnapshotManager] Save failed");
             }
             catch { }
         }

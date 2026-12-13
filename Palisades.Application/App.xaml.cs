@@ -292,6 +292,10 @@ namespace Palisades
                 _backupTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
                 _backupTimer.Tick += (_, _) =>
                 {
+                    // Background thread: copying every *.json synchronously on
+                    // the UI thread every 5 min caused random hitches.
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
                     try
                     {
                         string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
@@ -307,6 +311,7 @@ namespace Palisades
                             File.Delete(old);
                     }
                     catch { }
+                    });
                 };
                 _backupTimer.Start();
             }
@@ -888,6 +893,7 @@ namespace Palisades
                 if (_suspended) return;
                 _suspended = true;
                 try { ContainerManager.Instance.Save(); } catch { }
+                try { DynamicIslandService.Instance.FlushSave(); } catch { }
                 try { _arcticWindow?.Close(); } catch { }
                 _arcticWindow = null;
                 try { _overlayWindow?.SetSuspended(true); } catch { }
@@ -1057,6 +1063,7 @@ namespace Palisades
             catch { }
             AutoSortManager.Instance.Stop();
             try { ContainerManager.Instance.Save(); } catch { }
+            try { DynamicIslandService.Instance.FlushSave(); } catch { }
             try { DesktopService.ShowDesktopIcons(); } catch { }
             try { _trayService?.Dispose(); } catch { }
             try
@@ -1212,31 +1219,42 @@ namespace Palisades
             catch { }
         }
 
+        private static readonly object _logLock = new();
+        private static int _logWriteCount;
+
+        private static void AppendLog(string text)
+        {
+            lock (_logLock)
+            {
+                try
+                {
+                    string logPath = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Palisades", "debug.log");
+                    Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+                    // Bounded: debug.log used to grow forever (one append per event,
+                    // including per-tick island/settings logs). Rotate occasionally.
+                    if (++_logWriteCount % 100 == 0)
+                    {
+                        var f = new FileInfo(logPath);
+                        if (f.Exists && f.Length > 8 * 1024 * 1024)
+                            File.Move(logPath, logPath + ".old", true);
+                    }
+                    File.AppendAllText(logPath, text);
+                }
+                catch { }
+            }
+        }
+
         public static void Log(string message)
         {
-            try
-            {
-                string logPath = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Palisades", "debug.log");
-                Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
-            }
-            catch { }
+            AppendLog($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}" + Environment.NewLine);
         }
 
         public static void Log(Exception ex, string context = "")
         {
-            try
-            {
-                string logPath = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Palisades", "debug.log");
-                Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-                string prefix = string.IsNullOrEmpty(context) ? "" : $"[{context}] ";
-                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] ERROR: {prefix}{ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}\n\n");
-            }
-            catch { }
+            string prefix = string.IsNullOrEmpty(context) ? "" : $"[{context}] ";
+            AppendLog($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] ERROR: {prefix}{ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}{Environment.NewLine}{Environment.NewLine}");
         }
     }
 }

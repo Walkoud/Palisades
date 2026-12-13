@@ -142,7 +142,7 @@ namespace Palisades.Services
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Palisades");
                 Directory.CreateDirectory(appData);
                 string configFile = Path.Combine(appData, "language.json");
-                File.WriteAllText(configFile, JsonConvert.SerializeObject(new { Language = culture }));
+                AtomicFile.TryWriteAllText(configFile, JsonConvert.SerializeObject(new { Language = culture }));
             }
             catch { }
         }

@@ -1,4 +1,4 @@
-﻿{
+{
   "MainWindow_Title": "Palisades",
 
   "Toolbar_Home": "\uD83C\uDFE0 Accueil",
@@ -573,6 +573,9 @@
   "Db_Sync": "Synchro",
   "Db_DefaultOptions": "Options par Défaut",
   "Db_SaveDefaults": "Sauvegarder Défauts",
+  "Db_CopyPropertiesFrom": "Copier les propriétés de",
+  "Db_CopyProperties": "Copier les propriétés",
+  "Dialog_CopyContainerProperties": "Copier les propriétés de {0} vers {1} ?",
   "Db_AutoSortNew": "Tri automatique des nouveaux",
   "Db_ShowShortcutArrows": "Flèches de raccourci (bureau)",
   "Db_ShowResizeHandle": "Poignée de redimensionnement",
@@ -735,6 +738,8 @@
   "DesktopCtx_MoreShellOptions": "Menu du bureau…",
   "Db_AutoSnapshot": "Snapshots automatiques au changement d'écran",
   "Db_AutoSnapshotTip": "Désactivé = aucun snapshot auto (capture manuelle toujours dispo)",
+  "Db_SnapshotsManual": "Snapshots manuels",
+  "Db_SnapshotsAuto": "Snapshots automatiques",
   "Db_DiscordLargeImage": "Clé d'image principale",
   "Db_DiscordSmallImage": "Clé de petite image (vide = aucune)",
   "Db_DiscordAdvanced": "Paramètres avancés",

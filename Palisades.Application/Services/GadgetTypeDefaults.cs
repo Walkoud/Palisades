@@ -44,7 +44,7 @@ namespace Palisades.Services
 
         public void Save()
         {
-            try { File.WriteAllText(_path, JsonConvert.SerializeObject(_map, Formatting.Indented)); }
+            try { if (!AtomicFile.TryWriteAllText(_path, JsonConvert.SerializeObject(_map, Formatting.Indented))) App.Log("[GadgetTypeDefaults] Save failed"); }
             catch { }
         }
 

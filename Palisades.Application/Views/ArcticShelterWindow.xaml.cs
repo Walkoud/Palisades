@@ -25,6 +25,15 @@ namespace Palisades.Views
             DataContext = _viewModel;
             InitializeComponent();
 
+            // Group snapshots by Type. The view must be built in code: assigning
+            // a CollectionViewSource directly to ItemsSource in XAML throws
+            // ("property Set ItemsSource threw an exception") - ItemsSource
+            // needs the .View. Group order follows first encounter, and the VM
+            // pre-sorts Manual before Auto.
+            var snapshotsByType = new System.Windows.Data.CollectionViewSource { Source = _viewModel.Snapshots };
+            snapshotsByType.GroupDescriptions.Add(new System.Windows.Data.PropertyGroupDescription("Type"));
+            SnapshotsList.ItemsSource = snapshotsByType.View;
+
             _viewModel.Containers.CollectionChanged += (_, _) => { };
             _viewModel.ThemeChanged += OnThemeChanged;
             _viewModel.DefaultsImported += OnDefaultsImported;
@@ -547,6 +556,8 @@ namespace Palisades.Views
 
         private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
         {
+          try
+          {
             UpdateStatusText.Text = TranslationService.Instance["Db_Updates_Checking"];
             UpdateStatusIcon.Text = "";
             DownloadUpdateBtn.Visibility = Visibility.Collapsed;
@@ -572,6 +583,12 @@ namespace Palisades.Views
                 UpdateStatusIcon.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
                 DownloadUpdateBtn.Visibility = Visibility.Visible;
             }
+          }
+          catch (Exception ex)
+          {
+            App.Log(ex, "CheckUpdate_Click");
+            try { UpdateStatusText.Text = TranslationService.Instance["Db_Updates_Failed"]; } catch { }
+          }
         }
 
         private void DownloadUpdate_Click(object sender, RoutedEventArgs e)

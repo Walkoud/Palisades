@@ -182,7 +182,7 @@ namespace Palisades.Services
             try
             {
                 var json = JsonConvert.SerializeObject(_settings, Formatting.Indented);
-                File.WriteAllText(_settingsPath, json);
+                if (!AtomicFile.TryWriteAllText(_settingsPath, json)) App.Log("[ThemeService] Save failed");
             }
             catch { }
         }

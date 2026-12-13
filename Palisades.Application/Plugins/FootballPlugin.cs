@@ -850,6 +850,7 @@ namespace Palisades.Plugins
                         bmp.EndInit();
                         bmp.Freeze();
                     }
+                    if (_crestCache.Count > 300) _crestCache.Clear();
                     _crestCache[url] = bmp;
                     try { img.Dispatcher.BeginInvoke(new Action(() => { img.Source = bmp; })); } catch { }
                 }

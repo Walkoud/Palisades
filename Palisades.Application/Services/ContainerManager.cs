@@ -355,12 +355,16 @@ namespace Palisades.Services
             catch { return new List<NoteItem>(); }
         }
 
+        private string? _lastSavedNotesJson;
+
         public void SaveNotes(List<NoteItem> notes)
         {
             try
             {
                 var json = JsonConvert.SerializeObject(notes, Formatting.Indented);
+                if (string.Equals(json, _lastSavedNotesJson, StringComparison.Ordinal)) return;
                 WriteJsonAtomic(_notesPath, json, "notes");
+                _lastSavedNotesJson = json;
             }
             catch { }
         }
