@@ -46,7 +46,15 @@ namespace Palisades.ViewModels
         public ContainerViewModel? SelectedContainer
         {
             get => _selectedContainer;
-            set { _selectedContainer = value; OnPropertyChanged(); }
+            set { _selectedContainer = value; OnPropertyChanged(); System.Windows.Input.CommandManager.InvalidateRequerySuggested(); }
+        }
+
+        private ContainerViewModel? _copySourceContainer;
+        /// <summary>Source container for "copy properties from" (distinct from the edit target).</summary>
+        public ContainerViewModel? CopySourceContainer
+        {
+            get => _copySourceContainer;
+            set { _copySourceContainer = value; OnPropertyChanged(); System.Windows.Input.CommandManager.InvalidateRequerySuggested(); }
         }
 
         public bool AutoHideEnabled
@@ -2090,6 +2098,7 @@ namespace Palisades.ViewModels
         // New feature commands
         public ICommand SyncAllFolderPortalsCommand { get; }
         public ICommand ApplyOptionsToAllCommand { get; }
+        public ICommand CopyPropertiesFromCommand { get; }
         public ICommand ExportConfigCommand { get; }
         public ICommand ImportConfigCommand { get; }
         public ICommand HardResetCommand { get; }
@@ -2210,6 +2219,44 @@ namespace Palisades.ViewModels
         public void ShowContainerWindow(ContainerViewModel vm)
         {
             RequestShowContainer?.Invoke(vm);
+        }
+
+        /// <summary>Copies every appearance/behavior property from one container
+        /// model to another via a JSON clone and reflection, so new model fields
+        /// are included automatically. Identity, geometry, shortcuts, watch-folder
+        /// target, per-resolution positions and password state stay with the target.</summary>
+        private static void CopyContainerModelProperties(Palisades.Models.ContainerModel src, Palisades.Models.ContainerModel dst)
+        {
+            var clone = Newtonsoft.Json.JsonConvert.DeserializeObject<Palisades.Models.ContainerModel>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(src));
+            if (clone == null) return;
+            var excluded = new System.Collections.Generic.HashSet<string>
+            {
+                nameof(Palisades.Models.ContainerModel.Identifier),
+                nameof(Palisades.Models.ContainerModel.Name),
+                nameof(Palisades.Models.ContainerModel.X),
+                nameof(Palisades.Models.ContainerModel.Y),
+                nameof(Palisades.Models.ContainerModel.Width),
+                nameof(Palisades.Models.ContainerModel.Height),
+                nameof(Palisades.Models.ContainerModel.SortOrder),
+                nameof(Palisades.Models.ContainerModel.Shortcuts),
+                nameof(Palisades.Models.ContainerModel.FolderPortalPath),
+                nameof(Palisades.Models.ContainerModel.ResolutionPositions),
+                nameof(Palisades.Models.ContainerModel.PasswordHash),
+                nameof(Palisades.Models.ContainerModel.EncryptedShortcuts),
+                nameof(Palisades.Models.ContainerModel.IsPasswordLocked),
+                nameof(Palisades.Models.ContainerModel.IsVisible),
+                nameof(Palisades.Models.ContainerModel.IsExpanded),
+                nameof(Palisades.Models.ContainerModel.IsAndroidFolderContainer),
+                nameof(Palisades.Models.ContainerModel.IsSvgButtonContainer),
+                nameof(Palisades.Models.ContainerModel.AutoSortTargetIdentifier),
+                nameof(Palisades.Models.ContainerModel.DiscordClientId),
+            };
+            foreach (var prop in typeof(Palisades.Models.ContainerModel).GetProperties())
+            {
+                if (!prop.CanWrite || excluded.Contains(prop.Name)) continue;
+                prop.SetValue(dst, prop.GetValue(clone));
+            }
         }
 
         public MainViewModel()
@@ -2542,39 +2589,31 @@ namespace Palisades.ViewModels
                 foreach (var c in Containers)
                 {
                     if (!useDefaults && c == src) continue;
-                    c.IdleOpacityPercent = src.IdleOpacityPercent;
-                    c.ActiveOpacityPercent = src.ActiveOpacityPercent;
-                    c.AutoHide = src.AutoHide;
-                    c.AutoHideDelayMs = src.AutoHideDelayMs;
-                    c.ShowTitle = src.ShowTitle;
-                    c.ShowBorder = src.ShowBorder;
-                    c.ShowCounter = src.ShowCounter;
-                    c.RoundedCornersEnabled = src.RoundedCornersEnabled;
-                    c.CornerRadius = src.CornerRadius;
-                    c.TitleFontFamily = src.TitleFontFamily;
-                    c.TitleFontSize = src.TitleFontSize;
-                    c.TitleAlignment = src.TitleAlignment;
-                    c.HeaderColor = src.HeaderColor;
-                    c.BodyColor = src.BodyColor;
-                    c.TitleColor = src.TitleColor;
-                    c.LabelsColor = src.LabelsColor;
-                    c.OpenOnDoubleClick = src.OpenOnDoubleClick;
-                    c.UseShellContextMenu = src.UseShellContextMenu;
-                    c.TwoLineShortcuts = src.TwoLineShortcuts;
-                    c.FilterEnabled = src.FilterEnabled;
-                    c.ShowShortcutArrow = src.ShowShortcutArrow;
-                    c.ShowRecycleBin = src.ShowRecycleBin;
-                    c.HeaderIconSize = src.HeaderIconSize;
-                    c.PrivateBoxAutoLockSeconds = src.PrivateBoxAutoLockSeconds;
-                    if (!string.IsNullOrEmpty(src.FilterType))
-                        c.FilterType = src.FilterType;
-                    if (!string.IsNullOrEmpty(src.FilterPattern))
-                        c.FilterPattern = src.FilterPattern;
+                    CopyContainerModelProperties(src.Model, c.Model);
                     c.Save();
+                    c.RefreshAllBindings();
                 }
 
                 ContainerManager.Instance.SaveDefaults(DefaultModel);
             });
+
+            CopyPropertiesFromCommand = new RelayCommand(() =>
+            {
+                var src = CopySourceContainer;
+                var target = SelectedContainer;
+                if (src == null || target == null || src == target) return;
+
+                var t = TranslationService.Instance;
+                var result = MessageBox.Show(
+                    string.Format(t["Dialog_CopyContainerProperties"], src.Name, target.Name),
+                    t["Dialog_Confirmation"], MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (result != MessageBoxResult.Yes) return;
+
+                // Full model-level copy (see CopyContainerModelProperties).
+                CopyContainerModelProperties(src.Model, target.Model);
+                target.Save();
+                target.RefreshAllBindings();
+            }, () => SelectedContainer != null && CopySourceContainer != null && CopySourceContainer != SelectedContainer);
 
             ExportConfigCommand = new RelayCommand(() =>
             {
