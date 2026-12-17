@@ -13,6 +13,23 @@
 - Gadgets redesignés : horloge FR, sysmon EN, post-it jaune, Now Playing avec pochette SMTC + barre taskbar, football avec crests ESPN, favoris radio persistés, portails dossier vivants.
 - Icônes raccourcis en haute résolution : IShellItemImageFactory 256px (résolution .lnk vers la cible), downscale 128px, fallback SHGetFileInfo.
 
+### Fidélité visuelle containers vs XAML d'origine (2026-12-13)
+- Police : chargement de Segoe UI (+ Semibold) depuis C:\Windows\Fonts au démarrage (egui utilisait sa police par défaut, d'où un rendu qui ne ressemblait pas au WPF).
+- Dégradés : nouveau `gradient_rounded_rect` (maillage en éventail, coins arrondis, angle du modèle respecté) à la place des bandes de rectangles verticaux/horizontaux qui produisaient du banding.
+- Géométrie : coque en retrait de 7 px comme le Grid Margin="7" de ContainerControl.xaml ; contenu, header, poignée de resize et calcul de colonnes alignés sur cette coque.
+- Header : suppression du trait de séparation inventé sous la barre de titre ; survol = #303030 comme le DataTrigger WPF ; icônes de header à HeaderIconSize (13 px) au lieu de 1,5×.
+- Titre : FontSize = TitleFontSize du modèle (14,7 px) au lieu de ×1,3.
+- Cellules d'icônes : Border Margin=4 Padding=4,2, hover #25FFFFFF rayon 6, icône Grid Margin=4,2,4,4, libellé Segoe UI 10 px centré sur la largeur de l'icône (ellipsis / 2 lignes).
+
+### Bureau transparent + fenêtres sans chrome Windows (2026-12-13)
+- **Voile gris supprimé** : `eframe::App::clear_color` renvoie désormais `[0,0,0,0]`. eframe effaçait chaque fenêtre avec `rgba(12,12,12,180)` — c'était le gris opaque par-dessus tout le bureau.
+- **Overlay = calque de bureau** : `enforce_desktop_window()` (dwm.rs) retire WS_CAPTION / WS_THICKFRAME / WS_SYSMENU / MINBOX / MAXBOX, force WS_POPUP, ajoute WS_EX_TOOLWINDOW + WS_EX_NOACTIVATE et retire WS_EX_APPWINDOW. Résultat vérifié par EnumWindows : `style=0x96000000 ex=0x8000090`, rect 0,0 2560x1440 (plus de bordures à -8 px), absent de la barre des tâches et d'Alt+Tab, non activable.
+- Styles réaffirmés à chaque tick de 500 ms : winit réécrit les styles de fenêtre à chaque changement d'état.
+- **Île et barre Now Playing** : `enforce_tool_window()` → même traitement (vérifié : `ex=0x8000098`).
+- **Dashboard** : fenêtre sans décoration avec barre de titre maison de 48 px (marque accent, « Palisades Suite », — et ✕ 46x34, drag par la barre), fond opaque peint + bordure 1 px `#222A35` comme le `Border BorderThickness=1` du XAML.
+- **Style Arctic Shelter appliqué aux widgets** (`arctic_style`) : coins carrés partout (CornerRadius=0 comme le thème), boutons transparents à bordure 1 px avec survol accent `#7DD3FC` texte sombre, champs `#0B0F13`, ombres de fenêtre/menus supprimées, sélection accent 60 alpha.
+- Titres de page à 28 px SemiBold, boutons « New + » en accent, logo de sidebar carré (le XAML n'a ni tuile arrondie ni radius 12).
+
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
 - Pochette SMTC non récupérée, crests football en URL non affichés en texture, pas de menu tray, pas d'auto-organize (filtre par type seulement), Dynamic Island sans fenêtre taskbar séparée.

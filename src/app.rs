@@ -87,6 +87,7 @@ struct PalisadesApp {
     icons: IconCache,
     dashboard_open: bool,
     started: bool,
+    fonts_ready: bool,
     embedded: bool,
     last_bottom: Instant,
     tray: Option<tray::Tray>,
@@ -174,6 +175,31 @@ fn is_lnk(item: &Item) -> bool {
     !item.shortcut_path.is_empty() || item.launch_path().to_lowercase().ends_with(".lnk")
 }
 
+/// Charge Segoe UI depuis Windows. Sans ça egui utilise sa police par défaut
+/// et le rendu ne ressemble pas au WPF d'origine (qui est en Segoe UI).
+fn install_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let faces = [
+        ("segoe_ui", "C:\\Windows\\Fonts\\segoeui.ttf"),
+        ("segoe_ui_semibold", "C:\\Windows\\Fonts\\seguisb.ttf"),
+    ];
+    let mut loaded: Vec<String> = Vec::new();
+    for (name, path) in faces {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            loaded.push(name.to_owned());
+        }
+    }
+    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        for (i, name) in loaded.iter().rev().enumerate() {
+            family.insert(i.min(family.len()), name.clone());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn draw_item_icon(
     ui: &mut egui::Ui,
     item: &Item,
@@ -198,6 +224,73 @@ fn draw_item_icon(
     }
 }
 
+/// Dégradé linéaire façon LinearGradientBrush WPF (angle en degrés) sur un
+/// rectangle arrondi. Maillage en éventail depuis le centre : coins exacts,
+/// aucune bande visible (contraste avec les bandes de rects de l'ancienne version).
+fn gradient_rounded_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    cr: CornerRadius,
+    start: Color32,
+    end: Color32,
+    angle_deg: f32,
+) {
+    use std::f32::consts::PI;
+    if rect.width() <= 0.5 || rect.height() <= 0.5 {
+        return;
+    }
+    let rad = angle_deg.to_radians();
+    let (cos, sin) = (rad.cos(), rad.sin());
+    let center = rect.center();
+    let hw = (rect.width() * 0.5).max(0.001);
+    let hh = (rect.height() * 0.5).max(0.001);
+    let color_at = |p: Pos2| {
+        let t = (0.5 + 0.5 * (((p.x - center.x) / hw) * cos + ((p.y - center.y) / hh) * sin))
+            .clamp(0.0, 1.0);
+        theme::lerp_color(start, end, t)
+    };
+
+    let max_r = rect.width().min(rect.height()) * 0.5;
+    let corners: [(Pos2, f32, f32, f32); 4] = [
+        (Pos2::new(rect.left(), rect.top()), cr.nw as f32, PI, 1.5 * PI),
+        (Pos2::new(rect.right(), rect.top()), cr.ne as f32, 1.5 * PI, 2.0 * PI),
+        (Pos2::new(rect.right(), rect.bottom()), cr.se as f32, 0.0, 0.5 * PI),
+        (Pos2::new(rect.left(), rect.bottom()), cr.sw as f32, 0.5 * PI, PI),
+    ];
+    let mut pts: Vec<Pos2> = Vec::with_capacity(40);
+    for (corner, r, a0, a1) in corners {
+        let r = r.clamp(0.0, max_r);
+        if r <= 0.5 {
+            pts.push(corner);
+            continue;
+        }
+        let cx = corner.x + if corner.x <= center.x { r } else { -r };
+        let cy = corner.y + if corner.y <= center.y { r } else { -r };
+        for i in 0..=5 {
+            let a = a0 + (a1 - a0) * (i as f32 / 5.0);
+            pts.push(Pos2::new(cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    pts.dedup_by(|a, b| (*a - *b).length() < 0.25);
+    if pts.len() < 3 {
+        painter.rect_filled(rect, cr, start);
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color_at(center));
+    for p in &pts {
+        mesh.colored_vertex(*p, color_at(*p));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + ((i + 1) % n));
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Cellule de raccourci : géométrie reprise de ContainerControl.xaml
+/// (Border Margin=4 Padding=4,2 / CornerRadius=6 / hover #25FFFFFF,
+/// icône Grid Margin=4,2,4,4, libellé Segoe UI 10 px limité à la largeur de l'icône).
 fn draw_item_cell(
     ui: &mut egui::Ui,
     item: &Item,
@@ -210,76 +303,100 @@ fn draw_item_cell(
     show_arrow: bool,
 ) -> Option<ItemAction> {
     let mut action = None;
-    let cell_w = (icon_size + 22.0).max(70.0);
-    let cell_h = icon_size + 30.0 + if two_line { 12.0 } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(cell_w, cell_h), Sense::hover());
+    let icon_sz = icon_size.clamp(14.0, 96.0);
+    let label_h = if two_line { 30.0 } else { 16.0 };
+    // Border Margin=4 (x2) + Padding 4,2 (x2) + Grid Margin 4,2,4,4 + label 16/30 + 2
+    let cell_w = icon_sz + 16.0;
+    let cell_h = 8.0 + 2.0 + 4.0 + icon_sz + 4.0 + label_h + 2.0;
+    let (outer, resp) = ui.allocate_exact_size(egui::vec2(cell_w, cell_h), Sense::click());
+    let inner = outer.shrink(4.0);
+    let painter = ui.painter().clone();
     if selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(6),
-            Color32::from_rgba_unmultiplied(125, 211, 252, 70),
+        painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(125, 211, 252, 70));
+    } else if resp.hovered() {
+        painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
+    }
+
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(inner.left() + 4.0, inner.top() + 2.0 + 4.0 - 2.0),
+        egui::vec2(icon_sz, icon_sz),
+    );
+    if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
+        painter.image(
+            t.id,
+            icon_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        let initials: String = item.display_name().chars().take(2).collect::<String>().to_uppercase();
+        painter.rect_filled(icon_rect, CornerRadius::same(6), category_color(item.category()));
+        painter.text(
+            icon_rect.center(),
+            Align2::CENTER_CENTER,
+            if initials.is_empty() { "?".to_string() } else { initials },
+            FontId::proportional((icon_sz * 0.38).max(10.0)),
+            Color32::WHITE,
         );
     }
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(2.0)), |ui| {
+    if show_arrow && is_lnk(item) {
+        let p = icon_rect.left_bottom();
+        let r = Rect::from_min_size(Pos2::new(p.x + 1.0, p.y - 11.0), egui::vec2(10.0, 10.0));
+        painter.rect_filled(r, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 230));
+        let arrow_stroke = Stroke::new(1.2, Color32::BLACK);
+        painter.line_segment(
+            [Pos2::new(r.left() + 2.5, r.bottom() - 2.5), Pos2::new(r.right() - 2.5, r.top() + 2.5)],
+            arrow_stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(r.right() - 5.0, r.top() + 2.5), Pos2::new(r.right() - 2.5, r.top() + 2.5)],
+            arrow_stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(r.right() - 2.5, r.top() + 2.5), Pos2::new(r.right() - 2.5, r.bottom() - 5.0)],
+            arrow_stroke,
+        );
+    }
+    // Libellé centré, largeur = icône (TextTrimming=CharacterEllipsis en 1 ligne)
+    let label_rect = Rect::from_min_size(
+        Pos2::new(inner.left() + 4.0, icon_rect.bottom() + 4.0),
+        egui::vec2(icon_sz, label_h),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(label_rect), |ui| {
         ui.vertical_centered(|ui| {
-            let resp = draw_item_icon(ui, item, icons, icon_size);
-            if resp.double_clicked() || (resp.clicked() && !open_on_double_click) {
-                action = Some(ItemAction::Launch);
-            } else if resp.clicked() {
-                action = Some(ItemAction::Select);
-            }
-            resp.clone().context_menu(|ui| {
-                if ui.button("Ouvrir").clicked() {
-                    action = Some(ItemAction::Launch);
-                }
-                if ui.button("Exécuter en admin").clicked() {
-                    action = Some(ItemAction::Admin);
-                }
-                if ui.button("Dossier contenant").clicked() {
-                    action = Some(ItemAction::Folder);
-                }
-                if ui.button("Retirer du container").clicked() {
-                    action = Some(ItemAction::Remove);
-                }
-                if ui.button("Copier le raccourci").clicked() {
-                    action = Some(ItemAction::Select);
-                }
-            });
-            if show_arrow && is_lnk(item) {
-                let p = resp.rect.left_bottom();
-                let r = Rect::from_min_size(Pos2::new(p.x + 1.0, p.y - 11.0), egui::vec2(10.0, 10.0));
-                let painter = ui.painter();
-                painter.rect_filled(r, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 230));
-                let arrow_stroke = Stroke::new(1.2, Color32::BLACK);
-                painter.line_segment(
-                    [Pos2::new(r.left() + 2.5, r.bottom() - 2.5), Pos2::new(r.right() - 2.5, r.top() + 2.5)],
-                    arrow_stroke,
-                );
-                painter.line_segment(
-                    [Pos2::new(r.right() - 5.0, r.top() + 2.5), Pos2::new(r.right() - 2.5, r.top() + 2.5)],
-                    arrow_stroke,
-                );
-                painter.line_segment(
-                    [Pos2::new(r.right() - 2.5, r.top() + 2.5), Pos2::new(r.right() - 2.5, r.bottom() - 5.0)],
-                    arrow_stroke,
-                );
-            }
+            let text = egui::RichText::new(item.display_name()).size(10.0).color(label_color);
             if two_line {
-                ui.set_width(cell_w - 8.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(item.display_name()).small().color(label_color),
-                    )
-                    .wrap(),
-                );
+                ui.add(egui::Label::new(text).wrap());
             } else {
-                ui.label(
-                    egui::RichText::new(truncate_name(&item.display_name(), 14))
-                        .small()
-                        .color(label_color),
-                );
+                ui.add(egui::Label::new(text).truncate());
             }
         });
+    });
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.double_clicked() || (resp.clicked() && !open_on_double_click) {
+        action = Some(ItemAction::Launch);
+    } else if resp.clicked() {
+        action = Some(ItemAction::Select);
+    }
+    resp.context_menu(|ui| {
+        if ui.button("Ouvrir").clicked() {
+            action = Some(ItemAction::Launch);
+        }
+        if ui.button("Exécuter en admin").clicked() {
+            action = Some(ItemAction::Admin);
+        }
+        if ui.button("Dossier contenant").clicked() {
+            action = Some(ItemAction::Folder);
+        }
+        if ui.button("Retirer du container").clicked() {
+            action = Some(ItemAction::Remove);
+        }
+        if ui.button("Copier le raccourci").clicked() {
+            action = Some(ItemAction::Select);
+        }
     });
     action
 }
@@ -341,6 +458,7 @@ impl PalisadesApp {
             icons: IconCache::default(),
             dashboard_open: !autostart,
             started: false,
+            fonts_ready: false,
             embedded: false,
             last_bottom: Instant::now() - Duration::from_secs(2),
             tray: tray::init(),
@@ -568,6 +686,10 @@ impl PalisadesApp {
     }
 
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.fonts_ready {
+            self.fonts_ready = true;
+            install_system_fonts(ctx);
+        }
         self.poll_channels(ctx);
         self.handle_dropped(ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::F9)) {
@@ -645,7 +767,11 @@ impl PalisadesApp {
                 (c.x, c.y, c.width, if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) })
             };
             let full_rect = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh));
-            let hovered = full_rect.contains(pointer);
+            // WPF : ContainerControl = Grid Margin="7" -> la coque visible est en
+            // retrait de 7 px dans les bounds du contrôle. On reproduit la même géométrie.
+            let frame = full_rect.shrink(7.0);
+            let (fx, fy, fw, fh) = (frame.left(), frame.top(), frame.width(), frame.height());
+            let hovered = frame.contains(pointer);
 
             let state_alpha = if hovered && c.active_opacity > 0.0 {
                 c.active_opacity / 100.0
@@ -798,50 +924,30 @@ impl PalisadesApp {
                         }
                     }
                     let painter = ui.painter().clone();
-                    painter.rect_filled(full_rect, CornerRadius::same(radius_u8), body_c);
-                    if c.body_gradient_enabled {
-                        if let Some(end_c) = gradient_end {
-                            let body_rect = Rect::from_min_max(
-                                Pos2::new(rx + 2.0, ry + 34.0),
-                                Pos2::new(rx + rw - 2.0, ry + rh - 2.0),
-                            );
-                            let steps = 20;
-                            for i in 0..steps {
-                                let t0 = i as f32 / steps as f32;
-                                let t1 = (i + 1) as f32 / steps as f32;
-                                let strip = Rect::from_min_max(
-                                    Pos2::new(body_rect.left(), body_rect.top() + body_rect.height() * t0),
-                                    Pos2::new(body_rect.right(), body_rect.top() + body_rect.height() * t1 + 1.0),
-                                );
-                                painter.rect_filled(strip, CornerRadius::same(0), theme::lerp_color(body_c, end_c, t0));
-                            }
+                    // Fond : dégradé linéaire (angle du modèle) ou aplat, coins arrondis exacts.
+                    match (c.body_gradient_enabled, gradient_end) {
+                        (true, Some(end_c)) => {
+                            gradient_rounded_rect(&painter, frame, CornerRadius::same(radius_u8), body_c, end_c, c.gradient_angle)
+                        }
+                        _ => {
+                            painter.rect_filled(frame, CornerRadius::same(radius_u8), body_c);
                         }
                     }
                     if c.show_title {
-                        let header_rect = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, 34.0));
+                        let header_rect = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
                         let top_rounding = CornerRadius { nw: radius_u8, ne: radius_u8, sw: 0, se: 0 };
-                        painter.rect_filled(header_rect, top_rounding, header_c);
-                        if c.header_gradient_enabled {
-                            if let Some(end_c) = gradient_end {
-                                let steps = 16;
-                                for i in 0..steps {
-                                    let t0 = i as f32 / steps as f32;
-                                    let t1 = (i + 1) as f32 / steps as f32;
-                                    let strip = Rect::from_min_max(
-                                        Pos2::new(header_rect.left() + header_rect.width() * t0, header_rect.top() + 1.0),
-                                        Pos2::new(header_rect.left() + header_rect.width() * t1 + 1.0, header_rect.bottom() - 1.0),
-                                    );
-                                    painter.rect_filled(strip, CornerRadius::same(0), theme::lerp_color(header_c, end_c, t0));
-                                }
+                        match (c.header_gradient_enabled, gradient_end) {
+                            (true, Some(end_c)) => {
+                                gradient_rounded_rect(&painter, header_rect, top_rounding, header_c, end_c, c.gradient_angle)
+                            }
+                            _ => {
+                                painter.rect_filled(header_rect, top_rounding, header_c);
                             }
                         }
-                        if c.title_hover_effect && pointer.x >= header_rect.left() && pointer.x <= header_rect.right() && pointer.y >= header_rect.top() && pointer.y <= header_rect.bottom() {
-                            painter.rect_filled(header_rect, top_rounding, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+                        // Header survolé : WPF bascule la barre de titre en #FF303030.
+                        if c.title_hover_effect && header_rect.contains(pointer) {
+                            painter.rect_filled(header_rect, top_rounding, Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, (255.0 * alpha.min(1.0)) as u8));
                         }
-                        painter.line_segment(
-                            [Pos2::new(rx + 2.0, ry + 34.0), Pos2::new(rx + rw - 2.0, ry + 34.0)],
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, (28.0 * alpha) as u8)),
-                        );
                     }
                     if c.show_border {
                         let bc = if hovered {
@@ -849,18 +955,19 @@ impl PalisadesApp {
                         } else {
                             Color32::from_rgba_unmultiplied(255, 255, 255, (37.0 * alpha) as u8)
                         };
-                        painter.rect(full_rect, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
+                        painter.rect(frame, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
                     }
 
                     egui::Frame::new()
                         .fill(Color32::TRANSPARENT)
                         .corner_radius(CornerRadius::same(radius_u8))
+                        .inner_margin(egui::Margin::same(7))
                         .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(rw, rh));
+                            ui.set_min_size(Vec2::new(fw, fh));
                             if c.show_title {
                                 ui.horizontal(|ui| {
                                     ui.add_space(6.0);
-                                    let icon_len = (c.header_icon_size.max(6.0) * 1.5).clamp(9.0, 18.0);
+                                    let icon_len = c.header_icon_size.max(6.0).clamp(8.0, 20.0);
                                     let (menu_rect, menu_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
                                     {
                                         let p = ui.painter();
@@ -891,7 +998,7 @@ impl PalisadesApp {
                                     if search_resp.clicked() {
                                         search_toggle = true;
                                     }
-                                    let title_w = (rw - 170.0).max(50.0);
+                                    let title_w = (fw - 170.0).max(50.0);
                                     let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                     if editing_this {
                                         let out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
@@ -900,13 +1007,14 @@ impl PalisadesApp {
                                         }
                                     } else {
                                         let align_center = Pos2::new(title_rect.center().x, title_rect.center().y);
-                                        let font_size = if c.title_font_size > 1.0 { c.title_font_size * 1.3 } else { 14.0 };
+                                        // WPF : FontSize = TitleFontSize tel quel (14.7 chez l'utilisateur).
+                                        let font_size = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
                                         let display_title = if c.show_counter {
                                             format!("{} ({})", truncate_name(&c.name, 26), display_items.len())
                                         } else {
                                             truncate_name(&c.name, 30)
                                         };
-                                        ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::proportional(font_size.clamp(11.0, 24.0)), title_c);
+                                        ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
                                     }
                                     if title_resp.double_clicked() {
                                         edit_start = true;
@@ -966,7 +1074,7 @@ impl PalisadesApp {
                                 });
                             } else if c.is_expanded {
                                 let icon_sz = (if c.is_curtain_mode { c.curtain_shortcut_icon_size } else { c.shortcut_icon_size }).clamp(20.0, 72.0);
-                                let avail_h = (rh - 48.0).max(60.0);
+                                let avail_h = (fh - 48.0).max(60.0);
                                 if c.view_mode == "Details" {
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cdetails", idx))
@@ -995,8 +1103,8 @@ impl PalisadesApp {
                                         .max_height(avail_h)
                                         .max_width(rw - 8.0)
                                         .show(ui, |ui| {
-                                            let cell_w = (icon_sz + 22.0).max(70.0);
-                                            let cols = (((rw - 16.0) / cell_w) as i32).max(1) as usize;
+                                            let cell_w = icon_sz + 16.0;
+                                            let cols = (((fw - 8.0) / cell_w) as i32).max(1) as usize;
                                             let mut offset = 0usize;
                                             for row in display_items.chunks(cols) {
                                                 ui.horizontal(|ui| {
@@ -1020,7 +1128,7 @@ impl PalisadesApp {
                                 }
                             }
                             if c.show_resize_handle && !c.is_locked {
-                                let corner = Rect::from_min_size(Pos2::new(rx + rw - 18.0, ry + rh - 18.0), Vec2::new(18.0, 18.0));
+                                let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
                                 let p = ui.painter().clone();
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
@@ -1480,7 +1588,9 @@ impl PalisadesApp {
             ctx.show_viewport_immediate(
                 dashboard_id(),
                 egui::ViewportBuilder::default()
-                    .with_title("Palisades Dashboard — Arctic Shelter")
+                    .with_title("Palisades Dashboard")
+                    .with_decorations(false)
+                    .with_transparent(true)
                     .with_inner_size([1100.0, 720.0])
                     .with_min_inner_size([900.0, 550.0])
                     .with_position([70.0, 30.0]),
@@ -1498,6 +1608,7 @@ impl PalisadesApp {
                     .with_title("Palisades Island")
                     .with_decorations(false)
                     .with_transparent(true)
+                    .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([iw, ih])
                     .with_position([((sw - iw) / 2.0).max(0.0), 6.0]),
@@ -1514,6 +1625,7 @@ impl PalisadesApp {
                     .with_title("Palisades Now Playing")
                     .with_decorations(false)
                     .with_transparent(true)
+                    .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([580.0, 52.0])
                     .with_position([((sw - 580.0) / 2.0).max(0.0), (sh - 104.0).max(0.0)]),
@@ -1526,14 +1638,24 @@ impl PalisadesApp {
         if !self.started {
             self.started = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Title("Palisades Overlay".to_string()));
-            dwm::apply_toolwindow("Palisades Overlay");
-            dwm::send_to_bottom("Palisades Overlay");
+            dwm::enforce_desktop_window("Palisades Overlay");
+            dwm::enforce_tool_window("Palisades Island");
+            dwm::enforce_tool_window("Palisades Now Playing");
         }
         if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+            // winit réapplique ses propres styles à chaque changement d'état :
+            // on réaffirme le "vrai overlay de bureau" à chaque tick.
+            let (pw, ph) = dwm::screen_size();
+            dwm::enforce_desktop_window("Palisades Overlay");
+            dwm::enforce_tool_window("Palisades Island");
+            dwm::enforce_tool_window("Palisades Now Playing");
             if dwm::is_minimized("Palisades Overlay") {
                 dwm::restore_and_bottom("Palisades Overlay");
-            } else if !dwm::foreground_is_ours() {
-                dwm::send_to_bottom("Palisades Overlay");
+            } else {
+                let _ = (pw, ph);
+                if !dwm::foreground_is_ours() {
+                    dwm::send_to_bottom("Palisades Overlay");
+                }
             }
             self.last_bottom = Instant::now();
         }
@@ -1620,17 +1742,25 @@ impl eframe::App for PalisadesApp {
         let ctx = ui.ctx().clone();
         self.update_impl(&ctx, frame);
     }
+
+    /// Fond réellement transparent : la valeur par défaut d'eframe est un gris
+    /// opaque à 70 % (12,12,12,180) qui voilait tout le bureau.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
 }
 
 pub fn run() {
     let app = PalisadesApp::new();
+    let (sw0, sh0) = dwm::screen_size();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Palisades Overlay")
             .with_decorations(false)
             .with_transparent(true)
-            .with_maximized(true)
-            .with_inner_size([1920.0, 1080.0]),
+            .with_taskbar(false)
+            .with_position([0.0, 0.0])
+            .with_inner_size([sw0 as f32, sh0 as f32]),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,
         ..Default::default()

@@ -3,12 +3,11 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    FindWindowExW, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
     WS_EX_TOOLWINDOW,
     SendMessageTimeoutW, ShowWindow, HWND_BOTTOM, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
     HWND_TOPMOST, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOOWNERZORDER, SWP_SHOWWINDOW,
+    SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SWP_NOZORDER,
 };
 
 pub fn cursor_pos() -> (f32, f32) {
@@ -129,6 +128,74 @@ pub fn apply_toolwindow(title: &str) {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
+        }
+    }
+}
+
+/// Retire le chrome Windows (caption, bord redimensionnable, menu système) et
+/// l'entrée barre des tâches : l'overlay devient un vrai calque de bureau (pas
+/// d'Alt+Tab, pas de barre des tâches, pas d'ombre, non activable).
+pub fn enforce_desktop_window(title: &str) {
+    const STRIP: isize = 0x00C0_0000   // WS_CAPTION (BORDER | DLGFRAME)
+        | 0x0004_0000                  // WS_THICKFRAME
+        | 0x0008_0000                  // WS_SYSMENU
+        | 0x0002_0000                  // WS_MINIMIZEBOX
+        | 0x0001_0000;                 // WS_MAXIMIZEBOX
+    const WS_POPUP: isize = 0x8000_0000u32 as isize;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    if let Some(hwnd) = find_by_title(title) {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let new_style = (style & !STRIP) | WS_POPUP;
+            let mut changed = false;
+            if new_style != style {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+                changed = true;
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let new_ex = (ex | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE) & !WS_EX_APPWINDOW;
+            if new_ex != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+                changed = true;
+            }
+            if changed {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+}
+
+/// Même chose pour une fenêtre secondaire (île, barre Now Playing) : style
+/// outil, donc absente de la barre des tâches et d'Alt+Tab.
+pub fn enforce_tool_window(title: &str) {
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    const STRIP: isize = 0x00C0_0000 | 0x0004_0000 | 0x0008_0000;
+    const WS_POPUP: isize = 0x8000_0000u32 as isize;
+    if let Some(hwnd) = find_by_title(title) {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let new_style = (style & !STRIP) | WS_POPUP;
+            if new_style != style {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let new_ex = (ex | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE) & !WS_EX_APPWINDOW;
+            if new_ex != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+            }
         }
     }
 }

@@ -8,6 +8,47 @@ const ACCENT: Color32 = Color32::from_rgb(0x7D, 0xD3, 0xFC);
 const GUI_TEXT: Color32 = Color32::from_rgb(0xE2, 0xF1, 0xFF);
 const MUTED: Color32 = Color32::from_rgb(0x8A, 0x9C, 0xAE);
 
+/// Style global de la fenêtre dashboard, calqué sur Ressources/ArcticShelterTheme.xaml :
+/// coins carrés (CornerRadius=0 partout), boutons transparents à bordure 1 px,
+/// survol = fond accent + texte sombre, champs #0B0F13.
+fn arctic_style(ui: &mut Ui) {
+    let s = ui.style_mut();
+    s.visuals.dark_mode = true;
+    s.visuals.override_text_color = Some(GUI_TEXT);
+    s.visuals.panel_fill = GUI_BG;
+    s.visuals.window_fill = GUI_CARD;
+    s.visuals.faint_bg_color = Color32::from_rgb(0x0B, 0x0F, 0x13);
+    s.visuals.extreme_bg_color = Color32::from_rgb(0x0B, 0x0F, 0x13);
+    s.visuals.window_stroke = Stroke::new(1.0, GUI_BORDER);
+    s.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 60);
+    s.visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.widgets.noninteractive.bg_fill = GUI_CARD;
+    s.visuals.widgets.noninteractive.weak_bg_fill = Color32::TRANSPARENT;
+    s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, GUI_BORDER);
+    s.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+    s.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+    s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, GUI_BORDER);
+    s.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+    s.visuals.widgets.hovered.bg_fill = ACCENT;
+    s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 40);
+    s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_BG);
+    s.visuals.widgets.active.bg_fill = ACCENT;
+    s.visuals.widgets.active.weak_bg_fill = ACCENT;
+    s.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.widgets.active.fg_stroke = Stroke::new(1.0, GUI_BG);
+    s.visuals.widgets.open.bg_fill = GUI_CARD;
+    s.visuals.widgets.open.weak_bg_fill = GUI_CARD;
+    s.visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.window_corner_radius = CornerRadius::same(0);
+    s.visuals.menu_corner_radius = CornerRadius::same(0);
+    s.visuals.window_shadow = egui::epaint::Shadow::NONE;
+    s.visuals.popup_shadow = egui::epaint::Shadow::NONE;
+    s.spacing.item_spacing = Vec2::new(8.0, 6.0);
+    s.spacing.button_padding = Vec2::new(10.0, 4.0);
+}
+
 fn sidebar_button(ui: &mut Ui, label: &str, active: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(204.0, 44.0), Sense::click());
     let painter = ui.painter();
@@ -69,6 +110,14 @@ impl PalisadesApp {
             self.dashboard_open = false;
         }
 
+        arctic_style(ui);
+
+        // Fond opaque : la fenêtre est déclarée transparente au niveau OS (pour
+        // ne plus afficher de chrome Windows), donc on peint nous-mêmes le fond
+        // et la bordure 1 px du XAML Arctic Shelter.
+        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), GUI_BG);
+        self.dashboard_titlebar(ui);
+
         let remove_c = std::cell::Cell::new(None::<usize>);
         let remove_g = std::cell::Cell::new(None::<usize>);
         let remove_s = std::cell::Cell::new(None::<usize>);
@@ -79,13 +128,16 @@ impl PalisadesApp {
             .show(ui, |ui| {
                 ui.set_min_width(220.0);
                 ui.add_space(10.0);
+                // Logo : l'original utilise un SVG dans un Viewbox 54x54, sans tuile
+                // arrondie. Marque carrée 1 px accent, coins droits comme le thème.
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(0x14, 0x31, 0x4A))
-                    .corner_radius(CornerRadius::same(12))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.0, ACCENT))
+                    .corner_radius(CornerRadius::same(0))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(54.0, 54.0));
                         ui.vertical_centered(|ui| {
-                            ui.add_space(6.0);
+                            ui.add_space(10.0);
                             ui.label(egui::RichText::new("P").size(30.0).strong().color(ACCENT));
                         });
                     });
@@ -179,7 +231,86 @@ impl PalisadesApp {
                 self.mark_dirty();
             }
         }
+        // Bordure de fenêtre (BorderThickness=1, GuiBorderBrush)
+        let full = ui.max_rect();
+        ui.ctx()
+            .layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dash_border")))
+            .rect_stroke(
+                full,
+                CornerRadius::same(0),
+                Stroke::new(1.0, GUI_BORDER),
+                egui::StrokeKind::Inside,
+            );
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// Barre de titre 48 px maison (le XAML n'a pas de chrome Windows :
+    /// logo + "Palisades Suite" à gauche, — et ✕ de 46x34 à droite, draggable).
+    fn dashboard_titlebar(&mut self, ui: &mut Ui) {
+        let mut minimize = false;
+        let mut close = false;
+        egui::Panel::top("dash_title")
+            .exact_size(48.0)
+            .frame(Frame::new().fill(GUI_CARD))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(16.0);
+                    let (mark, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+                    ui.painter().rect_stroke(
+                        mark,
+                        CornerRadius::same(2),
+                        Stroke::new(1.0, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        mark.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "P",
+                        egui::FontId::proportional(11.0),
+                        ACCENT,
+                    );
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Palisades Suite").size(12.0).strong().color(GUI_TEXT));
+
+                    let drag_w = (ui.available_width() - 96.0).max(10.0);
+                    let (_, dresp) = ui.allocate_exact_size(Vec2::new(drag_w, 34.0), Sense::click_and_drag());
+                    if dresp.drag_started() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if dresp.double_clicked() {
+                        let maxed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("—").size(14.0).color(GUI_TEXT))
+                                .frame(false)
+                                .min_size(Vec2::new(46.0, 34.0)),
+                        )
+                        .on_hover_text("Réduire")
+                        .clicked()
+                    {
+                        minimize = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("✕").size(13.0).color(GUI_TEXT))
+                                .frame(false)
+                                .min_size(Vec2::new(46.0, 34.0)),
+                        )
+                        .on_hover_text("Fermer")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        if minimize {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if close {
+            self.dashboard_open = false;
+        }
     }
 
     fn theme_combo(&mut self, ui: &mut Ui) {
@@ -204,10 +335,10 @@ impl PalisadesApp {
     }
 
     fn page_dashboard(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>, remove_g: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new("Dashboard").size(26.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Dashboard").size(28.0).strong().color(GUI_TEXT));
         ui.horizontal(|ui| {
             self.theme_combo(ui);
-            if ui.add(egui::Button::new(egui::RichText::new("New +").color(Color32::WHITE)).fill(Color32::from_rgb(43, 127, 255))).clicked() {
+            if ui.add(egui::Button::new(egui::RichText::new("New +").color(Color32::WHITE)).fill(ACCENT)).clicked() {
                 let mut c = self.config.defaults.clone();
                 c.id = crate::core::container::new_id();
                 let n = self.config.containers.len() as f32;
@@ -296,7 +427,7 @@ impl PalisadesApp {
     }
 
     fn page_containers(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new("Containers").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Containers").size(28.0).strong().color(GUI_TEXT));
         ui.horizontal(|ui| {
             ui.label("Chemin raccourci/dossier:");
             ui.add(egui::TextEdit::singleline(&mut self.new_path).desired_width(320.0).hint_text("C:\\...\\app.exe ou dossier"));
@@ -351,7 +482,7 @@ impl PalisadesApp {
     }
 
     fn page_defaults(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Defaults").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Defaults").size(28.0).strong().color(GUI_TEXT));
         ui.label("Template utilisé pour les nouveaux containers (bouton New +).");
         ui.add_space(8.0);
         let mut changed = false;
@@ -380,7 +511,7 @@ impl PalisadesApp {
     }
 
     fn page_desk(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Desk Settings").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Desk Settings").size(28.0).strong().color(GUI_TEXT));
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.label("Thème");
@@ -404,7 +535,7 @@ impl PalisadesApp {
     }
 
     fn page_snapshots(&mut self, ui: &mut Ui, remove_s: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new("Snapshots").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Snapshots").size(28.0).strong().color(GUI_TEXT));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.snap_name).hint_text("Nom du snapshot"));
             if ui.button("Sauvegarder le layout").clicked() {
@@ -438,7 +569,7 @@ impl PalisadesApp {
     }
 
     fn page_themes(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Themes Manager").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Themes Manager").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             for t in theme::presets() {
@@ -476,7 +607,7 @@ impl PalisadesApp {
     }
 
     fn page_plugins(&mut self, ui: &mut Ui, remove_g: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new("Plugins Manager").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Plugins Manager").size(28.0).strong().color(GUI_TEXT));
         let kinds: [(GadgetKind, &str, &str); 6] = [
             (GadgetKind::Clock, "Clock", "Horloge digitale sur le bureau"),
             (GadgetKind::Sysmon, "System Monitor", "CPU / RAM système"),
@@ -540,7 +671,7 @@ impl PalisadesApp {
     }
 
     fn page_island(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Dynamic Island").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("Dynamic Island").size(28.0).strong().color(GUI_TEXT));
         let mut changed = false;
         changed |= ui.checkbox(&mut self.config.settings.island_enabled, "Activer la Dynamic Island").changed();
         let current = self.config.settings.island_theme.clone();
@@ -562,7 +693,7 @@ impl PalisadesApp {
     }
 
     fn page_app(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("App Settings").size(24.0).strong().color(GUI_TEXT));
+        ui.label(egui::RichText::new("App Settings").size(28.0).strong().color(GUI_TEXT));
         ui.label("Discord");
         if crate::gadgets::discord::draw(ui, &mut self.config.discord) {
             self.mark_dirty();

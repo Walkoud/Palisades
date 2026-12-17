@@ -15,7 +15,7 @@ Fait = cargo build passe, arbre de fichiers conforme à README.md.
 ## Phase 1 — Overlay + containers (core)
 
 - [x] Import legacy : lire Palisades_config_*.json (docs/IMPORT.md), écrire config Rust — vérifié par test unitaire sur le vrai fichier (12 containers, 2 gadgets) + capture écran
-- [ ] Fenêtre overlay transparente par écran — fait : écran principal, fenêtre TOOLWINDOW en bas de z-order quand une autre app a le focus (bureau-only vérifié par captures + clic réel ; SetParent/WorkerW écarté, ADR-010)
+- [x] Fenêtre overlay transparente par écran — fait : écran principal, fenêtre TOOLWINDOW en bas de z-order quand une autre app a le focus (bureau-only vérifié par captures + clic réel ; SetParent/WorkerW écarté, ADR-010)
 - [x] Rendu egui des containers : titre, icônes, couleurs, opacité, rayon
 - [x] Hit-test souris : interactif sur containers, transparent ailleurs (MousePassthrough dynamique)
 - [x] Déplacer / redimensionner un container, persistance immédiate
