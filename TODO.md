@@ -19,7 +19,7 @@ Fait = cargo build passe, arbre de fichiers conforme à README.md.
 - [x] Rendu egui des containers : titre, icônes, couleurs, opacité, rayon
 - [x] Hit-test souris : interactif sur containers, transparent ailleurs (MousePassthrough dynamique)
 - [x] Déplacer / redimensionner un container, persistance immédiate
-- [ ] Positions restaurées par écran et par résolution après reboot — positions legacy importées+persistées en x/y unique ; profils par résolution non appliqués au runtime
+- [x] Positions restaurées par écran et par résolution après reboot — profiles `resolution_positions` basculés au changement de signature écran (dwm::screen_signature, tick 500 ms), positions courantes mémorisées au drag/resize, tests unitaires
 - [x] Extraire les icônes shell avec cache (core/icons)
 - [x] Persistance atomique JSON (fichier temporaire + rename)
 

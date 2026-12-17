@@ -87,6 +87,8 @@ struct PalisadesApp {
     icons: IconCache,
     dashboard_open: bool,
     started: bool,
+    /// Signature écran courante ("WxH+L+T"), clé des profils resolution_positions.
+    screen_sig: String,
     fonts_ready: bool,
     embedded: bool,
     last_bottom: Instant,
@@ -458,6 +460,7 @@ impl PalisadesApp {
             icons: IconCache::default(),
             dashboard_open: !autostart,
             started: false,
+            screen_sig: dwm::screen_signature(),
             fonts_ready: false,
             embedded: false,
             last_bottom: Instant::now() - Duration::from_secs(2),
@@ -513,6 +516,32 @@ impl PalisadesApp {
 
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    /// Mémorise la position courante du container sous la signature écran active.
+    fn sync_screen_profile(&mut self, idx: usize) {
+        let sig = self.screen_sig.clone();
+        if let Some(c) = self.config.containers.get_mut(idx) {
+            c.resolution_positions
+                .insert(sig, [c.x, c.y, c.width, c.height]);
+        }
+    }
+
+    /// Profils par résolution/écran (comme le .NET sur DisplaySettingsChanged) :
+    /// si la signature change, sauve les positions sous l'ancienne et restaure
+    /// celles de la nouvelle, puis redimensionne l'overlay à la nouvelle taille.
+    fn refresh_screen_profile(&mut self) {
+        let sig = dwm::screen_signature();
+        if sig == self.screen_sig {
+            return;
+        }
+        let old = std::mem::replace(&mut self.screen_sig, sig.clone());
+        crate::core::container::switch_screen_profile(&mut self.config.containers, &old, &sig);
+        if !dwm::is_minimized("Palisades Overlay") {
+            let (sw, sh) = dwm::screen_size();
+            dwm::resize_window("Palisades Overlay", sw, sh);
+        }
+        self.mark_dirty();
     }
 
     fn poll_channels(&mut self, ctx: &egui::Context) {
@@ -1151,12 +1180,14 @@ impl PalisadesApp {
                 self.config.containers[idx].x = (self.config.containers[idx].x + pos_delta.x).clamp(-200.0, sw);
                 self.config.containers[idx].y = (self.config.containers[idx].y + pos_delta.y).clamp(-100.0, sh);
                 self.dragging = true;
+                self.sync_screen_profile(idx);
                 self.mark_dirty();
             }
             if size_delta != Vec2::ZERO && !c.is_locked {
                 self.config.containers[idx].width = (self.config.containers[idx].width + size_delta.x).clamp(160.0, sw);
                 self.config.containers[idx].height = (self.config.containers[idx].height + size_delta.y).clamp(120.0, sh);
                 self.dragging = true;
+                self.sync_screen_profile(idx);
                 self.mark_dirty();
             }
             if search_toggle {
@@ -1706,6 +1737,7 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+            self.refresh_screen_profile();
             if dwm::is_minimized("Palisades Overlay") {
                 dwm::restore_and_bottom("Palisades Overlay");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));

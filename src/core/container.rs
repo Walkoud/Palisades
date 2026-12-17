@@ -283,6 +283,28 @@ impl Default for Container {
     }
 }
 
+/// Bascule les positions des containers d'une signature écran vers une autre.
+/// Équivalent de ContainerManager.SavePositionsForScreen + RestorePositionsForScreen
+/// du .NET : la position courante est mémorisée sous l'ancienne signature, puis
+/// restaurée depuis la nouvelle si un profil existe (sinon la position reste telle quelle).
+pub fn switch_screen_profile(containers: &mut [Container], old_sig: &str, new_sig: &str) {
+    if old_sig == new_sig {
+        return;
+    }
+    for c in containers.iter_mut() {
+        if !old_sig.is_empty() {
+            c.resolution_positions
+                .insert(old_sig.to_string(), [c.x, c.y, c.width, c.height]);
+        }
+        if let Some(p) = c.resolution_positions.get(new_sig).copied() {
+            c.x = p[0];
+            c.y = p[1];
+            c.width = p[2];
+            c.height = p[3];
+        }
+    }
+}
+
 impl Container {
     pub fn filtered_items(&self) -> Vec<&Item> {
         self.shortcuts
@@ -349,5 +371,45 @@ impl GadgetInstance {
             width: 240.0, height: 90.0, custom: serde_json::Value::Null,
             opacity: 100.0, locked: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_screen_profile_saves_and_restores() {
+        let mut a = Container::default();
+        a.x = 200.0; a.y = 150.0; a.width = 400.0; a.height = 300.0;
+        a.resolution_positions
+            .insert("1920x1080+0+0".into(), [50.0, 60.0, 320.0, 280.0]);
+        let mut b = Container::default();
+        b.x = 10.0; b.y = 20.0;
+        let mut list = vec![a, b];
+
+        // 2560x1440 -> 1920x1080 : a restauré, b inchangé, ancienne position sauvée
+        switch_screen_profile(&mut list, "2560x1440+0+0", "1920x1080+0+0");
+        assert_eq!([list[0].x, list[0].y, list[0].width, list[0].height], [50.0, 60.0, 320.0, 280.0]);
+        assert_eq!([list[1].x, list[1].y], [10.0, 20.0]);
+        assert_eq!(list[0].resolution_positions["2560x1440+0+0"], [200.0, 150.0, 400.0, 300.0]);
+        assert_eq!(list[1].resolution_positions["2560x1440+0+0"], [10.0, 20.0, 420.0, 320.0]);
+
+        // retour à 2560x1440 : positions d'origine restaurées
+        list[0].x = 51.0; // déplacement pendant la session 1080p
+        switch_screen_profile(&mut list, "1920x1080+0+0", "2560x1440+0+0");
+        assert_eq!([list[0].x, list[0].y, list[0].width, list[0].height], [200.0, 150.0, 400.0, 300.0]);
+        assert_eq!(list[0].resolution_positions["1920x1080+0+0"], [51.0, 60.0, 320.0, 280.0]);
+    }
+
+    #[test]
+    fn switch_screen_profile_noop_on_same_signature() {
+        let mut a = Container::default();
+        a.x = 77.0;
+        a.resolution_positions.insert("2560x1440+0+0".into(), [1.0, 2.0, 3.0, 4.0]);
+        let mut list = vec![a];
+        switch_screen_profile(&mut list, "2560x1440+0+0", "2560x1440+0+0");
+        assert_eq!(list[0].x, 77.0);
+        assert_eq!(list[0].resolution_positions["2560x1440+0+0"], [1.0, 2.0, 3.0, 4.0]);
     }
 }

@@ -30,6 +30,9 @@
 - **Style Arctic Shelter appliqué aux widgets** (`arctic_style`) : coins carrés partout (CornerRadius=0 comme le thème), boutons transparents à bordure 1 px avec survol accent `#7DD3FC` texte sombre, champs `#0B0F13`, ombres de fenêtre/menus supprimées, sélection accent 60 alpha.
 - Titres de page à 28 px SemiBold, boutons « New + » en accent, logo de sidebar carré (le XAML n'a ni tuile arrondie ni radius 12).
 
+### Profils par résolution (2026-12-17)
+- Les positions de containers sont mémorisées par signature écran (`2560x1440+0+0`, format identique au .NET) : au changement de résolution/écran détecté au tick 500 ms, les positions courantes sont sauvées sous l'ancienne signature puis celles de la nouvelle sont restaurées (même logique que `SavePositionsForScreen` / `RestorePositionsForScreen`).
+
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
 - Pochette SMTC non récupérée, crests football en URL non affichés en texture, pas de menu tray, pas d'auto-organize (filtre par type seulement), Dynamic Island sans fenêtre taskbar séparée.

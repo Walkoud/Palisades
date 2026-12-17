@@ -259,6 +259,54 @@ pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
+/// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),
+/// identique aux clés `ResolutionPositions` du JSON importé (ex. "2560x1440+0+0").
+pub fn screen_signature() -> String {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    unsafe extern "system" fn cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let parts = &mut *(lparam.0 as *mut Vec<String>);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            let r = mi.rcMonitor;
+            // Même format que le .NET : $"{Width}x{Height}+{Left}+{Top}".
+            parts.push(format!(
+                "{}x{}+{}+{}",
+                r.right - r.left,
+                r.bottom - r.top,
+                r.left,
+                r.top
+            ));
+        }
+        BOOL(1)
+    }
+    let mut parts: Vec<String> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(cb),
+            LPARAM(&mut parts as *mut _ as isize),
+        );
+    }
+    if parts.is_empty() {
+        let (w, h) = screen_size();
+        parts.push(format!("{}x{}+0+0", w, h));
+    }
+    parts.join("|")
+}
+
 pub fn resize_window(title: &str, w: i32, h: i32) {
     if let Some(hw) = find_by_title(title) {
         unsafe {
