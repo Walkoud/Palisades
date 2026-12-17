@@ -396,3 +396,134 @@ pub fn send_to_bottom(title: &str) {
         }
     }
 }
+// ---------- Immunité à Win+D / Win+M : sous-classement du WndProc ----------
+// Win+D minimise toutes les fenêtres top-level via ShowWindow(SW_MINIMIZE).
+// Le sous-classement bloque la minimisation (WM_SYSCOMMAND SC_MINIMIZE), réécrit
+// le WINDOWPOS de minimisation (-32000,-32000) vers le dernier rect normal et
+// avale WM_SIZE(SIZE_MINIMIZED), donc winit/eframe ne détruit jamais la surface.
+use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
+
+const NHOOK: usize = 8;
+static HOOK_HWND: [AtomicIsize; NHOOK] = [const { AtomicIsize::new(0) }; NHOOK];
+static HOOK_PROC: [AtomicIsize; NHOOK] = [const { AtomicIsize::new(0) }; NHOOK];
+static HOOK_RECT: [[AtomicI32; 4]; NHOOK] =
+    [const { [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)] }; NHOOK];
+
+unsafe extern "system" fn no_minimize_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, SetWindowPos, ShowWindowAsync, GWLP_WNDPROC, GWL_STYLE,
+        SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS,
+    };
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const WM_SIZE: u32 = 0x0005;
+    const WM_WINDOWPOSCHANGING: u32 = 0x0046;
+    const SC_MINIMIZE: usize = 0xF020;
+    const WS_MINIMIZE: isize = 0x2000_0000;
+
+    if msg == WM_SYSCOMMAND && (wp.0 & 0xFFF0) == SC_MINIMIZE {
+        return windows::Win32::Foundation::LRESULT(0);
+    }
+    if msg == WM_SIZE && wp.0 == 1 {
+        // SIZE_MINIMIZED : on annule et on ne transmet pas à winit.
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if style & WS_MINIMIZE != 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
+        }
+        let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+        return windows::Win32::Foundation::LRESULT(0);
+    }
+    let mut slot: Option<usize> = None;
+    for i in 0..NHOOK {
+        if HOOK_HWND[i].load(Ordering::Relaxed) == hwnd.0 as isize {
+            slot = Some(i);
+            break;
+        }
+    }
+    if msg == WM_WINDOWPOSCHANGING && lp.0 != 0 {
+        let p = &mut *(lp.0 as *mut WINDOWPOS);
+        let minimizing = p.x <= -30000 || p.y <= -30000;
+        if minimizing {
+            if let Some(i) = slot {
+                let l = HOOK_RECT[i][0].load(Ordering::Relaxed);
+                let t = HOOK_RECT[i][1].load(Ordering::Relaxed);
+                let w = HOOK_RECT[i][2].load(Ordering::Relaxed);
+                let h = HOOK_RECT[i][3].load(Ordering::Relaxed);
+                if w > 0 && h > 0 {
+                    p.x = l;
+                    p.y = t;
+                    p.cx = w;
+                    p.cy = h;
+                }
+            }
+            p.flags = SET_WINDOW_POS_FLAGS(p.flags.0 & !SWP_HIDEWINDOW.0);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            if style & WS_MINIMIZE != 0 {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
+            }
+            if let Some(i) = slot {
+                let l = HOOK_RECT[i][0].load(Ordering::Relaxed);
+                let t = HOOK_RECT[i][1].load(Ordering::Relaxed);
+                let w = HOOK_RECT[i][2].load(Ordering::Relaxed);
+                let h = HOOK_RECT[i][3].load(Ordering::Relaxed);
+                if w > 0 && h > 0 {
+                    let _ = SetWindowPos(hwnd, None, l, t, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+        } else if let Some(i) = slot {
+            if p.cx > 0 && p.cy > 0 && (p.flags.0 & SWP_NOSIZE.0) == 0 {
+                HOOK_RECT[i][0].store(p.x, Ordering::Relaxed);
+                HOOK_RECT[i][1].store(p.y, Ordering::Relaxed);
+                HOOK_RECT[i][2].store(p.cx, Ordering::Relaxed);
+                HOOK_RECT[i][3].store(p.cy, Ordering::Relaxed);
+            }
+        }
+    }
+    let mut orig: isize = 0;
+    if let Some(i) = slot {
+        orig = HOOK_PROC[i].load(Ordering::Relaxed);
+    }
+    if orig != 0 {
+        let f: unsafe extern "system" fn(
+            HWND,
+            u32,
+            WPARAM,
+            LPARAM,
+        ) -> windows::Win32::Foundation::LRESULT = std::mem::transmute(orig);
+        return f(hwnd, msg, wp, lp);
+    }
+    let _ = GWLP_WNDPROC;
+    DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+/// Installe le sous-classement anti-minimisation (Win+D / Win+M) sur une fenêtre.
+pub fn install_no_minimize(title: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GWLP_WNDPROC};
+    let Some(hwnd) = find_by_title(title) else {
+        return;
+    };
+    unsafe {
+        if (0..NHOOK).any(|i| HOOK_HWND[i].load(Ordering::Relaxed) == hwnd.0 as isize) {
+            return;
+        }
+        let Some(i) = (0..NHOOK).find(|&i| HOOK_HWND[i].load(Ordering::Relaxed) == 0) else {
+            return;
+        };
+        let cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        let mut r = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+            HOOK_RECT[i][0].store(r.left, Ordering::Relaxed);
+            HOOK_RECT[i][1].store(r.top, Ordering::Relaxed);
+            HOOK_RECT[i][2].store(r.right - r.left, Ordering::Relaxed);
+            HOOK_RECT[i][3].store(r.bottom - r.top, Ordering::Relaxed);
+        }
+        HOOK_PROC[i].store(cur, Ordering::Relaxed);
+        HOOK_HWND[i].store(hwnd.0 as isize, Ordering::Relaxed);
+        let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, no_minimize_proc as *const () as isize);
+    }
+}

@@ -85,3 +85,9 @@ Conséquence : une seule feature Cargo ajoutée (`Win32_System_LibraryLoader`) ;
 Décision : l'auto-organisation écoute le bureau via FindFirstChangeNotificationW + WaitForSingleObject(INFINITE) sur un thread dédié, puis debounce 1,2 s et diff de la liste du dossier ; aucun timer ni boucle de polling.
 Raison : règle docs/PERF.md (pas de polling, CPU frugal) ; cohérent avec le worker SMTC bloquant sur canal mpsc.
 Conséquence : les événements arrivent au thread UI par mpsc et l'ajout au container se fait dans poll_channels.
+
+## ADR-015 — Immunité Win+D par sous-classement WndProc (2026-12-18, accepté, remplace le repli d'ADR-011)
+
+Décision : les fenêtres overlay/island/barre sont sous-classées (`GWLP_WNDPROC` → `no_minimize_proc`) pour refuser WM_SYSCOMMAND SC_MINIMIZE, réécrire le WINDOWPOS de minimisation (-32000) vers le dernier rect normal et avaler WM_SIZE(SIZE_MINIMIZED) sans le transmettre à winit. Le mécanisme Visible(false)/Visible(true)/Maximized d'ADR-011 reste en filet de sécurité si le hook échoue.
+Raison : Win+D minimise toutes les fenêtres top-level via ShowWindow(SW_MINIMIZE), ce qui détruisait la surface glow et faisait disparaître l'overlay ~1,5 s. Bloquer la minimisation avant winit garde la surface GL intacte et l'overlay visible sur le bureau.
+Conséquence : le sous-classement doit être installé après création de chaque fenêtre (fenêtre overlay + viewports immédiats) ; ne pas passer par SetParent (ADR-010).

@@ -2284,6 +2284,10 @@ impl PalisadesApp {
             dwm::enforce_desktop_window("Palisades Overlay");
             dwm::enforce_tool_window("Palisades Island");
             dwm::enforce_tool_window("Palisades Now Playing");
+            // Win+D / Win+M ne doivent jamais minimiser ni fermer l'overlay.
+            dwm::install_no_minimize("Palisades Overlay");
+            dwm::install_no_minimize("Palisades Island");
+            dwm::install_no_minimize("Palisades Now Playing");
         }
         if self.last_bottom.elapsed() >= Duration::from_millis(500) {
             // winit réapplique ses propres styles à chaque changement d'état :
