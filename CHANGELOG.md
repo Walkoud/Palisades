@@ -47,6 +47,11 @@
 - Dashboard : sidebar 220 px avec icônes vectorielles, bord actif 4 px #7DD3FC, fonds #0F7DD3FC/#087DD3FC, libellés .NET (Restart Palisades…) ; page Dashboard en 2 colonnes (liste containers + widgets actifs | Widget Customization 340 px), cartes containers style XAML (rayon 12, aperçu header/body, 4 icônes, compteur, ✕), vue Simple list, bouton New + #3B82F6 avec menu Kali (Standard/SVG/Android/Folder Portal/Widgets), contrôles Arctic custom (toggle switch 36x20, checkbox 16x16, sliders piste 4 px/pouce 12x20, combo thème 180 px).
 - Libellés français résiduels des pages/menus passés en anglais (langue par défaut du .NET).
 
+### Pages dashboard + header container alignés sur le XAML (2026-12-17)
+- Toutes les pages passent en cartes Arctic (rayon 8, padding 20, marge 12, titres 16 SemiBold accent) : Containers (Container Properties, Shortcuts, Android Folder Settings, Behavior, Containers, Colors avec pastilles, Application Settings, Folder Portal, Private Box, Backup & Administration), Defaults (5 cartes), Desk Settings, Snapshots (liste avec ↩/✎/✕, renommage inline), Themes Manager (liste + aperçu + apply to all/specific), Plugins Manager (2 colonnes + ajout de widgets), Dynamic Island, App Settings (Application/Performance/Discord/Backup/Updates/About).
+- Header container : boutons hamburger 34x30 / recherche 30x30 / lock 30x30 / chevron 34x30, masqués (opacité 0, non cliquables) hors survol sauf AutoHide/Curtain, comme le XAML ; icônes de sous-menus 🎨 ⚙ ⚡ 🔧.
+- Menu widget : sous-menu System Monitor Settings… (Show CPU/Memory), flags appliqués au gadget sysmon ; horloge 12h/24h.
+
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
 - Pochette SMTC non récupérée, crests football en URL non affichés en texture, pas de menu tray, pas d'auto-organize (filtre par type seulement), Dynamic Island sans fenêtre taskbar séparée.

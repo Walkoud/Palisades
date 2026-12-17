@@ -76,7 +76,7 @@ impl SysmonState {
         }
     }
 
-    pub fn draw(&self, ui: &mut egui::Ui) {
+    pub fn draw(&self, ui: &mut egui::Ui, show_cpu: bool, show_mem: bool) {
         fn bar(ui: &mut egui::Ui, frac: f32, fill: egui::Color32) {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
             let painter = ui.painter();
@@ -85,21 +85,25 @@ impl SysmonState {
             filled.set_width(rect.width() * frac.clamp(0.0, 1.0));
             painter.rect_filled(filled, egui::CornerRadius::same(3), fill);
         }
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("CPU Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format!("{:.0} %", self.cpu_percent)).color(egui::Color32::from_rgb(125, 211, 252)).strong());
+        if show_cpu {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("CPU Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{:.0} %", self.cpu_percent)).color(egui::Color32::from_rgb(125, 211, 252)).strong());
+                });
             });
-        });
-        bar(ui, self.cpu_percent / 100.0, egui::Color32::from_rgb(46, 163, 224));
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Memory Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format!("{:.1} GB / {:.1} GB ({:.0} %)", self.mem_used_gb, self.mem_total_gb, self.mem_percent)).color(egui::Color32::from_rgb(192, 132, 252)).strong());
+            bar(ui, self.cpu_percent / 100.0, egui::Color32::from_rgb(46, 163, 224));
+            ui.add_space(4.0);
+        }
+        if show_mem {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Memory Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{:.1} GB / {:.1} GB ({:.0} %)", self.mem_used_gb, self.mem_total_gb, self.mem_percent)).color(egui::Color32::from_rgb(192, 132, 252)).strong());
+                });
             });
-        });
-        bar(ui, self.mem_percent / 100.0, egui::Color32::from_rgb(160, 107, 232));
+            bar(ui, self.mem_percent / 100.0, egui::Color32::from_rgb(160, 107, 232));
+        }
         ui.label(egui::RichText::new(format!("Palisades (this process): {:.1} MB", self.app_mem_mb)).small());
     }
 }

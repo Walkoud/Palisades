@@ -145,6 +145,7 @@ struct PalisadesApp {
     item_menu: Option<ItemMenuState>,
     widget_menu: Option<(usize, Pos2)>,
     new_menu: Option<Pos2>,
+    snap_rename: Option<(usize, String)>,
     dash_container_list: bool,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
@@ -508,6 +509,7 @@ impl PalisadesApp {
             item_menu: None,
             widget_menu: None,
             new_menu: None,
+            snap_rename: None,
             dash_container_list: false,
             menu_rect: None,
             portal_cache: HashMap::new(),
@@ -625,6 +627,12 @@ impl PalisadesApp {
                     let g = &mut self.config.gadgets[gi];
                     let v: f64 = sz.parse().unwrap_or(36.0);
                     set_custom(g, "font_size", serde_json::json!(v));
+                    self.mark_dirty();
+                } else if other == "sys_cpu" || other == "sys_mem" {
+                    let g = &mut self.config.gadgets[gi];
+                    let key = if other == "sys_cpu" { "show_cpu" } else { "show_mem" };
+                    let cur = g.custom.get(key).and_then(|v| v.as_bool()).unwrap_or(true);
+                    set_custom(g, key, serde_json::json!(!cur));
                     self.mark_dirty();
                 }
             }
@@ -1114,11 +1122,16 @@ impl PalisadesApp {
                         .show(ui, |ui| {
                             ui.set_min_size(Vec2::new(fw, fh));
                             if c.show_title {
+                                // XAML : les boutons du header (hamburger/recherche/lock/chevron)
+                                // sont invisibles (opacity 0, non cliquables) tant que le
+                                // container n'est pas survolé, sauf en AutoHide/Curtain.
+                                let header_controls = hovered || c.auto_hide || c.is_curtain_mode;
                                 ui.horizontal(|ui| {
-                                    ui.add_space(6.0);
+                                    ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                                    ui.add_space(2.0);
                                     let icon_len = c.header_icon_size.max(6.0).clamp(8.0, 20.0);
-                                    let (menu_rect, menu_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
-                                    {
+                                    let (menu_rect, menu_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
+                                    if header_controls {
                                         let p = ui.painter();
                                         let cx = menu_rect.center().x;
                                         for dy in [-4.5f32, 0.0, 4.5] {
@@ -1129,12 +1142,12 @@ impl PalisadesApp {
                                             );
                                         }
                                     }
-                                    if menu_resp.clicked() {
+                                    if header_controls && menu_resp.clicked() {
                                         hamburger_clicked = true;
                                         // marqueur: ouvre le menu hamburger via menu_for (appliqué après Area)
                                     }
-                                    let (search_rect, search_resp) = ui.allocate_exact_size(Vec2::new(28.0, 30.0), Sense::click());
-                                    {
+                                    let (search_rect, search_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
+                                    if header_controls {
                                         let p = ui.painter();
                                         let ctr = Pos2::new(search_rect.center().x - 2.0, search_rect.center().y - 2.0);
                                         let r = (icon_len * 0.32).max(3.0);
@@ -1144,10 +1157,10 @@ impl PalisadesApp {
                                             Stroke::new(1.4, title_c),
                                         );
                                     }
-                                    if search_resp.clicked() {
+                                    if header_controls && search_resp.clicked() {
                                         search_toggle = true;
                                     }
-                                    let title_w = (fw - 170.0).max(50.0);
+                                    let title_w = (fw - 134.0).max(50.0);
                                     let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                     if editing_this {
                                         let out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
@@ -1173,17 +1186,18 @@ impl PalisadesApp {
                                             ctx_menu_open = Some(p);
                                         }
                                     }
-                                    let _ = menu_rect;
                                     if c.is_password_locked {
-                                        let (lock_rect, _) = ui.allocate_exact_size(Vec2::new(24.0, 30.0), Sense::hover());
-                                        let p = ui.painter();
-                                        let cx = lock_rect.center().x;
-                                        let cy = lock_rect.center().y;
-                                        p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, title_c));
-                                        p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), title_c);
+                                        let (lock_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
+                                        if header_controls {
+                                            let p = ui.painter();
+                                            let cx = lock_rect.center().x;
+                                            let cy = lock_rect.center().y;
+                                            p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, title_c));
+                                            p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), title_c);
+                                        }
                                     }
-                                    let (chev_rect, chev_resp) = ui.allocate_exact_size(Vec2::new(28.0, 30.0), Sense::click());
-                                    {
+                                    let (chev_rect, chev_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
+                                    if header_controls {
                                         let p = ui.painter();
                                         let cx = chev_rect.center().x;
                                         let cy = chev_rect.center().y;
@@ -1191,9 +1205,10 @@ impl PalisadesApp {
                                         p.line_segment([Pos2::new(cx - 5.0, cy + dy1), Pos2::new(cx, cy + dy2)], Stroke::new(1.5, title_c));
                                         p.line_segment([Pos2::new(cx, cy + dy2), Pos2::new(cx + 5.0, cy + dy1)], Stroke::new(1.5, title_c));
                                     }
-                                    if chev_resp.clicked() {
+                                    if header_controls && chev_resp.clicked() {
                                         collapse_toggle = true;
                                     }
+                                    ui.add_space(2.0);
                                 });
                             }
                             if self.search_open.contains(&c.id) {
@@ -1469,13 +1484,13 @@ impl PalisadesApp {
                         menu::Entry::item("sort", "Sort all"),
                         menu::Entry::item("refresh", "Refresh"),
                         menu::Entry::item("rename", "Rename"),
-                    ]),
+                    ]).with_icon("⚡"),
                     menu::Entry::sub("Configuration", vec![
                         menu::Entry::item("settings", "Settings"),
                         menu::Entry::item("rules", "Sort rules"),
                         menu::Entry::sep(),
                         menu::Entry::item("setdefault", "Set as default"),
-                    ]),
+                    ]).with_icon("🔧"),
                     menu::Entry::sep(),
                     menu::Entry::item("delete", "Delete"),
                 ];
@@ -1709,7 +1724,11 @@ impl PalisadesApp {
                                     let tcol = g.custom.get("text_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, 1.0)).unwrap_or_else(|| Color32::from_rgb(110, 198, 255));
                                     clock::draw(ui, show_s, is24, fsize, tcol);
                                 }
-                                GadgetKind::Sysmon => sysmon_ref.draw(ui),
+                                GadgetKind::Sysmon => {
+                                    let show_cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let show_mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    sysmon_ref.draw(ui, show_cpu, show_mem);
+                                }
                                 GadgetKind::PostIt => {
                                     if let Some(text) = postit_text.as_mut() {
                                         postit::draw(ui, text, &mut postit_font);
@@ -1844,6 +1863,18 @@ impl PalisadesApp {
                                         menu::Entry::check("clock_size:64", "Huge (64pt)", (fsz - 64.0).abs() < 0.1),
                                     ],
                                 ),
+                            ],
+                        ));
+                    }
+                    GadgetKind::Sysmon => {
+                        let cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
+                        let mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
+                        entries.push(menu::Entry::sep());
+                        entries.push(menu::Entry::sub(
+                            "System Monitor Settings...",
+                            vec![
+                                menu::Entry::check("sys_cpu", "Show CPU Utilization", cpu),
+                                menu::Entry::check("sys_mem", "Show Memory Utilization", mem),
                             ],
                         ));
                     }

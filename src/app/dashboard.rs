@@ -286,6 +286,74 @@ fn section_label(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(12.0).strong().color(ACCENT));
 }
 
+/// Carte de page du dashboard : Border CornerRadius=8, Padding=20, marge basse 12.
+fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(GUI_CARD)
+        .stroke(Stroke::new(1.0, GUI_BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            add(ui);
+        });
+    ui.add_space(12.0);
+}
+
+fn card_title(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(16.0).strong().color(ACCENT));
+    ui.add_space(8.0);
+}
+
+fn arctic_text_edit(ui: &mut Ui, buf: &mut String, width: f32, hint: &str) -> bool {
+    ui.scope(|ui| {
+        ui.visuals_mut().extreme_bg_color = Color32::from_rgb(0x1F, 0x27, 0x31);
+        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x2D, 0x3A, 0x4B));
+        ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+        ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+        ui.add(egui::TextEdit::singleline(buf).desired_width(width).hint_text(hint)).changed()
+    })
+    .inner
+}
+
+/// Grille de 10 pastilles de couleur (UniformGrid Columns=11 du XAML).
+fn color_swatches(ui: &mut Ui, current: &mut String) -> bool {
+    const SWATCHES: [(&str, &str); 10] = [
+        ("#000000", "#FF000000"),
+        ("#1E3A5F", "#FF1E3A5F"),
+        ("#3A1E5F", "#FF3A1E5F"),
+        ("#1E4A3A", "#FF1E4A3A"),
+        ("#5F4E1E", "#FF5F4E1E"),
+        ("#5F2D1E", "#FF5F2D1E"),
+        ("#4A1E3A", "#FF4A1E3A"),
+        ("#1E4A5F", "#FF1E4A5F"),
+        ("#151515", "#FF151515"),
+        ("#1A1A2E", "#FF1A1A2E"),
+    ];
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+        for (display, val) in SWATCHES {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::click());
+            let p = ui.painter().clone();
+            p.rect_filled(rect, CornerRadius::same(3), theme::parse_color(display, 1.0));
+            let is_cur = current.eq_ignore_ascii_case(val);
+            if is_cur {
+                p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(2.0, ACCENT), egui::StrokeKind::Inside);
+            } else if resp.hovered() {
+                p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+            }
+            if resp.clicked() {
+                *current = val.to_string();
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 fn hex_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -943,83 +1011,445 @@ impl PalisadesApp {
 
     fn page_containers(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>) {
         ui.label(egui::RichText::new("Containers").size(28.0).strong().color(GUI_TEXT));
-        ui.horizontal(|ui| {
-            ui.label("Chemin raccourci/dossier:");
-            ui.add(egui::TextEdit::singleline(&mut self.new_path).desired_width(320.0).hint_text("C:\\...\\app.exe ou dossier"));
-        });
         ui.add_space(8.0);
-        for i in 0..self.config.containers.len() {
-            let count = self.config.containers[i].shortcuts.len();
-            let visible = self.config.containers[i].is_visible;
-            egui::Frame::new()
-                .fill(GUI_CARD)
-                .corner_radius(CornerRadius::same(8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut nm = self.config.containers[i].name.clone();
-                        if ui.add(egui::TextEdit::singleline(&mut nm).desired_width(150.0)).changed() {
-                            self.config.containers[i].name = nm;
-                            self.mark_dirty();
-                        }
-                        ui.label(format!("{} items", count));
-                        if ui.button("Propriétés").clicked() {
-                            self.selected_container = Some(i);
-                            self.selected_gadget = None;
-                        }
-                        if ui.button("+ Raccourci").clicked() {
-                            let p = self.new_path.trim().to_string();
-                            if !p.is_empty() {
-                                let path = std::path::Path::new(&p);
-                                if path.is_dir() {
-                                    for item in read_folder_items(&p) {
-                                        self.config.containers[i].shortcuts.push(item);
-                                    }
-                                } else {
-                                    self.config.containers[i].shortcuts.push(Item {
-                                        name: path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| p.clone()),
-                                        target_path: p.clone(),
-                                        ..Default::default()
-                                    });
-                                }
-                                self.mark_dirty();
+        let mut changed = false;
+
+        // -------- Container Properties --------
+        self.selected_gadget = None;
+        let sel_idx = self.selected_container.filter(|i| *i < self.config.containers.len());
+        arctic_card(ui, |ui| {
+            card_title(ui, "Container Properties");
+            ui.horizontal(|ui| {
+                ui.label("Select Container");
+                let cur_name = sel_idx.map(|i| self.config.containers[i].name.clone()).unwrap_or_default();
+                egui::ComboBox::from_id_salt("cont_select_combo")
+                    .width(260.0)
+                    .selected_text(cur_name)
+                    .show_ui(ui, |ui| {
+                        for i in 0..self.config.containers.len() {
+                            let nm = self.config.containers[i].name.clone();
+                            if ui.selectable_label(sel_idx == Some(i), nm).clicked() {
+                                self.selected_container = Some(i);
                             }
                         }
-                        if ui.button(if visible { "Masquer" } else { "Montrer" }).clicked() {
-                            self.config.containers[i].is_visible = !visible;
-                            self.mark_dirty();
+                    });
+            });
+            if let Some(i) = sel_idx {
+                ui.horizontal(|ui| {
+                    ui.label("Container Name");
+                    let mut nm = self.config.containers[i].name.clone();
+                    if arctic_text_edit(ui, &mut nm, 260.0, "") {
+                        self.config.containers[i].name = nm;
+                        changed = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Reset to Defaults").clicked() {
+                        let id = self.config.containers[i].id.clone();
+                        let mut d = self.config.defaults.clone();
+                        d.id = id;
+                        d.x = self.config.containers[i].x;
+                        d.y = self.config.containers[i].y;
+                        d.shortcuts = self.config.containers[i].shortcuts.clone();
+                        self.config.containers[i] = d;
+                        changed = true;
+                    }
+                    if ui.button("Save Defaults").clicked() {
+                        self.config.defaults = self.config.containers[i].clone();
+                        changed = true;
+                    }
+                    if ui.button("Duplicate").clicked() {
+                        let mut dup = self.config.containers[i].clone();
+                        dup.id = crate::core::container::new_id();
+                        dup.x += 30.0;
+                        dup.y += 30.0;
+                        self.config.containers.push(dup);
+                        changed = true;
+                    }
+                    if ui.button("Delete Container").clicked() {
+                        remove_c.set(Some(i));
+                    }
+                });
+            }
+        });
+
+        // -------- Ajout de raccourci (chemin) --------
+        arctic_card(ui, |ui| {
+            card_title(ui, "Shortcuts");
+            ui.horizontal(|ui| {
+                ui.label("Shortcut / folder path:");
+                arctic_text_edit(ui, &mut self.new_path, 320.0, "C:\\...\\app.exe or folder");
+                if ui.button("+ Add").clicked() {
+                    if let Some(i) = sel_idx {
+                        let p = self.new_path.trim().to_string();
+                        if !p.is_empty() {
+                            let path = std::path::Path::new(&p);
+                            if path.is_dir() {
+                                for item in read_folder_items(&p) {
+                                    self.config.containers[i].shortcuts.push(item);
+                                }
+                            } else {
+                                self.config.containers[i].shortcuts.push(Item {
+                                    name: path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| p.clone()),
+                                    target_path: p.clone(),
+                                    ..Default::default()
+                                });
+                            }
+                            changed = true;
                         }
-                        if ui.button("Supprimer").clicked() {
-                            remove_c.set(Some(i));
+                    }
+                }
+            });
+            if let Some(i) = sel_idx {
+                let c = self.config.containers[i].clone();
+                ui.label(format!("{} items", c.shortcuts.len()));
+                ui.horizontal_wrapped(|ui| {
+                    for (k, item) in c.shortcuts.iter().take(24).enumerate() {
+                        let label = truncate_name(&item.display_name(), 16);
+                        if ui.small_button(format!("{} ×", label)).on_hover_text("Remove").clicked() {
+                            self.config.containers[i].shortcuts.remove(k);
+                            changed = true;
+                            break;
                         }
+                    }
+                });
+            }
+        });
+
+        if let Some(i) = self.selected_container.filter(|i| *i < self.config.containers.len()) {
+            // -------- Android Folder Settings --------
+            if self.config.containers[i].is_android_folder {
+                arctic_card(ui, |ui| {
+                    card_title(ui, "Android Folder Settings");
+                    let c = &mut self.config.containers[i];
+                    changed |= arctic_slider(ui, &mut c.android_panel_width, 280.0, 900.0, "Panel width");
+                    changed |= arctic_slider(ui, &mut c.android_panel_height, 200.0, 700.0, "Panel height");
+                    changed |= arctic_slider(ui, &mut c.android_icon_size, 32.0, 120.0, "Icon size");
+                    changed |= arctic_switch(ui, &mut c.android_show_label, "Show name under the tile");
+                    changed |= arctic_slider(ui, &mut c.android_panel_corner_radius, 0.0, 40.0, "Corner radius");
+                    changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line names");
+                    ui.horizontal(|ui| {
+                        ui.label("Panel background color");
+                        changed |= arctic_text_edit(ui, &mut c.android_panel_background_color, 110.0, "#F21E3A5F");
                     });
                 });
+            }
+
+            // -------- Behavior --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Behavior");
+                let c = &mut self.config.containers[i];
+                changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-hide when inactive");
+                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 3000.0, "Hide delay (ms)");
+                changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
+                changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
+                ui.horizontal(|ui| {
+                    ui.label("Direction");
+                    egui::ComboBox::from_id_salt("cont_curtain_dir")
+                        .selected_text(c.curtain_direction.clone())
+                        .show_ui(ui, |ui| {
+                            for d in ["LeftToRight", "RightToLeft", "TopToBottom", "BottomToTop"] {
+                                changed |= ui.selectable_value(&mut c.curtain_direction, d.to_string(), d).changed();
+                            }
+                        });
+                });
+                changed |= arctic_slider(ui, &mut c.curtain_open_width, 100.0, 800.0, "Open Width");
+                changed |= arctic_slider(ui, &mut c.curtain_shortcut_icon_size, 16.0, 64.0, "Icon Size");
+                changed |= arctic_switch(ui, &mut c.is_locked, "Lock position");
+                changed |= arctic_slider(ui, &mut c.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
+                let mut single = !c.open_on_double_click;
+                if arctic_switch(ui, &mut single, "Single-click to open") {
+                    c.open_on_double_click = !single;
+                    changed = true;
+                }
+                changed |= arctic_switch(ui, &mut c.is_visible, "Visible");
+                changed |= arctic_switch(ui, &mut c.is_android_folder, "Android Folder");
+            });
+
+            // -------- Containers (affichage) --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Containers");
+                let c = &mut self.config.containers[i];
+                changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
+                ui.horizontal(|ui| {
+                    ui.label("View mode");
+                    egui::ComboBox::from_id_salt("cont_view_mode")
+                        .selected_text(if c.view_mode.is_empty() { "Icons".to_string() } else { c.view_mode.clone() })
+                        .show_ui(ui, |ui| {
+                            for v in ["Icons", "Details"] {
+                                changed |= ui.selectable_value(&mut c.view_mode, v.to_string(), v).changed();
+                            }
+                        });
+                });
+                changed |= arctic_slider(ui, &mut c.shortcut_icon_size, 24.0, 64.0, "Icon size");
+                changed |= arctic_slider(ui, &mut c.animation_speed_ms, 100.0, 1000.0, "Animation speed");
+                changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line shortcut names");
+                changed |= arctic_switch(ui, &mut c.show_counter, "Show item counter");
+                ui.label("Auto-Sort Categories (filter type)");
+                ui.horizontal_wrapped(|ui| {
+                    for f in ["All", "Applications", "Documents", "Folders", "Images", "Music", "Archives", "Links"] {
+                        if ui.selectable_label(c.filter_type == f, f).clicked() {
+                            c.filter_type = f.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            });
+
+            // -------- Colors --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Colors");
+                let c = &mut self.config.containers[i];
+                field_label(ui, "Header Background");
+                changed |= color_swatches(ui, &mut c.header_color);
+                hex_field(ui, "Custom", &mut c.header_color);
+                field_label(ui, "Body Background");
+                changed |= color_swatches(ui, &mut c.body_color);
+                hex_field(ui, "Custom", &mut c.body_color);
+                ui.add_space(4.0);
+                hex_field(ui, "Title Color", &mut c.title_color);
+                hex_field(ui, "Labels Color", &mut c.labels_color);
+                ui.add_space(4.0);
+                ui.label("Gradient");
+                match &mut c.gradient_end_color {
+                    Some(s) => {
+                        changed |= hex_field(ui, "Gradient end", s);
+                        if ui.button("Disable gradient").clicked() {
+                            c.gradient_end_color = None;
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        if ui.button("Enable gradient").clicked() {
+                            c.gradient_end_color = Some("#FF1A1A2E".to_string());
+                            changed = true;
+                        }
+                    }
+                }
+                changed |= arctic_slider(ui, &mut c.gradient_angle, 0.0, 360.0, "Gradient angle");
+                changed |= arctic_switch(ui, &mut c.header_gradient_enabled, "Header gradient");
+                changed |= arctic_switch(ui, &mut c.body_gradient_enabled, "Body gradient");
+                changed |= arctic_slider(ui, &mut c.opacity, 0.0, 100.0, "Opacity");
+                changed |= arctic_slider(ui, &mut c.body_opacity, 0.0, 100.0, "Body Opacity");
+                changed |= arctic_slider(ui, &mut c.idle_opacity, 0.0, 100.0, "Opacity Inactive");
+                changed |= arctic_slider(ui, &mut c.active_opacity, 0.0, 100.0, "Opacity Active");
+                changed |= arctic_slider(ui, &mut c.corner_radius, 0.0, 30.0, "Corner radius");
+                changed |= arctic_switch(ui, &mut c.rounded_corners, "Rounded Corners");
+                changed |= arctic_switch(ui, &mut c.show_border, "Show Border");
+                changed |= arctic_switch(ui, &mut c.show_title, "Show Title");
+                changed |= arctic_slider(ui, &mut c.title_font_size, 9.0, 20.0, "Title Font Size");
+                changed |= arctic_slider(ui, &mut c.header_icon_size, 6.0, 16.0, "Icon size (header)");
+                changed |= arctic_switch(ui, &mut c.title_hover_effect, "Highlight on hover");
+                changed |= arctic_switch(ui, &mut c.show_resize_handle, "Show resize handle");
+            });
+
+            // -------- Application Settings --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Application Settings");
+                let c = &mut self.config.containers[i];
+                changed |= arctic_switch(ui, &mut c.filter_enabled, "Enable filter");
+                changed |= arctic_switch(ui, &mut c.is_svg_button_container, "SVG Button Container");
+                ui.horizontal(|ui| {
+                    ui.label("Type (filter)");
+                    egui::ComboBox::from_id_salt("cont_filter_type")
+                        .selected_text(c.filter_type.clone())
+                        .show_ui(ui, |ui| {
+                            for f in ["All", "Applications", "Documents", "Folders", "Images", "Music", "Archives", "Links"] {
+                                changed |= ui.selectable_value(&mut c.filter_type, f.to_string(), f).changed();
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Pattern (filter)");
+                    changed |= arctic_text_edit(ui, &mut c.filter_pattern, 240.0, "Filter pattern");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Title Font Family");
+                    changed |= arctic_text_edit(ui, &mut c.title_font_family, 160.0, "Segoe UI");
+                });
+            });
+
+            // -------- Folder Portal --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Folder Portal");
+                ui.horizontal(|ui| {
+                    ui.label("Path:");
+                    let c = &mut self.config.containers[i];
+                    changed |= arctic_text_edit(ui, &mut c.folder_portal_path, 320.0, "C:\\Users\\...");
+                });
+                ui.label("Content is synced live from this folder.");
+            });
+
+            // -------- Private Box --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Private Box");
+                if self.config.containers[i].password_hash.is_empty() {
+                    ui.label("Set a password");
+                    arctic_text_edit(ui, &mut self.lock_new_pw, 220.0, "New Password");
+                    arctic_text_edit(ui, &mut self.lock_confirm_pw, 220.0, "Confirm Password");
+                    if ui.button("Set Password").clicked() {
+                        if !self.lock_new_pw.is_empty() && self.lock_new_pw == self.lock_confirm_pw {
+                            let c = &mut self.config.containers[i];
+                            c.password_hash = crypto::hash_password(&self.lock_new_pw);
+                            c.is_password_locked = true;
+                            let json = serde_json::to_string(&c.shortcuts).unwrap_or_default();
+                            let pw = self.lock_new_pw.clone();
+                            c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, &pw));
+                            c.shortcuts.clear();
+                            self.lock_new_pw.clear();
+                            self.lock_confirm_pw.clear();
+                            self.unlocked.remove(&c.id.clone());
+                            changed = true;
+                        }
+                    }
+                } else {
+                    ui.label("Password active (shortcuts are encrypted).");
+                    if ui.button("Delete password").clicked() {
+                        let c = &mut self.config.containers[i];
+                        c.password_hash.clear();
+                        c.is_password_locked = false;
+                        c.encrypted_shortcuts = None;
+                        changed = true;
+                    }
+                }
+            });
+
+            // -------- Backup & Administration (debug info) --------
+            arctic_card(ui, |ui| {
+                card_title(ui, "Backup & Administration");
+                let c = self.config.containers[i].clone();
+                ui.label(format!("X: {:.1}   Y: {:.1}   Width: {:.1}   Height: {:.1}", c.x, c.y, c.width, c.height));
+                ui.label(format!("Curtain: {} ({:?})", c.is_curtain_mode, c.curtain_direction));
+                ui.horizontal(|ui| {
+                    if ui.button("Recenter").clicked() {
+                        let (sw, sh) = crate::platform::dwm::screen_size();
+                        self.config.containers[i].x = ((sw as f32 - c.width) * 0.5).max(0.0);
+                        self.config.containers[i].y = ((sh as f32 - c.height) * 0.5).max(0.0);
+                        changed = true;
+                    }
+                });
+            });
+        }
+        if changed {
+            self.mark_dirty();
         }
     }
 
     fn page_defaults(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Defaults").size(28.0).strong().color(GUI_TEXT));
-        ui.label("These settings apply to new containers.");
         ui.add_space(8.0);
         let mut changed = false;
-        {
+        arctic_card(ui, |ui| {
+            card_title(ui, "Default Options");
+            ui.label("These settings apply to new containers.");
+            ui.horizontal(|ui| {
+                ui.label("Default name");
+                let mut nm = self.config.defaults.name.clone();
+                if arctic_text_edit(ui, &mut nm, 240.0, "") {
+                    self.config.defaults.name = nm;
+                    changed = true;
+                }
+            });
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Colors");
             let d = &mut self.config.defaults;
-            changed |= ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(220.0)).changed();
-            changed |= hex_field(ui, "Header", &mut d.header_color);
-            changed |= hex_field(ui, "Body", &mut d.body_color);
-            changed |= hex_field(ui, "Title", &mut d.title_color);
-            changed |= hex_field(ui, "Labels", &mut d.labels_color);
+            changed |= arctic_slider(ui, &mut d.idle_opacity, 0.0, 100.0, "Opacity (inactive)");
+            changed |= arctic_slider(ui, &mut d.active_opacity, 0.0, 100.0, "Opacity (active)");
             changed |= arctic_slider(ui, &mut d.opacity, 0.0, 100.0, "Opacity");
             changed |= arctic_slider(ui, &mut d.body_opacity, 0.0, 100.0, "Body Opacity");
-            changed |= arctic_slider(ui, &mut d.corner_radius, 0.0, 32.0, "Corner radius");
-            changed |= arctic_slider(ui, &mut d.shortcut_icon_size, 20.0, 72.0, "Icon size");
-            changed |= arctic_switch(ui, &mut d.show_title, "Show Title");
+            ui.horizontal(|ui| {
+                ui.label("View mode");
+                egui::ComboBox::from_id_salt("def_view_mode")
+                    .selected_text(if d.view_mode.is_empty() { "Icons".to_string() } else { d.view_mode.clone() })
+                    .show_ui(ui, |ui| {
+                        for v in ["Icons", "Details"] {
+                            changed |= ui.selectable_value(&mut d.view_mode, v.to_string(), v).changed();
+                        }
+                    });
+            });
+            changed |= arctic_slider(ui, &mut d.shortcut_icon_size, 24.0, 64.0, "Icon size");
+            changed |= arctic_slider(ui, &mut d.animation_speed_ms, 100.0, 1000.0, "Anim. speed");
+            changed |= arctic_slider(ui, &mut d.corner_radius, 0.0, 30.0, "Corner radius");
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Header");
+            let d = &mut self.config.defaults;
+            changed |= arctic_switch(ui, &mut d.show_title, "Show title");
+            ui.horizontal(|ui| {
+                ui.label("Font");
+                changed |= arctic_text_edit(ui, &mut d.title_font_family, 140.0, "Segoe UI");
+            });
+            changed |= arctic_slider(ui, &mut d.title_font_size, 9.0, 20.0, "Title font size");
+            ui.horizontal(|ui| {
+                ui.label("Alignment");
+                if d.title_alignment.is_empty() {
+                    d.title_alignment = "Center".to_string();
+                }
+                egui::ComboBox::from_id_salt("def_title_align")
+                    .selected_text(d.title_alignment.clone())
+                    .show_ui(ui, |ui| {
+                        for a in ["Left", "Center", "Right"] {
+                            changed |= ui.selectable_value(&mut d.title_alignment, a.to_string(), a).changed();
+                        }
+                    });
+            });
+            changed |= arctic_slider(ui, &mut d.header_icon_size, 6.0, 16.0, "Icon size");
+            changed |= arctic_switch(ui, &mut d.title_hover_effect, "Highlight on hover");
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Behavior");
+            let d = &mut self.config.defaults;
+            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-hide");
+            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 3000.0, "Delay (ms)");
+            changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
+            changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
+            let mut single = !d.open_on_double_click;
+            if arctic_switch(ui, &mut single, "Open with single click") {
+                d.open_on_double_click = !single;
+                changed = true;
+            }
+            changed |= arctic_switch(ui, &mut d.two_line_shortcuts, "Two-line shortcut names");
             changed |= arctic_switch(ui, &mut d.rounded_corners, "Rounded Corners");
             changed |= arctic_switch(ui, &mut d.show_border, "Show Border");
             changed |= arctic_switch(ui, &mut d.show_counter, "Show Item Counter");
-            changed |= arctic_switch(ui, &mut d.two_line_shortcuts, "Two-line shortcut names");
             changed |= arctic_switch(ui, &mut d.show_shortcut_arrow, "Show shortcut arrow");
             changed |= arctic_switch(ui, &mut d.show_resize_handle, "Show resize handle");
-        }
+            changed |= arctic_switch(ui, &mut d.show_recycle_bin, "Show Recycle Bin");
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Default Colors");
+            let d = &mut self.config.defaults;
+            field_label(ui, "Header Background");
+            changed |= color_swatches(ui, &mut d.header_color);
+            hex_field(ui, "Custom", &mut d.header_color);
+            field_label(ui, "Body Background");
+            changed |= color_swatches(ui, &mut d.body_color);
+            hex_field(ui, "Custom", &mut d.body_color);
+            ui.add_space(4.0);
+            hex_field(ui, "Title Color", &mut d.title_color);
+            hex_field(ui, "Labels Color", &mut d.labels_color);
+            ui.add_space(4.0);
+            ui.label("Gradient");
+            match &mut d.gradient_end_color {
+                Some(s) => {
+                    changed |= hex_field(ui, "Gradient end", s);
+                    if ui.button("Disable gradient").clicked() {
+                        d.gradient_end_color = None;
+                        changed = true;
+                    }
+                }
+                None => {
+                    if ui.button("Enable gradient").clicked() {
+                        d.gradient_end_color = Some("#FF1A1A2E".to_string());
+                        changed = true;
+                    }
+                }
+            }
+            changed |= arctic_slider(ui, &mut d.gradient_angle, 0.0, 360.0, "Gradient angle");
+            changed |= arctic_switch(ui, &mut d.header_gradient_enabled, "Header gradient");
+            changed |= arctic_switch(ui, &mut d.body_gradient_enabled, "Body gradient");
+        });
         if changed {
             self.mark_dirty();
         }
@@ -1027,21 +1457,26 @@ impl PalisadesApp {
 
     fn page_desk(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Desk Settings").size(28.0).strong().color(GUI_TEXT));
+        ui.add_space(8.0);
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label("Theme");
-            self.theme_combo(ui);
+        arctic_card(ui, |ui| {
+            card_title(ui, "Global Theme");
+            ui.horizontal(|ui| {
+                ui.label("Theme");
+                self.theme_combo(ui);
+            });
+            changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
         });
-        changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
-        changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
-        changed |= arctic_switch(ui, &mut self.config.settings.now_playing_bar, "Pin Now Playing bar to taskbar");
-        ui.horizontal(|ui| {
-            ui.label("Football league (ESPN slug):");
-            changed |= ui
-                .add(egui::TextEdit::singleline(&mut self.config.settings.football_league).desired_width(90.0))
-                .changed();
+        arctic_card(ui, |ui| {
+            card_title(ui, "Widgets");
+            changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
+            changed |= arctic_switch(ui, &mut self.config.settings.now_playing_bar, "Pin Now Playing bar to taskbar");
+            ui.horizontal(|ui| {
+                ui.label("Football league (ESPN slug):");
+                changed |= arctic_text_edit(ui, &mut self.config.settings.football_league, 90.0, "eng.1");
+            });
+            ui.label("Detailed island settings are on the Dynamic Island page.");
         });
-        ui.label("Detailed island settings are on the Dynamic Island page.");
         if changed {
             self.mark_dirty();
         }
@@ -1049,78 +1484,249 @@ impl PalisadesApp {
 
     fn page_snapshots(&mut self, ui: &mut Ui, remove_s: &std::cell::Cell<Option<usize>>) {
         ui.label(egui::RichText::new("Snapshots").size(28.0).strong().color(GUI_TEXT));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.snap_name).hint_text("Snapshot name"));
-            if ui.button("+ Capture").clicked() {
-                let (y, mo, d, h, mi, s, _) = clock::now_parts();
-                let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, mo, d, h, mi, s);
-                let name = if self.snap_name.is_empty() { stamp.clone() } else { self.snap_name.clone() };
-                self.config.snapshots.push(crate::core::config::Snapshot {
-                    name,
-                    created_at: stamp,
-                    containers: self.config.containers.clone(),
-                    gadgets: self.config.gadgets.clone(),
+        ui.add_space(8.0);
+        let mut changed = false;
+        let mut clear_all = false;
+        let mut restore: Option<usize> = None;
+        let mut new_rename: Option<(usize, String)> = None;
+        arctic_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Snapshots").size(16.0).strong().color(ACCENT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("+ Capture Snapshot").clicked() {
+                        let (y, mo, d, h, mi, s, _) = clock::now_parts();
+                        let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
+                        let name = if self.snap_name.is_empty() {
+                            format!("Snapshot {}", self.config.snapshots.len() + 1)
+                        } else {
+                            self.snap_name.clone()
+                        };
+                        self.config.snapshots.push(crate::core::config::Snapshot {
+                            name,
+                            created_at: stamp,
+                            containers: self.config.containers.clone(),
+                            gadgets: self.config.gadgets.clone(),
+                        });
+                        self.snap_name.clear();
+                        changed = true;
+                    }
+                    if ui.button("Clear all").clicked() {
+                        clear_all = true;
+                    }
                 });
-                self.snap_name.clear();
-                self.mark_dirty();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Snapshot name");
+                arctic_text_edit(ui, &mut self.snap_name, 220.0, "Optional name");
+            });
+            ui.add_space(4.0);
+            let n = self.config.snapshots.len();
+            for i in (0..n).rev() {
+                let s = self.config.snapshots[i].clone();
+                Frame::new()
+                    .fill(GUI_BG)
+                    .stroke(Stroke::new(1.0, GUI_BORDER))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(&s.name).size(13.0).strong().color(GUI_TEXT));
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&s.created_at).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                                    ui.label(egui::RichText::new("Manual").size(10.0).color(ACCENT));
+                                });
+                                ui.label(format!("{} containers, {} widgets", s.containers.len(), s.gadgets.len()));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let del = egui::Button::new(egui::RichText::new("✕").size(10.0).color(Color32::from_rgb(0xFC, 0xA5, 0xA5)))
+                                    .fill(Color32::from_rgb(0x2C, 0x1A, 0x1A))
+                                    .min_size(Vec2::new(26.0, 26.0));
+                                if ui.add(del).on_hover_text("Delete").clicked() {
+                                    remove_s.set(Some(i));
+                                }
+                                let ren = egui::Button::new("✎").min_size(Vec2::new(26.0, 26.0));
+                                if ui.add(ren).on_hover_text("Rename").clicked() {
+                                    new_rename = Some((i, s.name.clone()));
+                                }
+                                let res = egui::Button::new("↩").min_size(Vec2::new(26.0, 26.0));
+                                if ui.add(res).on_hover_text("Restore").clicked() {
+                                    restore = Some(i);
+                                }
+                            });
+                        });
+                    });
+                if let Some((ri, mut buf)) = self.snap_rename.clone() {
+                    if ri == i {
+                        ui.horizontal(|ui| {
+                            arctic_text_edit(ui, &mut buf, 200.0, "Snapshot name");
+                            if ui.button("OK").clicked() {
+                                self.config.snapshots[i].name = buf.clone();
+                                self.snap_rename = None;
+                                changed = true;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                self.snap_rename = None;
+                            }
+                        });
+                    }
+                }
+                ui.add_space(4.0);
+            }
+            if n == 0 {
+                ui.label(egui::RichText::new("No snapshots yet. Use + Capture Snapshot to save the current layout.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
             }
         });
-        for i in 0..self.config.snapshots.len() {
-            ui.horizontal(|ui| {
-                ui.label(format!("{} ({})", self.config.snapshots[i].name, self.config.snapshots[i].created_at));
-                if ui.button("Restore").clicked() {
-                    let snap = self.config.snapshots[i].clone();
-                    self.config.containers = snap.containers;
-                    self.config.gadgets = snap.gadgets;
-                    self.mark_dirty();
-                }
-                if ui.button("Delete").clicked() {
-                    remove_s.set(Some(i));
-                }
-            });
+        if let Some(i) = restore {
+            let snap = self.config.snapshots[i].clone();
+            self.config.containers = snap.containers;
+            self.config.gadgets = snap.gadgets;
+            changed = true;
+        }
+        if let Some((i, buf)) = new_rename {
+            self.snap_rename = Some((i, buf));
+        }
+        if clear_all {
+            self.config.snapshots.clear();
+            changed = true;
+        }
+        if changed {
+            self.mark_dirty();
         }
     }
 
     fn page_themes(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Themes Manager").size(28.0).strong().color(GUI_TEXT));
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            for t in theme::presets() {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, 118.0), Sense::hover());
-                let painter = ui.painter().clone();
-                painter.rect_filled(rect, CornerRadius::same(10), theme::parse_color(t.body, 1.0));
-                painter.rect_filled(
-                    Rect::from_min_size(rect.left_top(), Vec2::new(240.0, 28.0)),
-                    CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 },
-                    theme::parse_color(t.header, 1.0),
-                );
-                ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(10.0)), |ui| {
-                    ui.label(egui::RichText::new(t.name).strong().color(theme::parse_color(t.title, 1.0)));
-                    ui.label(egui::RichText::new("Palisades").color(theme::parse_color(t.labels, 1.0)));
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Apply").clicked() {
-                            self.config.settings.theme_name = t.name.to_string();
-                            self.mark_dirty();
+        ui.add_space(8.0);
+        let mut changed = false;
+        let presets = theme::presets();
+        let current_theme = self.config.settings.theme_name.clone();
+        let cur = theme::by_name(&current_theme);
+        arctic_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Themes Manager").size(16.0).strong().color(ACCENT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Apply").clicked() {
+                        self.config.settings.theme_name = current_theme.clone();
+                        changed = true;
+                    }
+                });
+            });
+            ui.label("Select a theme below to apply it.");
+            ui.add_space(4.0);
+            // Liste verticale des thèmes (gauche) + aperçu (droite).
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(190.0);
+                    for t in &presets {
+                        let selected = t.name == cur.name;
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(180.0, 30.0), Sense::click());
+                        let p = ui.painter().clone();
+                        if selected {
+                            p.rect_filled(rect, CornerRadius::ZERO, GUI_BORDER);
                         }
-                        if ui.button("Apply to All Containers").clicked() {
-                            for c in self.config.containers.iter_mut() {
-                                c.header_color = t.header.to_string();
-                                c.body_color = t.body.to_string();
-                                c.title_color = t.title.to_string();
-                                c.labels_color = t.labels.to_string();
-                            }
+                        p.text(
+                            Pos2::new(rect.left() + 10.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            t.name,
+                            egui::FontId::proportional(13.0),
+                            if selected { ACCENT } else { GUI_TEXT },
+                        );
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
                             self.config.settings.theme_name = t.name.to_string();
-                            self.mark_dirty();
+                            changed = true;
+                        }
+                    }
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Shortcuts Preview").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                    ui.add_space(4.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(300.0, 150.0), Sense::hover());
+                    let p = ui.painter().clone();
+                    p.rect_filled(rect, CornerRadius::same(12), theme::parse_color(cur.body, 1.0));
+                    p.rect_filled(
+                        Rect::from_min_size(rect.left_top(), Vec2::new(300.0, 30.0)),
+                        CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 },
+                        theme::parse_color(cur.header, 1.0),
+                    );
+                    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, theme::parse_color(cur.border, 1.0)), egui::StrokeKind::Inside);
+                    p.text(
+                        Pos2::new(rect.center().x, rect.top() + 15.0),
+                        egui::Align2::CENTER_CENTER,
+                        "Minecraft Castle",
+                        egui::FontId::proportional(12.0),
+                        theme::parse_color(cur.title, 1.0),
+                    );
+                    for (k, glyph) in ["⛏", "⚔", "📦"].iter().enumerate() {
+                        let br = Rect::from_min_size(Pos2::new(rect.left() + 20.0 + k as f32 * 46.0, rect.top() + 48.0), Vec2::new(42.0, 42.0));
+                        p.rect_filled(br, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
+                        p.rect_stroke(br, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x15)), egui::StrokeKind::Inside);
+                        p.text(br.center(), egui::Align2::CENTER_CENTER, *glyph, egui::FontId::proportional(18.0), Color32::WHITE);
+                    }
+                    p.text(
+                        Pos2::new(rect.left() + 20.0, rect.bottom() - 16.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Palisades",
+                        egui::FontId::proportional(11.0),
+                        theme::parse_color(cur.labels, 1.0),
+                    );
+                });
+            });
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Style & Theme Customization");
+            if ui.button("Apply to All Containers").clicked() {
+                for c in self.config.containers.iter_mut() {
+                    c.header_color = cur.header.to_string();
+                    c.body_color = cur.body.to_string();
+                    c.title_color = cur.title.to_string();
+                    c.labels_color = cur.labels.to_string();
+                }
+                changed = true;
+            }
+            ui.label("Apply to Specific Container:");
+            ui.horizontal(|ui| {
+                let mut sel: Option<usize> = None;
+                let label = sel.map(|i: usize| self.config.containers[i].name.clone()).unwrap_or_else(|| "Select container".to_string());
+                egui::ComboBox::from_id_salt("theme_apply_specific")
+                    .width(220.0)
+                    .selected_text(label)
+                    .show_ui(ui, |ui| {
+                        for i in 0..self.config.containers.len() {
+                            let nm = self.config.containers[i].name.clone();
+                            if ui.selectable_label(false, nm).clicked() {
+                                sel = Some(i);
+                            }
                         }
                     });
-                });
-            }
+                if let Some(i) = sel {
+                    let c = &mut self.config.containers[i];
+                    c.header_color = cur.header.to_string();
+                    c.body_color = cur.body.to_string();
+                    c.title_color = cur.title.to_string();
+                    c.labels_color = cur.labels.to_string();
+                    changed = true;
+                }
+            });
         });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Create theme from container");
+            ui.label("Pick a container to save its colors as a reusable theme.");
+            ui.label(egui::RichText::new("Theme presets are built-in in V1 (XAML custom themes not imported).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+        });
+        if changed {
+            self.mark_dirty();
+        }
     }
 
     fn page_plugins(&mut self, ui: &mut Ui, remove_g: &std::cell::Cell<Option<usize>>) {
         ui.label(egui::RichText::new("Plugins Manager").size(28.0).strong().color(GUI_TEXT));
+        ui.add_space(8.0);
         let kinds: [(GadgetKind, &str, &str); 6] = [
             (GadgetKind::Clock, "Clock", "Digital clock on the desktop"),
             (GadgetKind::Sysmon, "System Monitor", "System CPU / RAM"),
@@ -1129,96 +1735,175 @@ impl PalisadesApp {
             (GadgetKind::Radio, "Radio", "Radio Browser, 40k+ stations"),
             (GadgetKind::Football, "Football", "Live ESPN scores"),
         ];
-        for (kind, name, desc) in kinds {
-            let key = format!("{:?}", kind);
-            let mut enabled = *self.config.settings.plugins_enabled.get(&key).unwrap_or(&true);
-            ui.horizontal(|ui| {
-                if ui.checkbox(&mut enabled, "").changed() {
-                    self.config.settings.plugins_enabled.insert(key.clone(), enabled);
-                    self.mark_dirty();
-                }
+        let mut changed = false;
+        arctic_card(ui, |ui| {
+            ui.label(egui::RichText::new("Plugins Manager").size(16.0).strong().color(ACCENT));
+            ui.label("Extend Palisades with plugins and widgets. Enabled plugins will run and register gadgets.");
+            ui.add_space(4.0);
+            // Deux colonnes : liste des plugins (gauche) + détails/widgets (droite).
+            ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(name).strong().color(GUI_TEXT));
-                    ui.small(desc);
-                });
-                let add = ui.add_enabled(enabled, egui::Button::new(format!("Add {} to Desktop", name)));
-                if add.clicked() {
-                    let n = self.config.gadgets.len() as f32;
-                    let mut g = GadgetInstance::new(kind, name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
-                    match kind {
-                        GadgetKind::PostIt => {
-                            g.custom = serde_json::json!({ "text": "Note...", "font_size": 16.0 });
-                            g.width = 260.0;
-                            g.height = 190.0;
-                        }
-                        GadgetKind::Radio | GadgetKind::Football => {
-                            g.width = 380.0;
-                            g.height = 300.0;
-                        }
-                        GadgetKind::Clock => {
-                            g.custom = serde_json::json!({ "show_seconds": true, "font_size": 36.0 });
-                            g.width = 270.0;
-                            g.height = 100.0;
-                        }
-                        _ => {}
+                    ui.set_width(280.0);
+                    let mut add_kind: Option<(GadgetKind, &str)> = None;
+                    for (kind, name, desc) in kinds {
+                        let key = format!("{:?}", kind);
+                        let mut enabled = *self.config.settings.plugins_enabled.get(&key).unwrap_or(&true);
+                        Frame::new()
+                            .fill(GUI_BG)
+                            .stroke(Stroke::new(1.0, GUI_BORDER))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width(260.0);
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(egui::RichText::new(name).size(13.0).strong().color(GUI_TEXT));
+                                        ui.label(egui::RichText::new("1.0").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                                        ui.label(egui::RichText::new("Built-in Extension").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                let before = enabled;
+                                if arctic_switch(ui, &mut enabled, "Enabled") {
+                                    self.config.settings.plugins_enabled.insert(key.clone(), enabled);
+                                    changed = true;
+                                }
+                                let _ = before;
+                                if ui.add_enabled(enabled, egui::Button::new(format!("Add {} to Desktop", name))).clicked() {
+                                    add_kind = Some((kind, name));
+                                }
+                                ui.label(egui::RichText::new(desc).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                            });
+                        ui.add_space(6.0);
                     }
-                    self.config.gadgets.push(g);
-                    self.mark_dirty();
-                }
+                    if let Some((kind, name)) = add_kind {
+                        let n = self.config.gadgets.len() as f32;
+                        let mut g = GadgetInstance::new(kind, name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
+                        match kind {
+                            GadgetKind::PostIt => {
+                                g.custom = serde_json::json!({ "text": "Note...", "font_size": 16.0 });
+                                g.width = 260.0;
+                                g.height = 190.0;
+                            }
+                            GadgetKind::Radio | GadgetKind::Football => {
+                                g.width = 380.0;
+                                g.height = 300.0;
+                            }
+                            GadgetKind::Clock => {
+                                g.custom = serde_json::json!({ "show_seconds": true, "font_size": 36.0, "text_color": "#7DD3FC" });
+                                g.width = 270.0;
+                                g.height = 100.0;
+                            }
+                            _ => {}
+                        }
+                        self.config.gadgets.push(g);
+                        changed = true;
+                    }
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.set_width(300.0);
+                    ui.label(egui::RichText::new("Active Widgets").size(13.0).strong().color(GUI_TEXT));
+                    ui.label(egui::RichText::new("Select a plugin to view details and add widgets.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                    ui.add_space(6.0);
+                    for gi in 0..self.config.gadgets.len() {
+                        let g = self.config.gadgets[gi].clone();
+                        Frame::new()
+                            .fill(GUI_BG)
+                            .stroke(Stroke::new(1.0, GUI_BORDER))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(280.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("{:?} — {}", g.kind, g.title)).size(12.0).color(GUI_TEXT));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Delete Widget").clicked() {
+                                            remove_g.set(Some(gi));
+                                        }
+                                        if ui.small_button("Edit Properties...").clicked() {
+                                            self.selected_gadget = Some(gi);
+                                            self.selected_container = None;
+                                            self.dash_page = DashPage::Dashboard;
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
             });
-        }
-        ui.add_space(10.0);
-        ui.label("Available Widgets:");
-        for gi in 0..self.config.gadgets.len() {
-            ui.horizontal(|ui| {
-                ui.label(format!("{:?} — {}", self.config.gadgets[gi].kind, self.config.gadgets[gi].title));
-                if ui.button("Edit Properties...").clicked() {
-                    self.selected_gadget = Some(gi);
-                    self.selected_container = None;
-                    self.dash_page = DashPage::Dashboard;
-                }
-                if ui.button("Delete Widget").clicked() {
-                    remove_g.set(Some(gi));
-                }
-            });
+        });
+        if changed {
+            self.mark_dirty();
         }
     }
 
     fn page_island(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Dynamic Island").size(28.0).strong().color(GUI_TEXT));
-        ui.label("Floating pill hosting your widgets (Now Playing, Clock, System...). Scroll to switch, click to expand.");
         ui.add_space(8.0);
         let mut changed = false;
-        changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Theme");
-            let current = self.config.settings.island_theme.clone();
-            egui::ComboBox::from_id_salt("island_theme_combo").selected_text(current).show_ui(ui, |ui| {
-                for t in theme::island_presets() {
-                    changed |= ui
-                        .selectable_value(&mut self.config.settings.island_theme, t.name.to_string(), t.name)
-                        .changed();
-                }
+        arctic_card(ui, |ui| {
+            card_title(ui, "Dynamic Island");
+            ui.label("Floating pill hosting your widgets (Now Playing, Clock, System...). Scroll to switch, click to expand.");
+            ui.add_space(4.0);
+            changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Theme").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                let current = self.config.settings.island_theme.clone();
+                egui::ComboBox::from_id_salt("island_theme_combo")
+                    .width(200.0)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for t in theme::island_presets() {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.island_theme, t.name.to_string(), t.name)
+                                .changed();
+                        }
+                    });
             });
+            ui.label(egui::RichText::new("Tip: drag the island background to place it anywhere (top center in V1).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
         });
-        let mut open_ms = self.config.settings.island_open_delay_ms as f32;
-        if arctic_slider(ui, &mut open_ms, 0.0, 1500.0, "Hover open (ms)") {
-            self.config.settings.island_open_delay_ms = open_ms as u64;
-            changed = true;
-        }
-        let mut close_ms = self.config.settings.island_close_delay_ms as f32;
-        if arctic_slider(ui, &mut close_ms, 0.0, 3000.0, "Hover close (ms)") {
-            self.config.settings.island_close_delay_ms = close_ms as u64;
-            changed = true;
-        }
-        let mut expand_ms = self.config.settings.island_expand_duration_ms as f32;
-        if arctic_slider(ui, &mut expand_ms, 50.0, 1500.0, "Expand (ms)") {
-            self.config.settings.island_expand_duration_ms = expand_ms as u64;
-            changed = true;
-        }
-        ui.label("Position: top center of the primary screen (fixed in V1).");
-        ui.label("Hover to expand, scroll to switch widgets, v button to pin open.");
+        arctic_card(ui, |ui| {
+            card_title(ui, "Animations");
+            let mut open_ms = self.config.settings.island_open_delay_ms as f32;
+            if arctic_slider(ui, &mut open_ms, 0.0, 1500.0, "Hover open (ms)") {
+                self.config.settings.island_open_delay_ms = open_ms as u64;
+                changed = true;
+            }
+            let mut close_ms = self.config.settings.island_close_delay_ms as f32;
+            if arctic_slider(ui, &mut close_ms, 0.0, 3000.0, "Hover close (ms)") {
+                self.config.settings.island_close_delay_ms = close_ms as u64;
+                changed = true;
+            }
+            let mut expand_ms = self.config.settings.island_expand_duration_ms as f32;
+            if arctic_slider(ui, &mut expand_ms, 50.0, 1500.0, "Expand (ms)") {
+                self.config.settings.island_expand_duration_ms = expand_ms as u64;
+                changed = true;
+            }
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Widgets in the island");
+            ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            for name in ["Clock", "System Monitor", "Now Playing", "Radio", "Football"] {
+                Frame::new()
+                    .fill(GUI_BG)
+                    .stroke(Stroke::new(1.0, GUI_BORDER))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(name).size(13.0).strong().color(GUI_TEXT));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new("Widget").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
         if changed {
             self.mark_dirty();
         }
@@ -1226,42 +1911,86 @@ impl PalisadesApp {
 
     fn page_app(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("App Settings").size(28.0).strong().color(GUI_TEXT));
-        ui.label("Discord");
-        if crate::gadgets::discord::draw(ui, &mut self.config.discord) {
-            self.mark_dirty();
-        }
-        let mut autostart = self.config.settings.autostart;
-        if arctic_switch(ui, &mut autostart, "Start with Windows (--autostart)") {
-            self.config.settings.autostart = autostart;
-            let _ = shell::set_autostart(autostart);
-            self.mark_dirty();
-        }
-        ui.label(format!("Current version: v{}", env!("CARGO_PKG_VERSION")));
-        ui.label(format!("Config: {}", self.path.display()));
-        if ui.button("Importer Palisades_config_*.json").clicked() {
-            if let Some(p) = import_legacy::find_legacy_config() {
-                if let Ok(cfg) = import_legacy::import_file(&p) {
-                    self.config = cfg;
-                    self.mark_dirty();
-                }
-            }
-        }
-        ui.separator();
-        ui.label(format!("System CPU: {:.0} %", self.sysmon.cpu_percent));
-        ui.label(format!("System RAM: {:.1} / {:.1} GB ({:.0} %)", self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent));
-        ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui.button("Reboot").clicked() {
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).spawn();
-                }
-                self.quit_requested = true;
-            }
-            if ui.button("Exit").clicked() {
-                self.quit_requested = true;
+        ui.add_space(8.0);
+        let mut changed = false;
+        arctic_card(ui, |ui| {
+            card_title(ui, "Application Settings");
+            ui.horizontal(|ui| {
+                ui.label("Language");
+                egui::ComboBox::from_id_salt("app_lang")
+                    .width(200.0)
+                    .selected_text("English")
+                    .show_ui(ui, |ui| {
+                        let _ = ui.selectable_label(true, "English");
+                    });
+            });
+            let mut autostart = self.config.settings.autostart;
+            if arctic_switch(ui, &mut autostart, "Start with Windows") {
+                self.config.settings.autostart = autostart;
+                let _ = shell::set_autostart(autostart);
+                changed = true;
             }
         });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Discord Rich Presence");
+            let d = &mut self.config.discord;
+            changed |= arctic_switch(ui, &mut d.enabled, "Enable Discord presence");
+            changed |= arctic_switch(ui, &mut d.private_mode, "Private mode (hide title/artist)");
+            changed |= arctic_switch(ui, &mut d.show_when_idle, "Show when idle");
+            changed |= arctic_switch(ui, &mut d.show_when_paused, "Show when paused");
+            ui.horizontal(|ui| {
+                ui.label("Client ID");
+                changed |= arctic_text_edit(ui, &mut d.client_id, 170.0, "Client ID");
+            });
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Backup & Administration");
+            ui.horizontal(|ui| {
+                if ui.button("Restore Configuration").clicked() {
+                    if let Some(p) = import_legacy::find_legacy_config() {
+                        if let Ok(cfg) = import_legacy::import_file(&p) {
+                            self.config = cfg;
+                            changed = true;
+                        }
+                    }
+                }
+                if ui.button("Restart Palisades").clicked() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).spawn();
+                    }
+                    self.quit_requested = true;
+                }
+                if ui.button("Exit").clicked() {
+                    self.quit_requested = true;
+                }
+            });
+            ui.label(egui::RichText::new(format!("Config: {}", self.path.display())).size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Updates");
+            ui.horizontal(|ui| {
+                ui.label("Current version:");
+                ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).strong().color(GUI_TEXT));
+            });
+            ui.label(egui::RichText::new("Local build - no update server configured.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Performance");
+            ui.label(format!("System CPU: {:.0} %", self.sysmon.cpu_percent));
+            ui.label(format!("System RAM: {:.1} / {:.1} GB ({:.0} %)", self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent));
+            ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Palisades");
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION"))).size(12.0).color(GUI_TEXT));
+                ui.label(egui::RichText::new("•").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                ui.label(egui::RichText::new("Walkoud").size(12.0).color(ACCENT));
+            });
+        });
+        if changed {
+            self.mark_dirty();
+        }
     }
 
     fn draw_customization(&mut self, ui: &mut Ui) {
@@ -1604,7 +2333,7 @@ impl PalisadesApp {
                             ui.separator();
                             match idx {
                                 0 => clock::draw(ui, true, true, 30.0, accent),
-                                1 => self.sysmon.draw(ui),
+                                1 => self.sysmon.draw(ui, true, true),
                                 2 => {
                                     let mc = self.media_cmd.clone();
                                     let thumb = self.media_tex.clone();
