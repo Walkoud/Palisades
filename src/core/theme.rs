@@ -86,3 +86,137 @@ pub fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
         mix(a.a(), b.a()),
     )
 }
+
+/// Thème XAML personnalisé (format des fichiers Themes/*.xaml du .NET).
+#[derive(Clone, Debug)]
+pub struct XamlTheme {
+    pub name: String,
+    pub header: String,
+    pub body: String,
+    pub title: String,
+    pub labels: String,
+    pub border: String,
+    pub corner: f32,
+}
+
+fn xaml_value_after<'a>(line: &'a str, needle: &str) -> Option<&'a str> {
+    let i = line.find(needle)?;
+    let rest = &line[i + needle.len()..];
+    let q = rest.find('"')?;
+    let rest2 = &rest[q + 1..];
+    let e = rest2.find('"')?;
+    Some(&rest2[..e])
+}
+
+fn parse_xaml_theme(text: &str, stem: &str) -> Option<XamlTheme> {
+    let mut t = XamlTheme {
+        name: stem.to_string(),
+        header: String::new(),
+        body: String::new(),
+        title: String::new(),
+        labels: String::new(),
+        border: "#25FFFFFF".to_string(),
+        corner: 12.0,
+    };
+    let mut found = false;
+    for line in text.lines() {
+        if line.contains("x:Key=\"ThemeName\"") {
+            if let (Some(a), Some(b)) = (line.find('>'), line.rfind('<')) {
+                if b > a + 1 {
+                    let nm = line[a + 1..b].trim();
+                    if !nm.is_empty() {
+                        t.name = nm.to_string();
+                    }
+                }
+            }
+        }
+        if line.contains("x:Key=\"ContainerHeaderBrush\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.header = c.to_string();
+                found = true;
+            }
+        } else if line.contains("x:Key=\"ContainerBackgroundBrush\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.body = c.to_string();
+                found = true;
+            }
+        } else if line.contains("x:Key=\"ContainerTitleForeground\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.title = c.to_string();
+            }
+        } else if line.contains("x:Key=\"ContainerLabelsForeground\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.labels = c.to_string();
+            }
+        } else if line.contains("x:Key=\"ContainerBorderBrush\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.border = c.to_string();
+            }
+        } else if line.contains("x:Key=\"ContainerCornerRadius\"") {
+            if let (Some(a), Some(b)) = (line.find('>'), line.rfind('<')) {
+                if b > a + 1 {
+                    if let Ok(v) = line[a + 1..b].trim().parse::<f32>() {
+                        t.corner = v;
+                    }
+                }
+            }
+        }
+    }
+    if !found {
+        return None;
+    }
+    if t.header.is_empty() {
+        t.header = "#FF1F2731".to_string();
+    }
+    if t.body.is_empty() {
+        t.body = "#DF121212".to_string();
+    }
+    if t.title.is_empty() {
+        t.title = "#FFFFFFFF".to_string();
+    }
+    if t.labels.is_empty() {
+        t.labels = "#FFE2F1FF".to_string();
+    }
+    Some(t)
+}
+
+/// Charge les thèmes XAML de %APPDATA%\Palisades\Themes et <exe>\Themes.
+pub fn custom_themes() -> Vec<XamlTheme> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        dirs.push(std::path::PathBuf::from(appdata).join("Palisades").join("Themes"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.join("Themes"));
+        }
+    }
+    let mut out: Vec<XamlTheme> = Vec::new();
+    for dir in dirs {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let is_xaml = p
+                    .extension()
+                    .map(|e| e.eq_ignore_ascii_case("xaml"))
+                    .unwrap_or(false);
+                if !is_xaml {
+                    continue;
+                }
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    if let Some(t) = parse_xaml_theme(&text, &stem) {
+                        if !out.iter().any(|x| x.name == t.name) {
+                            out.push(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}

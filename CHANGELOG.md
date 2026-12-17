@@ -3,6 +3,7 @@
 ## Non publié
 
 ### Ajouté
+- Fidélité XAML (suite) : panneau Android dessiné sur mesure (dégradé, coins, titre + fermeture, tuiles bord/hover, backdrop animé cliquable) + réglages Android complets ; marges/paddings des widgets (appliqués au rendu + réglages Dashboard) ; dialogue « Favorite teams » du widget football ; choix de la source Now Playing (sous-menu « Source » du menu widget, épinglage SMTC par AUMID) ; éditeur de boutons SVG dans Containers ; import des thèmes XAML personnalisés (`%APPDATA%/Palisades/Themes` + `<exe>/Themes`) avec application en un clic dans Themes Manager.
 - Phases 1-5 implémentées : import de l'ancienne config .NET (12 containers, gadgets, snapshot vérifiés par test + capture), overlay egui plein écran avec containers déplaçables/redimensionnables, icônes shell en cache, drag&drop Explorer, lancement + admin, menus contextuels, curtain mode, Android Folders, snapshots, tray + autostart, gadgets horloge/système/post-it/Now Playing/radio/football, Dynamic Island dans la fenêtre overlay, présence Discord (pipe IPC), workers SMTC/radio/football hors thread UI.
 - Mesures release @2560x1440 : RAM privée repos 184 Mo (budget 50 Mo non atteint, voir docs/PERF.md), CPU idle 0,005 cœur dashboard ouvert.
 

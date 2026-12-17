@@ -1117,21 +1117,111 @@ impl PalisadesApp {
         });
 
         if let Some(i) = self.selected_container.filter(|i| *i < self.config.containers.len()) {
+            // -------- Configure SVG Buttons (SVG Button Container) --------
+            if self.config.containers[i].is_svg_button_container {
+                arctic_card(ui, |ui| {
+                    card_title(ui, "Configure SVG Buttons");
+                    let n = self.config.containers[i].shortcuts.len();
+                    ui.label("Select Button to Edit");
+                    ui.horizontal_wrapped(|ui| {
+                        for k in 0..n {
+                            let nm = self.config.containers[i].shortcuts[k].display_name();
+                            if ui.selectable_label(self.svg_edit_index == Some(k), truncate_name(&nm, 16)).clicked() {
+                                self.svg_edit_index = Some(k);
+                            }
+                        }
+                    });
+                    if ui.button("Add Button").clicked() {
+                        let mut it = Item::default();
+                        it.name = "Button".to_string();
+                        it.svg_content = Some("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"#7DD3FC\"/></svg>".to_string());
+                        self.config.containers[i].shortcuts.push(it);
+                        self.svg_edit_index = Some(self.config.containers[i].shortcuts.len() - 1);
+                        changed = true;
+                    }
+                    let mut del_idx: Option<usize> = None;
+                    if let Some(k) = self.svg_edit_index {
+                        if k < self.config.containers[i].shortcuts.len() {
+                            ui.add_space(6.0);
+                            section_label(ui, "Edit Button Properties");
+                            let it = &mut self.config.containers[i].shortcuts[k];
+                            ui.horizontal(|ui| {
+                                ui.label("Button Name");
+                                changed |= arctic_text_edit(ui, &mut it.name, 220.0, "");
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Target / URL");
+                                changed |= arctic_text_edit(ui, &mut it.target_path, 260.0, "C:\\... or https://...");
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Arguments");
+                                changed |= arctic_text_edit(ui, &mut it.arguments, 220.0, "(optional)");
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Global Hotkey");
+                                changed |= arctic_text_edit(ui, &mut it.hotkey, 160.0, "Ctrl+Alt+K");
+                            });
+                            ui.label("SVG Vector Content (XML code)");
+                            let mut svg = it.svg_content.clone().unwrap_or_default();
+                            let before = svg.clone();
+                            ui.scope(|ui| {
+                                ui.visuals_mut().extreme_bg_color = Color32::from_rgb(0x1F, 0x27, 0x31);
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x2D, 0x3A, 0x4B));
+                                ui.add(egui::TextEdit::multiline(&mut svg).desired_width(f32::INFINITY).desired_rows(6));
+                            });
+                            if svg != before {
+                                it.svg_content = Some(svg);
+                                changed = true;
+                            }
+                            if ui.button("Delete Button").clicked() {
+                                del_idx = Some(k);
+                            }
+                        }
+                    }
+                    if let Some(k) = del_idx {
+                        if k < self.config.containers[i].shortcuts.len() {
+                            self.config.containers[i].shortcuts.remove(k);
+                        }
+                        self.svg_edit_index = None;
+                        changed = true;
+                    }
+                });
+            }
             // -------- Android Folder Settings --------
             if self.config.containers[i].is_android_folder {
                 arctic_card(ui, |ui| {
                     card_title(ui, "Android Folder Settings");
                     let c = &mut self.config.containers[i];
+                    changed |= arctic_switch(ui, &mut c.android_open_at_click, "Open the panel where you clicked");
                     changed |= arctic_slider(ui, &mut c.android_panel_width, 280.0, 900.0, "Panel width");
                     changed |= arctic_slider(ui, &mut c.android_panel_height, 200.0, 700.0, "Panel height");
                     changed |= arctic_slider(ui, &mut c.android_icon_size, 32.0, 120.0, "Icon size");
+                    changed |= arctic_slider(ui, &mut c.android_icon_gap, 0.0, 40.0, "Icon spacing");
+                    changed |= arctic_switch(ui, &mut c.android_show_header, "Show panel title");
+                    changed |= arctic_slider(ui, &mut c.android_header_font_size, 14.0, 40.0, "Title size");
                     changed |= arctic_switch(ui, &mut c.android_show_label, "Show name under the tile");
-                    changed |= arctic_slider(ui, &mut c.android_panel_corner_radius, 0.0, 40.0, "Corner radius");
+                    changed |= arctic_slider(ui, &mut c.android_label_gap, -10.0, 40.0, "Gap below the tile");
                     changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line names");
+                    ui.add_space(6.0);
+                    section_label(ui, "Android Folder Appearance");
+                    field_label(ui, "Panel background color");
+                    changed |= color_swatches(ui, &mut c.android_panel_background_color);
                     ui.horizontal(|ui| {
-                        ui.label("Panel background color");
+                        ui.label("Custom");
                         changed |= arctic_text_edit(ui, &mut c.android_panel_background_color, 110.0, "#F21E3A5F");
                     });
+                    changed |= arctic_switch(ui, &mut c.android_panel_gradient_enabled, "Gradient background");
+                    changed |= arctic_slider(ui, &mut c.android_panel_gradient_angle, 0.0, 360.0, "Gradient angle");
+                    changed |= arctic_slider(ui, &mut c.android_panel_corner_radius, 0.0, 40.0, "Corner radius");
+                    changed |= arctic_switch(ui, &mut c.android_tile_show_border, "Tile border");
+                    changed |= arctic_slider(ui, &mut c.android_tile_corner_radius, 0.0, 40.0, "Tile corner radius");
+                    changed |= arctic_slider(ui, &mut c.android_animation_duration_ms, 50.0, 800.0, "Animation duration (ms)");
+                    field_label(ui, "Backdrop");
+                    ui.horizontal(|ui| {
+                        ui.label("Backdrop color");
+                        changed |= arctic_text_edit(ui, &mut c.android_backdrop_color, 110.0, "#CC000000");
+                    });
+                    changed |= arctic_slider(ui, &mut c.android_backdrop_dim, 0.0, 1.0, "Dim (0-1)");
                 });
             }
 
@@ -1677,6 +1767,52 @@ impl PalisadesApp {
                     );
                 });
             });
+        });
+        let customs = theme::custom_themes();
+        arctic_card(ui, |ui| {
+            card_title(ui, "XAML Themes (Themes folder)");
+            ui.label("Custom themes found in %APPDATA%\\Palisades\\Themes and <exe dir>\\Themes. Click a theme to apply it to all containers.");
+            if customs.is_empty() {
+                ui.label(egui::RichText::new("No .xaml theme files found.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            }
+            for t in customs {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                let p = ui.painter().clone();
+                p.rect_filled(rect, CornerRadius::same(4), GUI_BG);
+                let sw_cols = [
+                    theme::parse_color(&t.header, 1.0),
+                    theme::parse_color(&t.body, 1.0),
+                    theme::parse_color(&t.title, 1.0),
+                ];
+                for (k, col) in sw_cols.iter().enumerate() {
+                    let sw = Rect::from_min_size(
+                        Pos2::new(rect.left() + 8.0 + k as f32 * 18.0, rect.center().y - 7.0),
+                        Vec2::new(14.0, 14.0),
+                    );
+                    p.rect_filled(sw, CornerRadius::same(2), *col);
+                    p.rect_stroke(sw, CornerRadius::same(2), Stroke::new(1.0, GUI_BORDER), egui::StrokeKind::Inside);
+                }
+                p.text(
+                    Pos2::new(rect.left() + 68.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &t.name,
+                    FontId::proportional(13.0),
+                    GUI_TEXT,
+                );
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    for c in self.config.containers.iter_mut() {
+                        c.header_color = t.header.clone();
+                        c.body_color = t.body.clone();
+                        c.title_color = t.title.clone();
+                        c.labels_color = t.labels.clone();
+                        c.corner_radius = t.corner;
+                    }
+                    changed = true;
+                }
+            }
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Style & Theme Customization");
@@ -2287,6 +2423,33 @@ impl PalisadesApp {
                 changed |= arctic_slider(ui, &mut g.height, 60.0, 700.0, "Height");
                 changed |= arctic_slider(ui, &mut g.x, 0.0, 2560.0, "Position X");
                 changed |= arctic_slider(ui, &mut g.y, 0.0, 1440.0, "Position Y");
+                // Marges et paddings du widget (spacing autour / dans le cadre).
+                field_label(ui, "Widget Margins (Spacing around wrapper)");
+                for (key, label) in [
+                    ("margin_left", "Margin Left"),
+                    ("margin_top", "Margin Top"),
+                    ("margin_right", "Margin Right"),
+                    ("margin_bottom", "Margin Bottom"),
+                ] {
+                    let mut v = g.custom.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                    if arctic_slider(ui, &mut v, 0.0, 40.0, label) {
+                        custom_set(g, key, serde_json::json!(v));
+                        changed = true;
+                    }
+                }
+                field_label(ui, "Widget Paddings (Spacing inside content)");
+                for (key, label) in [
+                    ("padding_left", "Padding Left"),
+                    ("padding_top", "Padding Top"),
+                    ("padding_right", "Padding Right"),
+                    ("padding_bottom", "Padding Bottom"),
+                ] {
+                    let mut v = g.custom.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                    if arctic_slider(ui, &mut v, 0.0, 40.0, label) {
+                        custom_set(g, key, serde_json::json!(v));
+                        changed = true;
+                    }
+                }
             }
             if let Some(p) = pin_changed {
                 self.config.settings.now_playing_bar = p;

@@ -10,13 +10,17 @@ pub struct MediaState {
     pub position_s: f64,
     pub duration_s: f64,
     pub thumbnail: Option<Vec<u8>>,
+    /// Applications SMTC actives (AUMID) et source épinglée éventuelle.
+    pub sources: Vec<String>,
+    pub pinned: String,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum MediaCmd {
     Toggle,
     Next,
     Previous,
+    PinSource(Option<String>),
 }
 
 impl MediaState {

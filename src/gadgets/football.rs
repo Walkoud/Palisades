@@ -25,6 +25,8 @@ pub struct FootballState {
     pub status: String,
     /// Équipes favorites (noms d'affichage ESPN), persistées dans Settings.
     pub favorites: Vec<String>,
+    /// Fenêtre « Favorites… » ouverte (menu clic droit du widget).
+    pub show_favorites: bool,
 }
 
 impl Default for FootballState {
@@ -34,6 +36,7 @@ impl Default for FootballState {
             matches: Vec::new(),
             status: "Click Refresh to load matches (ESPN)".to_string(),
             favorites: Vec::new(),
+            show_favorites: false,
         }
     }
 }
@@ -147,6 +150,61 @@ impl FootballState {
         }
         for t in toggles {
             toggle_fav(&mut self.favorites, &t);
+        }
+        // Dialogue « Favorite teams » (Widget_Ctx_FootballFavorites).
+        if self.show_favorites {
+            let ctx = ui.ctx().clone();
+            let mut open = true;
+            let mut favs = self.favorites.clone();
+            let mut teams: Vec<String> = Vec::new();
+            for m in &self.matches {
+                for t in [&m.home, &m.away] {
+                    if !t.is_empty() && !teams.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        teams.push(t.clone());
+                    }
+                }
+            }
+            egui::Window::new("Favorite teams")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    ui.label("Click a team to follow / unfollow:");
+                    if teams.is_empty() {
+                        ui.label("Refresh matches first to list teams.");
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for t in &teams {
+                            let fav = favs.iter().any(|f| f.eq_ignore_ascii_case(t));
+                            let label = format!("{} {}", if fav { "★" } else { "☆" }, t);
+                            if ui.selectable_label(fav, label).clicked() {
+                                if let Some(pos) = favs.iter().position(|f| f.eq_ignore_ascii_case(t)) {
+                                    favs.remove(pos);
+                                } else {
+                                    favs.push(t.clone());
+                                }
+                            }
+                        }
+                    });
+                    if !favs.is_empty() {
+                        ui.separator();
+                        ui.label("Following:");
+                        for f in favs.clone() {
+                            ui.horizontal(|ui| {
+                                ui.label(&f);
+                                if ui.small_button("✕").clicked() {
+                                    if let Some(pos) = favs.iter().position(|x| x.eq_ignore_ascii_case(&f)) {
+                                        favs.remove(pos);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            self.favorites = favs;
+            if !open {
+                self.show_favorites = false;
+            }
         }
     }
 }

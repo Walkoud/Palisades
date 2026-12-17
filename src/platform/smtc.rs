@@ -19,6 +19,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
             Err(_) => return,
         };
         let mut last_key = String::new();
+        let mut pinned: Option<String> = None;
         let mut thumb_cache: Option<(String, Vec<u8>)> = None;
         loop {
             match cmd_rx.recv_timeout(Duration::from_secs(2)) {
@@ -52,10 +53,14 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                         }
                     }
                 }
+                Ok(MediaCmd::PinSource(src)) => {
+                    pinned = src;
+                    last_key.clear();
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if let Some(st) = read_state(&manager, &mut thumb_cache) {
+            if let Some(st) = read_state(&manager, &mut thumb_cache, pinned.as_deref()) {
                 let key = format!("{}|{}|{}|{}", st.title, st.artist, st.playing, st.app);
                 if key != last_key {
                     last_key = key;
@@ -69,8 +74,29 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
 fn read_state(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
     thumb_cache: &mut Option<(String, Vec<u8>)>,
+    pinned: Option<&str>,
 ) -> Option<MediaState> {
-    let session = manager.GetCurrentSession().ok()?;
+    let session = if let Some(p) = pinned {
+        let mut found = None;
+        if let Ok(list) = manager.GetSessions() {
+            let n = list.Size().unwrap_or(0);
+            for i in 0..n {
+                if let Ok(s) = list.GetAt(i) {
+                    let app = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+                    if app == p {
+                        found = Some(s);
+                        break;
+                    }
+                }
+            }
+        }
+        match found {
+            Some(s) => s,
+            None => manager.GetCurrentSession().ok()?,
+        }
+    } else {
+        manager.GetCurrentSession().ok()?
+    };
     let op = session.TryGetMediaPropertiesAsync().ok()?;
     let props = pollster::block_on(op).ok()?;
     let playing = session
@@ -100,7 +126,30 @@ fn read_state(
         }
         t
     };
-    Some(MediaState { title, artist, album, app, playing, position_s, duration_s, thumbnail })
+    let mut sources: Vec<String> = Vec::new();
+    if let Ok(list) = manager.GetSessions() {
+        let n = list.Size().unwrap_or(0);
+        for i in 0..n {
+            if let Ok(s) = list.GetAt(i) {
+                let a = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+                if !a.is_empty() && !sources.contains(&a) {
+                    sources.push(a);
+                }
+            }
+        }
+    }
+    Some(MediaState {
+        title,
+        artist,
+        album,
+        app,
+        playing,
+        position_s,
+        duration_s,
+        thumbnail,
+        sources,
+        pinned: pinned.unwrap_or("").to_string(),
+    })
 }
 
 fn fetch_thumbnail(props: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Vec<u8>> {

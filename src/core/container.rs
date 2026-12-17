@@ -199,6 +199,32 @@ pub struct Container {
     pub android_icon_size: f32,
     #[serde(default = "dtrue")]
     pub android_show_label: bool,
+    #[serde(default)]
+    pub android_open_at_click: bool,
+    #[serde(default)]
+    pub android_icon_gap: f32,
+    #[serde(default = "dtrue")]
+    pub android_show_header: bool,
+    #[serde(default = "d16")]
+    pub android_header_font_size: f32,
+    #[serde(default)]
+    pub android_label_gap: f32,
+    #[serde(default)]
+    pub android_panel_gradient_enabled: bool,
+    #[serde(default)]
+    pub android_panel_gradient_angle: f32,
+    #[serde(default)]
+    pub android_tile_show_border: bool,
+    #[serde(default = "d16")]
+    pub android_tile_corner_radius: f32,
+    #[serde(default = "d250")]
+    pub android_animation_duration_ms: f32,
+    #[serde(default = "d_bgstyle")]
+    pub android_backdrop_style: String,
+    #[serde(default = "d_backdrop_color")]
+    pub android_backdrop_color: String,
+    #[serde(default = "d_dim")]
+    pub android_backdrop_dim: f32,
     #[serde(default = "d_android_bg")]
     pub android_panel_background_color: String,
     #[serde(default = "d28")]
@@ -244,6 +270,11 @@ fn d_android_h() -> f32 { 480.0 }
 fn d42() -> f32 { 42.0 }
 fn d_android_bg() -> String { "#F21E3A5F".to_string() }
 fn d28() -> f32 { 28.0 }
+fn d16() -> f32 { 16.0 }
+fn d250() -> f32 { 250.0 }
+fn d_bgstyle() -> String { "Color".to_string() }
+fn d_backdrop_color() -> String { "#CC000000".to_string() }
+fn d_dim() -> f32 { 0.55 }
 
 impl Default for Container {
     fn default() -> Self {
@@ -272,7 +303,14 @@ impl Default for Container {
             curtain_direction: d_ltr(), is_curtain_pinned: false,
             is_android_folder: false, android_panel_width: 412.0,
             android_panel_height: 480.0, android_icon_size: 42.0,
-            android_show_label: true, android_panel_background_color: d_android_bg(),
+            android_show_label: true,
+            android_open_at_click: false, android_icon_gap: 8.0, android_show_header: true,
+            android_header_font_size: 16.0, android_label_gap: 4.0,
+            android_panel_gradient_enabled: false, android_panel_gradient_angle: 0.0,
+            android_tile_show_border: false, android_tile_corner_radius: 16.0,
+            android_animation_duration_ms: 250.0, android_backdrop_style: "Color".to_string(),
+            android_backdrop_color: "#CC000000".to_string(), android_backdrop_dim: 0.55,
+            android_panel_background_color: d_android_bg(),
             android_panel_corner_radius: 28.0, title_font_family: String::new(),
             title_font_size: 0.0, title_alignment: String::new(),
             is_svg_button_container: false,
