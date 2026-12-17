@@ -3,7 +3,7 @@ mod menu;
 
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
-use crate::core::{import_legacy, theme};
+use crate::core::{autosort, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
 use crate::icons::cache::{texture_from_bytes, IconCache};
 use crate::net::{football_api, radio_browser};
@@ -150,6 +150,7 @@ struct PalisadesApp {
     shell_menu_tx: Sender<shellmenu::ShellMenuOutcome>,
     shell_menu_rx: Receiver<shellmenu::ShellMenuOutcome>,
     shell_delete_prompt: Option<(usize, usize, String)>,
+    autosort_rx: Receiver<String>,
     suspended: bool,
     dash_container_list: bool,
     menu_rect: Option<Rect>,
@@ -461,6 +462,8 @@ impl PalisadesApp {
             AppConfig::default_config()
         };
         let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
+        let (autosort_tx, autosort_rx) = channel::<String>();
+        autosort::spawn_watcher(autosort_tx);
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
         let (media_ev_tx, media_rx) = channel::<nowplaying::MediaState>();
         smtc::spawn_worker(media_cmd_rx, media_ev_tx);
@@ -546,6 +549,7 @@ impl PalisadesApp {
             shell_menu_tx: shell_menu_tx.clone(),
             shell_menu_rx,
             shell_delete_prompt: None,
+            autosort_rx,
             suspended: false,
             dash_container_list: false,
             menu_rect: None,
@@ -735,6 +739,11 @@ impl PalisadesApp {
         }
         while let Ok(ev) = self.radio_rx.try_recv() {
             self.radio.apply_event(ev);
+        }
+        while let Ok(p) = self.autosort_rx.try_recv() {
+            if autosort::sort_new_file(&mut self.config, &p).is_some() {
+                self.mark_dirty();
+            }
         }
         while let Ok(res) = self.foot_rx.try_recv() {
             match res {

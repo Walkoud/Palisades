@@ -68,11 +68,12 @@ impl Item {
         let p = self.launch_path().to_lowercase();
         let ext = p.rsplit('.').next().unwrap_or("");
         match ext {
-            "exe" | "msi" | "bat" | "cmd" | "com" | "scr" => "Applications",
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => "Images",
-            "mp3" | "wav" | "flac" | "ogg" | "m4a" => "Music",
-            "zip" | "rar" | "7z" | "tar" | "gz" => "Archives",
-            "doc" | "docx" | "pdf" | "txt" | "md" | "xls" | "xlsx" | "ppt" | "pptx" => "Documents",
+            "exe" | "msi" | "bat" | "cmd" | "com" | "scr" | "lnk" | "url" | "ps1" | "appref-ms" | "vbs" | "js" | "wsf" | "jar" | "pyw" => "Applications",
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tiff" | "tif" | "raw" | "psd" | "ai" | "eps" | "heic" | "avif" => "Images",
+            "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" | "m4v" | "mpg" | "mpeg" | "3gp" | "ogv" | "mts" => "Videos",
+            "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" | "opus" | "alac" | "aiff" | "mid" | "midi" => "Music",
+            "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "zst" | "iso" | "cab" | "tgz" => "Archives",
+            "doc" | "docx" | "pdf" | "txt" | "md" | "rtf" | "odt" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" | "epub" => "Documents",
             _ => {
                 if std::path::Path::new(&p).is_dir() {
                     "Folders"
@@ -198,6 +199,12 @@ pub struct Container {
     #[serde(default = "d42")]
     pub android_icon_size: f32,
     #[serde(default = "dtrue")]
+    pub is_auto_sort_enabled: bool,
+    #[serde(default)]
+    pub auto_sort_target_identifier: String,
+    #[serde(default)]
+    pub auto_sort_categories: Vec<String>,
+    #[serde(default = "dtrue")]
     pub android_show_label: bool,
     #[serde(default)]
     pub android_open_at_click: bool,
@@ -305,6 +312,8 @@ impl Default for Container {
             curtain_header_mode: String::new(), curtain_open_width: 300.0,
             curtain_open_height: 300.0, curtain_shortcut_icon_size: 50.0,
             curtain_direction: d_ltr(), is_curtain_pinned: false,
+            is_auto_sort_enabled: true, auto_sort_target_identifier: String::new(),
+            auto_sort_categories: Vec::new(),
             is_android_folder: false, android_panel_width: 412.0,
             android_panel_height: 480.0, android_icon_size: 42.0,
             android_show_label: true,

@@ -43,6 +43,11 @@ pub fn extract(path: &str) -> Option<IconImage> {
     extract_fallback(path)
 }
 
+/// Cible résolue d'un raccourci .lnk (IShellLinkW).
+pub fn lnk_target(path: &str) -> Option<String> {
+    resolve_lnk(path)
+}
+
 fn resolve_lnk(path: &str) -> Option<String> {
     if !path.to_lowercase().ends_with(".lnk") {
         return None;

@@ -37,7 +37,7 @@ Risques connus (docs/ARCHITECTURE.md) : ancrage WorkerW, flou DWM, menu shell.
 - [x] Curtain mode (onglet au bord, ouverture au survol, pin possible)
 - [x] Android Folders (tuile, panneau expand au clic)
 - [x] Snapshots : sauver/restaurer layout complet
-- [ ] Auto-organize par type de fichier (filtre par type seulement pour l'instant)
+- [x] Auto-organize par type de fichier — `core/autosort.rs` (catégories .NET Programs/Documents/Images/Videos/Music/Archives/Links/Folders, watcher FindFirstChangeNotification + debounce 1,2 s sans polling, auto-sort des nouveaux fichiers .lnk/.url/dossiers, « Import matching » par container, « Sort all », destination globale ou par catégorie dans Dashboard App Settings), à vérifier en runtime
 - [x] Tray icon (clic = dashboard), autostart registre (--autostart), dashboard
 - [x] Menu tray contextuel — 9 entrées exactes du .NET (Open/Suspend/Disable Discord presence/New Container/Show-Hide All/Toggle Desktop Icons/Install Desktop Context Menu/Restart/Exit) via muda, à vérifier en runtime
 

@@ -1276,11 +1276,28 @@ impl PalisadesApp {
                 changed |= arctic_slider(ui, &mut c.animation_speed_ms, 100.0, 1000.0, "Animation speed");
                 changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line shortcut names");
                 changed |= arctic_switch(ui, &mut c.show_counter, "Show item counter");
-                ui.label("Auto-Sort Categories (filter type)");
+                ui.label("Auto-Sort Categories");
                 ui.horizontal_wrapped(|ui| {
-                    for f in ["All", "Applications", "Documents", "Folders", "Images", "Music", "Archives", "Links"] {
-                        if ui.selectable_label(c.filter_type == f, f).clicked() {
-                            c.filter_type = f.to_string();
+                    for f in crate::core::autosort::CATEGORIES {
+                        let has = c.auto_sort_categories.iter().any(|x| x.eq_ignore_ascii_case(f));
+                        if ui.selectable_label(has, f).clicked() {
+                            if has {
+                                c.auto_sort_categories.retain(|x| !x.eq_ignore_ascii_case(f));
+                            } else {
+                                c.auto_sort_categories.push(f.to_string());
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Import matching").clicked() {
+                        if crate::core::autosort::collect_into_container(&mut self.config, i) > 0 {
+                            changed = true;
+                        }
+                    }
+                    if ui.button("Sort all").clicked() {
+                        if crate::core::autosort::sort_all_shortcuts(&mut self.config) {
                             changed = true;
                         }
                     }
@@ -1509,6 +1526,7 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.show_recycle_bin, "Show Recycle Bin");
             changed |= arctic_switch(ui, &mut d.only_shell_context_menu, "Only native shell menu on right-click");
             changed |= arctic_switch(ui, &mut d.use_shell_context_menu, "Use shell context menu");
+            changed |= arctic_switch(ui, &mut d.is_auto_sort_enabled, "Auto-sort new desktop shortcuts");
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Default Colors");
@@ -2067,6 +2085,52 @@ impl PalisadesApp {
             if arctic_switch(ui, &mut autostart, "Start with Windows") {
                 self.config.settings.autostart = autostart;
                 let _ = shell::set_autostart(autostart);
+                changed = true;
+            }
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Desktop Auto-Sort");
+            let mut enabled = self.config.defaults.is_auto_sort_enabled;
+            if arctic_switch(ui, &mut enabled, "Auto-sort new desktop shortcuts") {
+                self.config.defaults.is_auto_sort_enabled = enabled;
+                changed = true;
+            }
+            let cur_id = self.config.defaults.auto_sort_target_identifier.clone();
+            let cur_name = if cur_id.is_empty() {
+                "By category".to_string()
+            } else {
+                self.config
+                    .containers
+                    .iter()
+                    .find(|c| c.id == cur_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| "By category".to_string())
+            };
+            let opts: Vec<(String, String)> = self
+                .config
+                .containers
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone()))
+                .collect();
+            let mut new_target: Option<String> = None;
+            ui.horizontal(|ui| {
+                ui.label("Destination container");
+                egui::ComboBox::from_id_salt("autosort_target")
+                    .width(200.0)
+                    .selected_text(cur_name)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(cur_id.is_empty(), "By category").clicked() {
+                            new_target = Some(String::new());
+                        }
+                        for (id, name) in &opts {
+                            if ui.selectable_label(&cur_id == id, name).clicked() {
+                                new_target = Some(id.clone());
+                            }
+                        }
+                    });
+            });
+            if let Some(t) = new_target {
+                self.config.defaults.auto_sort_target_identifier = t;
                 changed = true;
             }
         });
