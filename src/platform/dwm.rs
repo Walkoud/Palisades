@@ -401,7 +401,14 @@ pub fn send_to_bottom(title: &str) {
 // Le sous-classement bloque la minimisation (WM_SYSCOMMAND SC_MINIMIZE), réécrit
 // le WINDOWPOS de minimisation (-32000,-32000) vers le dernier rect normal et
 // avale WM_SIZE(SIZE_MINIMIZED), donc winit/eframe ne détruit jamais la surface.
-use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+
+static MINIMIZE_EVENT: AtomicBool = AtomicBool::new(false);
+
+/// Vrai si Win+D/Win+M a tenté de minimiser une fenêtre (consommé par la boucle UI).
+pub fn take_minimize_event() -> bool {
+    MINIMIZE_EVENT.swap(false, Ordering::Relaxed)
+}
 
 const NHOOK: usize = 8;
 static HOOK_HWND: [AtomicIsize; NHOOK] = [const { AtomicIsize::new(0) }; NHOOK];
@@ -416,9 +423,8 @@ unsafe extern "system" fn no_minimize_proc(
     lp: LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, SetWindowPos, ShowWindowAsync, GWLP_WNDPROC, GWL_STYLE,
-        SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS,
+        DefWindowProcW, ShowWindowAsync, GWLP_WNDPROC, GWL_STYLE,
+        SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW, SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOWPOS,
     };
     const WM_SYSCOMMAND: u32 = 0x0112;
     const WM_SIZE: u32 = 0x0005;
@@ -427,10 +433,12 @@ unsafe extern "system" fn no_minimize_proc(
     const WS_MINIMIZE: isize = 0x2000_0000;
 
     if msg == WM_SYSCOMMAND && (wp.0 & 0xFFF0) == SC_MINIMIZE {
+        MINIMIZE_EVENT.store(true, Ordering::Relaxed);
         return windows::Win32::Foundation::LRESULT(0);
     }
     if msg == WM_SIZE && wp.0 == 1 {
         // SIZE_MINIMIZED : on annule et on ne transmet pas à winit.
+        MINIMIZE_EVENT.store(true, Ordering::Relaxed);
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         if style & WS_MINIMIZE != 0 {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
@@ -466,15 +474,7 @@ unsafe extern "system" fn no_minimize_proc(
             if style & WS_MINIMIZE != 0 {
                 let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
             }
-            if let Some(i) = slot {
-                let l = HOOK_RECT[i][0].load(Ordering::Relaxed);
-                let t = HOOK_RECT[i][1].load(Ordering::Relaxed);
-                let w = HOOK_RECT[i][2].load(Ordering::Relaxed);
-                let h = HOOK_RECT[i][3].load(Ordering::Relaxed);
-                if w > 0 && h > 0 {
-                    let _ = SetWindowPos(hwnd, None, l, t, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                }
-            }
+            MINIMIZE_EVENT.store(true, Ordering::Relaxed);
         } else if let Some(i) = slot {
             if p.cx > 0 && p.cy > 0 && (p.flags.0 & SWP_NOSIZE.0) == 0 {
                 HOOK_RECT[i][0].store(p.x, Ordering::Relaxed);

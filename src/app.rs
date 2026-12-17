@@ -2352,6 +2352,17 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
 
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Win+D/Win+M intercepté : on force la recréation de la surface GL
+        // (Visible false -> true + maximized + resize échelonné) pour retrouver
+        // la transparence, comme en ADR-011.
+        if dwm::take_minimize_event() && self.restore_phase == 0 && !self.suspended {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.restore_phase = 1;
+            ctx.request_repaint();
+        }
+        if self.restore_phase != 0 {
+            ctx.request_repaint();
+        }
         if self.last_bottom.elapsed() >= Duration::from_millis(500) {
             self.refresh_screen_profile();
             if dwm::is_minimized("Palisades Overlay") {
