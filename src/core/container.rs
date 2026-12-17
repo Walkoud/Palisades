@@ -236,6 +236,10 @@ pub struct Container {
     #[serde(default)]
     pub title_alignment: String,
     #[serde(default)]
+    pub use_shell_context_menu: bool,
+    #[serde(default)]
+    pub only_shell_context_menu: bool,
+    #[serde(default)]
     pub is_svg_button_container: bool,
     #[serde(default)]
     pub is_password_locked: bool,
@@ -313,6 +317,8 @@ impl Default for Container {
             android_panel_background_color: d_android_bg(),
             android_panel_corner_radius: 28.0, title_font_family: String::new(),
             title_font_size: 0.0, title_alignment: String::new(),
+            use_shell_context_menu: false,
+            only_shell_context_menu: false,
             is_svg_button_container: false,
             is_password_locked: false, password_hash: String::new(),
             encrypted_shortcuts: None, title_hover_effect: true,

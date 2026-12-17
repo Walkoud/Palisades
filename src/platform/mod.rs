@@ -4,3 +4,5 @@ pub mod shell;
 pub mod crypto;
 pub mod discord;
 pub mod smtc;
+pub mod desktop;
+pub mod shellmenu;

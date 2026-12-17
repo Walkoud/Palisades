@@ -7,7 +7,7 @@ use crate::core::{import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
 use crate::icons::cache::{texture_from_bytes, IconCache};
 use crate::net::{football_api, radio_browser};
-use crate::platform::{crypto, discord as discord_pf, dwm, shell, smtc};
+use crate::platform::{crypto, desktop, discord as discord_pf, dwm, shell, shellmenu, smtc};
 use crate::window::{island::IslandState, overlay, tray};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -147,6 +147,10 @@ struct PalisadesApp {
     new_menu: Option<Pos2>,
     snap_rename: Option<(usize, String)>,
     svg_edit_index: Option<usize>,
+    shell_menu_tx: Sender<shellmenu::ShellMenuOutcome>,
+    shell_menu_rx: Receiver<shellmenu::ShellMenuOutcome>,
+    shell_delete_prompt: Option<(usize, usize, String)>,
+    suspended: bool,
     dash_container_list: bool,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
@@ -431,6 +435,22 @@ fn read_folder_items(path: &str) -> Vec<Item> {
 }
 
 impl PalisadesApp {
+    fn open_shell_menu(&mut self, path: String, background: bool, intercept_delete: bool) {
+        let (x, y) = shellmenu::cursor_pos();
+        shellmenu::show_async(
+            shellmenu::ShellMenuRequest {
+                path,
+                x,
+                y,
+                background,
+                intercept_delete,
+                sys_display: None,
+                sys_personalize: None,
+            },
+            self.shell_menu_tx.clone(),
+        );
+    }
+
     fn new() -> Self {
         let path = AppConfig::config_path();
         let config = if path.exists() {
@@ -440,6 +460,7 @@ impl PalisadesApp {
         } else {
             AppConfig::default_config()
         };
+        let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
         let (media_ev_tx, media_rx) = channel::<nowplaying::MediaState>();
         smtc::spawn_worker(media_cmd_rx, media_ev_tx);
@@ -522,6 +543,10 @@ impl PalisadesApp {
             new_menu: None,
             snap_rename: None,
             svg_edit_index: None,
+            shell_menu_tx: shell_menu_tx.clone(),
+            shell_menu_rx,
+            shell_delete_prompt: None,
+            suspended: false,
             dash_container_list: false,
             menu_rect: None,
             portal_cache: HashMap::new(),
@@ -724,10 +749,66 @@ impl PalisadesApp {
             }
         }
         if let Some(action) = self.tray.as_ref().and_then(|t| t.poll()) {
+            let (sw, sh) = dwm::screen_size();
             match action {
                 tray::TrayAction::Dashboard => self.dashboard_open = !self.dashboard_open,
                 tray::TrayAction::Quit => self.quit_requested = true,
+                tray::TrayAction::ToggleSuspend => {
+                    self.suspended = !self.suspended;
+                    if self.suspended {
+                        self.dashboard_open = false;
+                        let _ = desktop::show_icons();
+                    }
+                    if let Some(t) = self.tray.as_ref() {
+                        t.set_suspended(self.suspended);
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.suspended));
+                }
+                tray::TrayAction::ToggleDiscord => {
+                    self.config.discord.enabled = !self.config.discord.enabled;
+                    let disabled = !self.config.discord.enabled;
+                    if let Some(t) = self.tray.as_ref() {
+                        t.set_presence_disabled(disabled);
+                    }
+                    self.mark_dirty();
+                }
+                tray::TrayAction::NewContainer => {
+                    let mut c = Container::default();
+                    c.name = "New Container".to_string();
+                    c.auto_hide = false;
+                    let t = theme::by_name(&self.config.settings.theme_name);
+                    c.header_color = t.header.to_string();
+                    c.body_color = t.body.to_string();
+                    c.title_color = t.title.to_string();
+                    c.labels_color = t.labels.to_string();
+                    c.x = ((sw as f32 - c.width) / 2.0).max(0.0);
+                    c.y = 20.0;
+                    self.config.containers.push(c);
+                    self.dashboard_open = true;
+                    self.mark_dirty();
+                }
+                tray::TrayAction::ToggleContainers => {
+                    let any_visible = self.config.containers.iter().any(|c| c.is_visible);
+                    for c in self.config.containers.iter_mut() {
+                        c.is_visible = !any_visible;
+                    }
+                    self.mark_dirty();
+                }
+                tray::TrayAction::ToggleDesktopIcons => {
+                    let _ = desktop::toggle_icons();
+                }
+                tray::TrayAction::InstallContextMenu => {
+                    let _ = install_desktop_context_menu();
+                }
+                tray::TrayAction::Restart => {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let args: Vec<String> = std::env::args().skip(1).collect();
+                        let _ = std::process::Command::new(exe).args(args).spawn();
+                    }
+                    self.quit_requested = true;
+                }
             }
+            let _ = (sw, sh);
         }
         let d = &self.config.discord;
         if d.enabled {
@@ -864,6 +945,34 @@ impl PalisadesApp {
         }
         self.poll_channels(ctx);
         self.handle_dropped(ctx);
+        if self.suspended {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            return;
+        }
+        // Résultats du menu shell natif (thread worker COM).
+        while let Ok(out) = self.shell_menu_rx.try_recv() {
+            if let shellmenu::ShellMenuOutcome::Delete { path } = out {
+                let mut found = None;
+                'find: for (ci, c) in self.config.containers.iter().enumerate() {
+                    for (si, it) in c.shortcuts.iter().enumerate() {
+                        let p = if !it.shortcut_path.is_empty() {
+                            it.shortcut_path.clone()
+                        } else if it.is_url {
+                            it.url_target.clone()
+                        } else {
+                            it.target_path.clone()
+                        };
+                        if p.eq_ignore_ascii_case(&path) {
+                            found = Some((ci, si));
+                            break 'find;
+                        }
+                    }
+                }
+                if let Some((ci, si)) = found {
+                    self.shell_delete_prompt = Some((ci, si, path));
+                }
+            }
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::F9)) {
             self.dashboard_open = !self.dashboard_open;
         }
@@ -1410,12 +1519,27 @@ impl PalisadesApp {
                             self.menu_for = None;
                             self.ctx_menu_for = None;
                             self.widget_menu = None;
-                            self.item_menu = Some(ItemMenuState {
-                                container: idx,
-                                orig,
-                                item: item.clone(),
-                                pos: pointer,
-                            });
+                            let use_native = !portal_mode
+                                && self
+                                    .config
+                                    .containers
+                                    .get(idx)
+                                    .map(|cc| cc.use_shell_context_menu && !cc.is_svg_button_container)
+                                    .unwrap_or(false);
+                            if use_native {
+                                self.item_menu = None;
+                                let path = item.launch_path();
+                                if !path.is_empty() {
+                                    self.open_shell_menu(path, false, true);
+                                }
+                            } else {
+                                self.item_menu = Some(ItemMenuState {
+                                    container: idx,
+                                    orig,
+                                    item: item.clone(),
+                                    pos: pointer,
+                                });
+                            }
                         }
                     }
                 }
@@ -2048,6 +2172,45 @@ impl PalisadesApp {
             }
         }
 
+        // Confirmation de suppression d'un raccourci venant du menu shell natif.
+        if let Some((ci, si, path)) = self.shell_delete_prompt.clone() {
+            let mut choice: Option<bool> = None;
+            egui::Window::new("Delete Shortcut")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("Delete from container or from desktop?");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Yes").clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("No").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(yes) = choice {
+                if yes {
+                    if std::path::Path::new(&path).is_dir() {
+                        let _ = std::fs::remove_dir_all(&path);
+                    } else {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+                if let Some(c) = self.config.containers.get_mut(ci) {
+                    if si < c.shortcuts.len() {
+                        let removed = c.shortcuts.remove(si);
+                        self.undo_delete = Some((ci, removed, si));
+                        self.selected_item = None;
+                        self.mark_dirty();
+                    }
+                }
+                self.shell_delete_prompt = None;
+            }
+        }
+
         // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
         if self.dashboard_open {
             let app = &mut *self;
@@ -2105,6 +2268,9 @@ impl PalisadesApp {
 
         if !self.started {
             self.started = true;
+            if let Some(t) = self.tray.as_ref() {
+                t.set_presence_disabled(!self.config.discord.enabled);
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Title("Palisades Overlay".to_string()));
             dwm::enforce_desktop_window("Palisades Overlay");
             dwm::enforce_tool_window("Palisades Island");
@@ -2219,7 +2385,55 @@ impl eframe::App for PalisadesApp {
     }
 }
 
+/// Enregistre l'entrée « Create Palisades Container » du menu contextuel du bureau
+/// (HKCU\Software\Classes\DesktopBackground\Shell\Palisades), comme InstallDesktopContextMenu du .NET.
+fn install_desktop_context_menu() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_s = exe.to_string_lossy().to_string();
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(r"Software\Classes\DesktopBackground\Shell\Palisades")
+        .map_err(|e| e.to_string())?;
+    key.set_value("", &"Create Palisades Container").map_err(|e| e.to_string())?;
+    key.set_value("Icon", &format!("{},0", exe_s)).map_err(|e| e.to_string())?;
+    key.set_value("Position", &"Bottom").map_err(|e| e.to_string())?;
+    let (cmd, _) = key.create_subkey("command").map_err(|e| e.to_string())?;
+    cmd.set_value("", &format!("\"{}\" --create-container", exe_s))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// `--create-container` : crée un container à la position du curseur puis quitte
+/// (même comportement que App.xaml.cs pour l'entrée du menu contextuel du bureau).
+fn create_container_at_cursor() {
+    let path = AppConfig::config_path();
+    let mut cfg = if path.exists() {
+        AppConfig::load(&path).unwrap_or_else(|_| AppConfig::default_config())
+    } else {
+        AppConfig::default_config()
+    };
+    let mut c = Container::default();
+    c.name = "New Container".to_string();
+    c.auto_hide = false;
+    let (cx, cy) = shellmenu::cursor_pos();
+    c.x = (cx - 150) as f32;
+    c.y = (cy - 100) as f32;
+    c.width = 300.0;
+    c.height = 200.0;
+    let t = theme::by_name(&cfg.settings.theme_name);
+    c.header_color = t.header.to_string();
+    c.body_color = t.body.to_string();
+    c.title_color = t.title.to_string();
+    c.labels_color = t.labels.to_string();
+    cfg.containers.push(c);
+    let _ = cfg.save(&path);
+}
+
 pub fn run() {
+    if std::env::args().any(|a| a == "--create-container") {
+        create_container_at_cursor();
+        return;
+    }
     let app = PalisadesApp::new();
     let (sw0, sh0) = dwm::screen_size();
     let options = eframe::NativeOptions {

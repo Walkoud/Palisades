@@ -73,3 +73,9 @@ Conséquence : au Win+D, l'overlay réapparaît sous ~1,5 s (clignotement bref) 
 Décision : l'installateur Windows sera un setup Inno Setup (script .iss séparé du zip portable ADR-006), installation par utilisateur dans %LOCALAPPDATA%\Programs\Palisades, raccourci menu Démarrer + bureau optionnel, autostart géré par l'app (clé Run), désinstalleur fourni.
 Raison : le dépôt .NET d'origine fournit déjà Palisades.iss (Inno Setup) ; outil léger, gratuit, un seul exe d'installation, pas de MSI/WiX ni service.
 Conséquence : le zip portable reste le livrable par défaut ; l'installateur est construit en phase packaging à partir de target/release/palisades.exe, après rebuild release du binaire.
+
+## ADR-013 — Menu shell natif sur thread worker STA (2026-12-18, accepté)
+
+Décision : le menu contextuel natif de l'Explorateur est servi par `platform/shellmenu.rs` : thread worker éphémère, CoInitializeEx STA, SHParseDisplayName/SHBindToParent/GetUIObjectOf/CreateViewObject, IContextMenu2/3 rappelés via WndProc d'une fenêtre hôte WS_POPUP cachée, TrackPopupMenuEx (TPM_RETURNCMD) et InvokeCommand. Le résultat (verbe « delete ») revient au thread UI par mpsc.
+Raison : TrackPopupMenuEx est bloquant ; l'exécuter sur le thread egui gèlerait l'overlay. Le .NET faisait pareil via Dispatcher.BeginInvoke + HwndSource.
+Conséquence : une seule feature Cargo ajoutée (`Win32_System_LibraryLoader`) ; le menu natif est modal pour le worker uniquement, auto-fermeture 5 s par WM_TIMER.

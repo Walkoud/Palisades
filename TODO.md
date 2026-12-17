@@ -33,13 +33,13 @@ Risques connus (docs/ARCHITECTURE.md) : ancrage WorkerW, flou DWM, menu shell.
 - [x] Drag and drop Explorer vers containers (dropped_files egui)
 - [x] Lancer/ouvrir, exécuter en admin (ShellExecuteW runas)
 - [x] Menu contextuel applicatif egui (item + container)
-- [ ] Forwarding menu shell Explorer sur l'overlay (menu natif Windows non fait)
+- [x] Forwarding menu shell Explorer sur l'overlay — `platform/shellmenu.rs` (IContextMenu/2/3 COM sur thread worker STA + fenêtre hôte cachée, TrackPopupMenuEx, mode sombre uxtheme, confirmation de suppression), activé par `use_shell_context_menu` du container, à vérifier en runtime
 - [x] Curtain mode (onglet au bord, ouverture au survol, pin possible)
 - [x] Android Folders (tuile, panneau expand au clic)
 - [x] Snapshots : sauver/restaurer layout complet
 - [ ] Auto-organize par type de fichier (filtre par type seulement pour l'instant)
 - [x] Tray icon (clic = dashboard), autostart registre (--autostart), dashboard
-- [ ] Menu tray contextuel — implémenté (clic droit : Ouvrir le dashboard / Quitter via muda), à vérifier en runtime
+- [x] Menu tray contextuel — 9 entrées exactes du .NET (Open/Suspend/Disable Discord presence/New Container/Show-Hide All/Toggle Desktop Icons/Install Desktop Context Menu/Restart/Exit) via muda, à vérifier en runtime
 
 Fait = toutes actions courantes faisables sans ouvrir l'ancien .NET, FHD menu shell OK près de la barre des tâches.
 

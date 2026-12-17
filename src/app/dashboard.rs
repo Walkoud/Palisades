@@ -1254,6 +1254,7 @@ impl PalisadesApp {
                 }
                 changed |= arctic_switch(ui, &mut c.is_visible, "Visible");
                 changed |= arctic_switch(ui, &mut c.is_android_folder, "Android Folder");
+                changed |= arctic_switch(ui, &mut c.use_shell_context_menu, "Use shell context menu");
             });
 
             // -------- Containers (affichage) --------
@@ -1506,6 +1507,8 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.show_shortcut_arrow, "Show shortcut arrow");
             changed |= arctic_switch(ui, &mut d.show_resize_handle, "Show resize handle");
             changed |= arctic_switch(ui, &mut d.show_recycle_bin, "Show Recycle Bin");
+            changed |= arctic_switch(ui, &mut d.only_shell_context_menu, "Only native shell menu on right-click");
+            changed |= arctic_switch(ui, &mut d.use_shell_context_menu, "Use shell context menu");
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Default Colors");
