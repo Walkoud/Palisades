@@ -39,7 +39,7 @@ Risques connus (docs/ARCHITECTURE.md) : ancrage WorkerW, flou DWM, menu shell.
 - [x] Snapshots : sauver/restaurer layout complet
 - [ ] Auto-organize par type de fichier (filtre par type seulement pour l'instant)
 - [x] Tray icon (clic = dashboard), autostart registre (--autostart), dashboard
-- [ ] Menu tray contextuel (clic seul implémenté)
+- [ ] Menu tray contextuel — implémenté (clic droit : Ouvrir le dashboard / Quitter via muda), à vérifier en runtime
 
 Fait = toutes actions courantes faisables sans ouvrir l'ancien .NET, FHD menu shell OK près de la barre des tâches.
 
@@ -59,7 +59,7 @@ Fait = island fonctionnelle, gadgets locaux sans polling agressif, RAM repos tou
 
 - [ ] SMTC Windows : worker thread + polling 2 s en place, non vérifié en lecture réelle dans cette session (à tester Spotify/navigateur lancé)
 - [x] Thread dédié SMTC (events/polled hors UI, ADR-002)
-- [ ] Widget Now Playing épinglable en barre taskbar, auto-hide plein écran (gadget déplaçable seulement)
+- [ ] Widget Now Playing épinglable en barre taskbar, auto-hide plein écran — barre au-dessus de la taskbar + auto-hide plein écran codé (dwm::foreground_is_fullscreen), à vérifier en runtime
 - [ ] Discord Rich Presence pipe IPC en place, non vérifié Discord ouvert dans cette session
 - [x] Import des réglages Discord legacy (docs/IMPORT.md)
 
@@ -70,8 +70,8 @@ Fait = Now Playing suit Spotify/navigateur, Discord presence correcte, aucun thr
 - [x] Worker Radio Browser : recherche, stations, favoris persistés en mémoire de session (favoris runtime, persistance disque à brancher sur config)
 - [x] Lecture audio streaming dans thread dédié (rodio Player, stream non-seek, ADR-009)
 - [x] Gadget football : scores ESPN publics par ligue, liste défilante, actualiser manuel
-- [ ] Crests en textures (URLs récupérées, pas encore affichées comme images)
-- [ ] Suivi de clubs favoris (slug de ligue seulement)
+- [x] Crests en textures (téléchargées en worker, affichées via texture_from_bytes, cache 256)
+- [ ] Suivi de clubs favoris — favoris ☆ par équipe persistés dans settings.football_favorites, matchs favoris triés en tête, à vérifier en runtime
 - [x] Gestion hors-ligne propre (erreurs affichées, pas de crash)
 
 Fait = radio et foot utilisables, réseau jamais sur thread UI, cache images borné.
@@ -79,8 +79,8 @@ Fait = radio et foot utilisables, réseau jamais sur thread UI, cache images bor
 ## Phase 6 — Packaging / release
 
 - [x] Exe portable unique : dist/palisades-rust-portable.zip généré depuis le build release (non commité, voir .gitignore)
-- [ ] Traçabilité version affichée dans le binaire/dashboard
-- [ ] Décider installateur (Inno Setup MSI/nonce) — ADR requis
+- [ ] Traçabilité version affichée dans le binaire/dashboard — v{CARGO_PKG_VERSION} affichée dans sidebar dashboard + App Settings, à vérifier en runtime
+- [x] Décider installateur — ADR-012 : Inno Setup (script .iss à produire en phase packaging)
 - [x] Mesure RAM/CPU au repos consignée dans docs/PERF.md (181 Mo / 0,006 cœur @2560x1440, dashboard fermé, release)
 - [ ] Budget RAM < 50 Mo non atteint (181 Mo mesurés) — piste : ADR rendu natif Direct2D
 

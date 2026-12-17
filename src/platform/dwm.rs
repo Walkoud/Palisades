@@ -3,7 +3,7 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
     WS_EX_TOOLWINDOW,
     SendMessageTimeoutW, ShowWindow, HWND_BOTTOM, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
     HWND_TOPMOST, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -257,6 +257,36 @@ pub fn restore_and_bottom(title: &str) {
 
 pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+/// Vrai si l'application au premier plan est en plein écran (couvre l'écran
+/// principal) et n'est ni le bureau ni une de nos fenêtres. Sert à masquer la
+/// barre Now Playing en jeu/vidéo plein écran.
+pub fn foreground_is_fullscreen() -> bool {
+    use windows::Win32::Foundation::RECT;
+    unsafe {
+        if foreground_is_ours() {
+            return false;
+        }
+        let h = GetForegroundWindow();
+        if h.0.is_null() {
+            return false;
+        }
+        let mut cls = [0u16; 64];
+        let n = GetClassNameW(h, &mut cls);
+        if n > 0 {
+            let name = String::from_utf16_lossy(&cls[..n as usize]);
+            if name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" {
+                return false;
+            }
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        let (sw, sh) = screen_size();
+        r.left <= 0 && r.top <= 0 && r.right >= sw && r.bottom >= sh
+    }
 }
 
 /// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),

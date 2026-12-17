@@ -445,6 +445,7 @@ impl PalisadesApp {
         if !config.settings.football_league.is_empty() {
             football.league = config.settings.football_league.clone();
         }
+        football.favorites = config.settings.football_favorites.clone();
         let mut radio = radio_g::RadioState::default();
         radio.favorites = config.settings.radio_favorites.clone();
         let mut unlocked = HashSet::new();
@@ -583,8 +584,11 @@ impl PalisadesApp {
                 }
             }
         }
-        if tray::poll_clicked() {
-            self.dashboard_open = !self.dashboard_open;
+        if let Some(action) = self.tray.as_ref().and_then(|t| t.poll()) {
+            match action {
+                tray::TrayAction::Dashboard => self.dashboard_open = !self.dashboard_open,
+                tray::TrayAction::Quit => self.quit_requested = true,
+            }
         }
         let d = &self.config.discord;
         if d.enabled {
@@ -1592,6 +1596,12 @@ impl PalisadesApp {
                 self.config.settings.now_playing_bar = bar_local;
                 self.mark_dirty();
             }
+            if g.kind == GadgetKind::Football
+                && self.football.favorites != self.config.settings.football_favorites
+            {
+                self.config.settings.football_favorites = self.football.favorites.clone();
+                self.mark_dirty();
+            }
             if g.kind == GadgetKind::PostIt {
                 if let Some(text) = postit_text.clone() {
                     let old_text = self.config.gadgets[gi].custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -1648,7 +1658,9 @@ impl PalisadesApp {
                 },
             );
         }
-        if self.config.settings.now_playing_bar {
+        // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
+        // app plein écran (jeu, vidéo) a le focus.
+        if self.config.settings.now_playing_bar && !dwm::foreground_is_fullscreen() {
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 bar_id(),

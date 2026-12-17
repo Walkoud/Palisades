@@ -30,6 +30,8 @@ pub struct Settings {
     pub island_expand_duration_ms: u64,
     #[serde(default)]
     pub plugins_enabled: HashMap<String, bool>,
+    #[serde(default)]
+    pub football_favorites: Vec<String>,
 }
 
 fn dtrue2() -> bool { true }
@@ -55,6 +57,7 @@ impl Default for Settings {
             island_close_delay_ms: 700,
             island_expand_duration_ms: 380,
             plugins_enabled: HashMap::new(),
+            football_favorites: Vec::new(),
         }
     }
 }

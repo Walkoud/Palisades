@@ -33,6 +33,13 @@
 ### Profils par résolution (2026-12-17)
 - Les positions de containers sont mémorisées par signature écran (`2560x1440+0+0`, format identique au .NET) : au changement de résolution/écran détecté au tick 500 ms, les positions courantes sont sauvées sous l'ancienne signature puis celles de la nouvelle sont restaurées (même logique que `SavePositionsForScreen` / `RestorePositionsForScreen`).
 
+### Fonctionnalités 2026-12-17 (compile non testé en runtime)
+- Menu contextuel tray (clic droit) : Ouvrir le dashboard / Quitter.
+- Barre Now Playing masquée quand une application plein écran a le focus.
+- Football : suivi d'équipes favorites (☆/★ par équipe, persisté dans settings.football_favorites, matchs favoris triés en tête).
+- Version affichée dans le dashboard (sidebar + App Settings).
+- ADR-012 : installateur Inno Setup pour la phase packaging.
+
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
 - Pochette SMTC non récupérée, crests football en URL non affichés en texture, pas de menu tray, pas d'auto-organize (filtre par type seulement), Dynamic Island sans fenêtre taskbar séparée.

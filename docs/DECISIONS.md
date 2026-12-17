@@ -67,3 +67,9 @@ Conséquence : pas de vraie filiation bureau ; l'island viewport immediate coût
 Décision : la fenêtre overlay (TOOLWINDOW bas de z-order au-dessus de Progman) ne doit jamais rester minimisée par Win+D. App::logic() (seul chemin exécuté fenêtre minimisée/hidden) vérifie toutes les 500 ms via IsIconic et restaure overlay/island/barre ; la restauration racine enchaîne Visible(false) -> Visible(true) + Maximized + resize échelonné sur ticks séparés pour forcer la recréation de la surface GL (les SetWindowPos seuls, fusionnés par Windows, ne suffisaient pas).
 Raison : Win+D minimise l'overlay ; la surface glow détruite à la minimisation ne se recrée pas toute seule à la restauration (fenêtre visible, rect correct, ui() rappelé, mais présentation transparente — vérifié par logs et captures). Le toggle Visible force la reconstruction de surface chez winit/glutin.
 Conséquence : au Win+D, l'overlay réapparaît sous ~1,5 s (clignotement bref) ; le dashboard, fenêtre normale, se comporte comme une app classique.
+
+## ADR-012 — Installateur : Inno Setup (2026-12-17, accepté)
+
+Décision : l'installateur Windows sera un setup Inno Setup (script .iss séparé du zip portable ADR-006), installation par utilisateur dans %LOCALAPPDATA%\Programs\Palisades, raccourci menu Démarrer + bureau optionnel, autostart géré par l'app (clé Run), désinstalleur fourni.
+Raison : le dépôt .NET d'origine fournit déjà Palisades.iss (Inno Setup) ; outil léger, gratuit, un seul exe d'installation, pas de MSI/WiX ni service.
+Conséquence : le zip portable reste le livrable par défaut ; l'installateur est construit en phase packaging à partir de target/release/palisades.exe, après rebuild release du binaire.

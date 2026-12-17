@@ -160,10 +160,15 @@ impl PalisadesApp {
                         self.dash_page = page;
                     }
                 }
-                let remaining = ui.available_height() - 150.0;
+                let remaining = ui.available_height() - 170.0;
                 if remaining > 0.0 {
                     ui.add_space(remaining);
                 }
+                ui.label(
+                    egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .size(10.0)
+                        .color(MUTED),
+                );
                 if sidebar_button(ui, "Reboot", false) {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = std::process::Command::new(exe).spawn();
@@ -704,6 +709,7 @@ impl PalisadesApp {
             let _ = shell::set_autostart(autostart);
             self.mark_dirty();
         }
+        ui.label(format!("Version: v{}", env!("CARGO_PKG_VERSION")));
         ui.label(format!("Config: {}", self.path.display()));
         if ui.button("Importer Palisades_config_*.json").clicked() {
             if let Some(p) = import_legacy::find_legacy_config() {

@@ -23,6 +23,8 @@ pub struct FootballState {
     pub league: String,
     pub matches: Vec<MatchInfo>,
     pub status: String,
+    /// Équipes favorites (noms d'affichage ESPN), persistées dans Settings.
+    pub favorites: Vec<String>,
 }
 
 impl Default for FootballState {
@@ -31,7 +33,23 @@ impl Default for FootballState {
             league: "eng.1".to_string(),
             matches: Vec::new(),
             status: "Cliquez Actualiser pour charger les matchs (ESPN)".to_string(),
+            favorites: Vec::new(),
         }
+    }
+}
+
+fn is_fav(favorites: &[String], team: &str) -> bool {
+    favorites.iter().any(|f| f.eq_ignore_ascii_case(team))
+}
+
+fn toggle_fav(favorites: &mut Vec<String>, team: &str) {
+    if team.is_empty() {
+        return;
+    }
+    if let Some(pos) = favorites.iter().position(|f| f.eq_ignore_ascii_case(team)) {
+        favorites.remove(pos);
+    } else {
+        favorites.push(team.to_string());
     }
 }
 
@@ -76,26 +94,60 @@ impl FootballState {
             }
         });
         ui.small(format!("slug ESPN ex: eng.1, fra.1, esp.1, uefa.champions - {}", self.status));
-        egui::ScrollArea::vertical()
-            .id_salt("football_matches")
-            .max_height(220.0)
-            .show(ui, |ui| {
-                for m in self.matches.iter().take(30) {
-                    ui.horizontal(|ui| {
-                        crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
-                        ui.label(truncate(&m.home, 16));
-                        ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
-                        ui.label(truncate(&m.away, 16));
-                        crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
-                        let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
-                        if !st.is_empty() {
-                            let live = st.contains('\'') || st.to_lowercase().contains("live");
-                            let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
-                            ui.label(egui::RichText::new(st).small().color(color));
-                        }
-                    });
-                }
+        ui.small(if self.favorites.is_empty() {
+            "Favoris: aucun (cliquer ☆ sur une équipe)".to_string()
+        } else {
+            format!("Favoris: {}", self.favorites.join(", "))
+        });
+        // Les matchs des équipes favorites passent en tête (ordre stable).
+        let mut order: Vec<usize> = (0..self.matches.len()).collect();
+        {
+            let favorites = &self.favorites;
+            let matches = &self.matches;
+            order.sort_by_key(|&i| {
+                let m = &matches[i];
+                !(is_fav(favorites, &m.home) || is_fav(favorites, &m.away))
             });
+        }
+        let mut toggles: Vec<String> = Vec::new();
+        {
+            let favorites = &self.favorites;
+            let matches = &self.matches;
+            egui::ScrollArea::vertical()
+                .id_salt("football_matches")
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for &i in order.iter().take(30) {
+                        let m = &matches[i];
+                        let home_fav = is_fav(favorites, &m.home);
+                        let away_fav = is_fav(favorites, &m.away);
+                        ui.horizontal(|ui| {
+                            crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
+                            let hcol = if home_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
+                            ui.label(egui::RichText::new(truncate(&m.home, 16)).color(hcol));
+                            if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                toggles.push(m.home.clone());
+                            }
+                            ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
+                            if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                toggles.push(m.away.clone());
+                            }
+                            let acol = if away_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
+                            ui.label(egui::RichText::new(truncate(&m.away, 16)).color(acol));
+                            crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
+                            let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
+                            if !st.is_empty() {
+                                let live = st.contains('\'') || st.to_lowercase().contains("live");
+                                let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
+                                ui.label(egui::RichText::new(st).small().color(color));
+                            }
+                        });
+                    }
+                });
+        }
+        for t in toggles {
+            toggle_fav(&mut self.favorites, &t);
+        }
     }
 }
 
