@@ -32,7 +32,7 @@ impl Default for FootballState {
         FootballState {
             league: "eng.1".to_string(),
             matches: Vec::new(),
-            status: "Cliquez Actualiser pour charger les matchs (ESPN)".to_string(),
+            status: "Click Refresh to load matches (ESPN)".to_string(),
             favorites: Vec::new(),
         }
     }
@@ -86,18 +86,18 @@ impl FootballState {
         crest_cache: &mut HashMap<String, egui::TextureHandle>,
     ) {
         ui.horizontal(|ui| {
-            ui.label("Ligue:");
+            ui.label("League:");
             ui.add(egui::TextEdit::singleline(&mut self.league).desired_width(80.0));
-            if ui.button("Actualiser").clicked() {
-                self.status = "Chargement...".to_string();
+            if ui.button("Refresh").clicked() {
+                self.status = "Loading...".to_string();
                 let _ = cmd.send(FootballCmd::Refresh { league: self.league.clone() });
             }
         });
-        ui.small(format!("slug ESPN ex: eng.1, fra.1, esp.1, uefa.champions - {}", self.status));
+        ui.small(format!("ESPN slug e.g. eng.1, fra.1, esp.1, uefa.champions - {}", self.status));
         ui.small(if self.favorites.is_empty() {
-            "Favoris: aucun (cliquer ☆ sur une équipe)".to_string()
+            "Favorites: none (click ☆ on a team)".to_string()
         } else {
-            format!("Favoris: {}", self.favorites.join(", "))
+            format!("Favorites: {}", self.favorites.join(", "))
         });
         // Les matchs des équipes favorites passent en tête (ordre stable).
         let mut order: Vec<usize> = (0..self.matches.len()).collect();

@@ -1,4 +1,5 @@
 mod dashboard;
+mod menu;
 
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
@@ -35,6 +36,15 @@ enum ItemAction {
     Folder,
     Remove,
     Select,
+    Context,
+}
+
+#[derive(Clone)]
+struct ItemMenuState {
+    container: usize,
+    orig: Option<usize>,
+    item: Item,
+    pos: Pos2,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,7 +55,6 @@ enum ContainerMenuAction {
     EditProperties,
     Duplicate,
     Delete,
-    Hide,
 }
 
 #[derive(Clone, PartialEq)]
@@ -133,6 +142,10 @@ struct PalisadesApp {
     undo_delete: Option<(usize, Item, usize)>,
     menu_for: Option<usize>,
     ctx_menu_for: Option<(usize, Pos2)>,
+    item_menu: Option<ItemMenuState>,
+    widget_menu: Option<(usize, Pos2)>,
+    new_menu: Option<Pos2>,
+    dash_container_list: bool,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
@@ -383,23 +396,9 @@ fn draw_item_cell(
     } else if resp.clicked() {
         action = Some(ItemAction::Select);
     }
-    resp.context_menu(|ui| {
-        if ui.button("Ouvrir").clicked() {
-            action = Some(ItemAction::Launch);
-        }
-        if ui.button("Exécuter en admin").clicked() {
-            action = Some(ItemAction::Admin);
-        }
-        if ui.button("Dossier contenant").clicked() {
-            action = Some(ItemAction::Folder);
-        }
-        if ui.button("Retirer du container").clicked() {
-            action = Some(ItemAction::Remove);
-        }
-        if ui.button("Copier le raccourci").clicked() {
-            action = Some(ItemAction::Select);
-        }
-    });
+    if resp.secondary_clicked() {
+        action = Some(ItemAction::Context);
+    }
     action
 }
 
@@ -506,6 +505,10 @@ impl PalisadesApp {
             undo_delete: None,
             menu_for: None,
             ctx_menu_for: None,
+            item_menu: None,
+            widget_menu: None,
+            new_menu: None,
+            dash_container_list: false,
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
@@ -517,6 +520,115 @@ impl PalisadesApp {
 
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    fn apply_item_menu(&mut self, id: &str, im: &ItemMenuState, ctx: &egui::Context) {
+        let item = &im.item;
+        match id {
+            "open" => shell::launch(&item.launch_path()),
+            "loc" => shell::open_containing_folder(&item.launch_path()),
+            "admin" => shell::launch_admin(&item.launch_path()),
+            "copypath" => {
+                ctx.copy_text(item.launch_path());
+            }
+            "copy" => {
+                self.clipboard = vec![item.clone()];
+            }
+            "delete" => {
+                if let Some(orig) = im.orig {
+                    if let Some(c) = self.config.containers.get_mut(im.container) {
+                        if orig < c.shortcuts.len() {
+                            let removed = c.shortcuts.remove(orig);
+                            self.undo_delete = Some((im.container, removed, orig));
+                            self.selected_item = None;
+                            self.mark_dirty();
+                        }
+                    }
+                }
+            }
+            "props" => shell::show_properties(&item.launch_path()),
+            _ => {}
+        }
+    }
+
+    fn apply_widget_menu(&mut self, id: &str, gi: usize) {
+        if gi >= self.config.gadgets.len() {
+            return;
+        }
+        let set_custom = |g: &mut GadgetInstance, key: &str, val: serde_json::Value| {
+            if !g.custom.is_object() {
+                g.custom = serde_json::json!({});
+            }
+            g.custom[key] = val;
+        };
+        match id {
+            "rename" | "edit" => {
+                self.selected_gadget = Some(gi);
+                self.selected_container = None;
+                self.dash_page = DashPage::Dashboard;
+                self.dashboard_open = true;
+            }
+            "header" => {
+                let g = &mut self.config.gadgets[gi];
+                let cur = g.custom.get("hide_header").and_then(|v| v.as_bool()).unwrap_or(false);
+                set_custom(g, "hide_header", serde_json::json!(!cur));
+                self.mark_dirty();
+            }
+            "lock" => {
+                self.config.gadgets[gi].locked = !self.config.gadgets[gi].locked;
+                self.mark_dirty();
+            }
+            "pin" => {
+                self.config.settings.now_playing_bar = !self.config.settings.now_playing_bar;
+                self.mark_dirty();
+            }
+            "clock_sec" => {
+                let g = &mut self.config.gadgets[gi];
+                let cur = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
+                set_custom(g, "show_seconds", serde_json::json!(!cur));
+                self.mark_dirty();
+            }
+            "clock_24" => {
+                let g = &mut self.config.gadgets[gi];
+                let cur = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
+                set_custom(g, "is_24hour", serde_json::json!(!cur));
+                self.mark_dirty();
+            }
+            "fb_refresh" => {
+                let league = self.config.settings.football_league.clone();
+                self.football.status = "Loading...".to_string();
+                let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh { league });
+            }
+            "fb_fav" => {
+                self.selected_gadget = Some(gi);
+                self.selected_container = None;
+                self.dash_page = DashPage::Dashboard;
+                self.dashboard_open = true;
+            }
+            "delete" => {
+                self.config.gadgets.remove(gi);
+                if self.selected_gadget == Some(gi) {
+                    self.selected_gadget = None;
+                } else if let Some(s) = self.selected_gadget {
+                    if s > gi {
+                        self.selected_gadget = Some(s - 1);
+                    }
+                }
+                self.mark_dirty();
+            }
+            other => {
+                if let Some(hex) = other.strip_prefix("clock_color:") {
+                    let g = &mut self.config.gadgets[gi];
+                    set_custom(g, "text_color", serde_json::json!(hex));
+                    self.mark_dirty();
+                } else if let Some(sz) = other.strip_prefix("clock_size:") {
+                    let g = &mut self.config.gadgets[gi];
+                    let v: f64 = sz.parse().unwrap_or(36.0);
+                    set_custom(g, "font_size", serde_json::json!(v));
+                    self.mark_dirty();
+                }
+            }
+        }
     }
 
     /// Mémorise la position courante du container sous la signature écran active.
@@ -577,10 +689,10 @@ impl PalisadesApp {
                 Ok(list) => {
                     let n = list.len();
                     self.football.matches = list;
-                    self.football.status = format!("{} matchs (ESPN)", n);
+                    self.football.status = format!("{} matches (ESPN)", n);
                 }
                 Err(e) => {
-                    self.football.status = format!("Erreur: {}", e);
+                    self.football.status = format!("Error: {}", e);
                 }
             }
         }
@@ -736,13 +848,17 @@ impl PalisadesApp {
         let (cur_x, cur_y) = dwm::cursor_pos();
         let pointer = Pos2::new(cur_x / ppp, cur_y / ppp);
 
-        if (self.menu_for.is_some() || self.ctx_menu_for.is_some())
-            && ctx.input(|i| i.pointer.any_click())
-        {
+        let any_menu_open = self.menu_for.is_some()
+            || self.ctx_menu_for.is_some()
+            || self.item_menu.is_some()
+            || self.widget_menu.is_some();
+        if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
             if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.interact_pos()), self.menu_rect) {
                 if !r.contains(p) {
                     self.menu_for = None;
                     self.ctx_menu_for = None;
+                    self.item_menu = None;
+                    self.widget_menu = None;
                 }
             }
         }
@@ -763,7 +879,7 @@ impl PalisadesApp {
             pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
         });
         let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh);
-        let interactive = self.dragging || gadget_hit || container_hit;
+        let interactive = self.dragging || gadget_hit || container_hit || any_menu_open;
         let want_passthrough = !interactive;
         if want_passthrough != self.passthrough {
             self.passthrough = want_passthrough;
@@ -1102,7 +1218,7 @@ impl PalisadesApp {
                                         unlock_attempt = Some(lock_pw.clone());
                                     }
                                     if self.lock_failed.as_deref() == Some(c.id.as_str()) {
-                                        ui.label(egui::RichText::new("Mot de passe incorrect").color(Color32::from_rgb(248, 113, 113)));
+                                        ui.label(egui::RichText::new("Incorrect password.").color(Color32::from_rgb(248, 113, 113)));
                                     }
                                 });
                             } else if c.is_expanded {
@@ -1122,10 +1238,7 @@ impl PalisadesApp {
                                                     } else if resp.clicked() {
                                                         item_action = Some((ItemAction::Select, di));
                                                     }
-                                                    resp.clone().context_menu(|ui| {
-                                                        if ui.button("Ouvrir").clicked() { item_action = Some((ItemAction::Launch, di)); }
-                                                        if ui.button("Retirer du container").clicked() { item_action = Some((ItemAction::Remove, di)); }
-                                                    });
+                                                    if resp.secondary_clicked() { item_action = Some((ItemAction::Context, di)); }
                                                     ui.label(egui::RichText::new(truncate_name(&item.display_name(), 40)).color(labels_c));
                                                 });
                                             }
@@ -1258,134 +1371,152 @@ impl PalisadesApp {
                                 }
                             }
                         }
-                    }
-                }
-            }
-            if let Some(ma) = menu_action {
-                match ma {
-                    ContainerMenuAction::ToggleLock => {
-                        self.config.containers[idx].is_locked = !self.config.containers[idx].is_locked;
-                    }
-                    ContainerMenuAction::ToggleAutoHide => {
-                        self.config.containers[idx].auto_hide = !self.config.containers[idx].auto_hide;
-                    }
-                    ContainerMenuAction::ToggleCurtain => {
-                        self.config.containers[idx].is_curtain_mode = !self.config.containers[idx].is_curtain_mode;
-                    }
-                    ContainerMenuAction::EditProperties => {
-                        self.selected_container = Some(idx);
-                        self.selected_gadget = None;
-                        self.dash_page = DashPage::Containers;
-                        self.dashboard_open = true;
-                    }
-                    ContainerMenuAction::Duplicate => {
-                        let mut dup = self.config.containers[idx].clone();
-                        dup.id = crate::core::container::new_id();
-                        dup.x += 30.0;
-                        dup.y += 30.0;
-                        self.config.containers.push(dup);
-                        self.mark_dirty();
-                        break;
-                    }
-                    ContainerMenuAction::Hide => {
-                        self.config.containers[idx].is_visible = false;
-                    }
-                    ContainerMenuAction::Delete => {
-                        self.config.containers.remove(idx);
-                        self.mark_dirty();
-                        break;
-                    }
-                }
-                self.mark_dirty();
-            }
-            if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
-                let (_, mpos) = self.ctx_menu_for.unwrap();
-                let mut chosen: Option<ContainerMenuAction> = None;
-                let resp = egui::Area::new(Id::new(("ctxmenu", idx)))
-                    .fixed_pos(mpos)
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(18, 24, 33, 248))
-                            .corner_radius(CornerRadius::same(8))
-                            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)))
-                            .show(ui, |ui| {
-                                ui.set_min_width(210.0);
-                                if ui.button("Verrouiller/Déverrouiller").clicked() { chosen = Some(ContainerMenuAction::ToggleLock); }
-                                if ui.button(format!("AutoHide {}", if c.auto_hide { "[x]" } else { "[ ]" })).clicked() { chosen = Some(ContainerMenuAction::ToggleAutoHide); }
-                                if ui.button(format!("Curtain mode {}", if c.is_curtain_mode { "[x]" } else { "[ ]" })).clicked() { chosen = Some(ContainerMenuAction::ToggleCurtain); }
-                                ui.separator();
-                                if ui.button("Propriétés...").clicked() { chosen = Some(ContainerMenuAction::EditProperties); }
-                                if ui.button("Dupliquer").clicked() { chosen = Some(ContainerMenuAction::Duplicate); }
-                                if ui.button("Masquer").clicked() { chosen = Some(ContainerMenuAction::Hide); }
-                                if ui.button("Supprimer le container").clicked() { chosen = Some(ContainerMenuAction::Delete); }
+                        ItemAction::Context => {
+                            let orig = if portal_mode { None } else { Some(item_idx_in_original(&c, di)) };
+                            self.menu_for = None;
+                            self.ctx_menu_for = None;
+                            self.widget_menu = None;
+                            self.item_menu = Some(ItemMenuState {
+                                container: idx,
+                                orig,
+                                item: item.clone(),
+                                pos: pointer,
                             });
+                        }
+                    }
+                }
+            }
+            // Menu contextuel du container (clic droit) — style Kali, libellés .NET.
+            if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
+                let mpos = self.ctx_menu_for.unwrap().1;
+                let entries = vec![
+                    menu::Entry::item("lock", "Lock"),
+                    menu::Entry::item("autohide", "Auto-Hide"),
+                    menu::Entry::check("curtain", "Curtain Mode", c.is_curtain_mode),
+                    menu::Entry::sep(),
+                    menu::Entry::item("edit", "Edit Properties"),
+                    menu::Entry::item("duplicate", "Duplicate"),
+                    menu::Entry::item("delete", "Delete Container"),
+                ];
+                let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
+                self.menu_rect = Some(rect);
+                if let Some(id) = clicked {
+                    menu_action = Some(match id.as_str() {
+                        "lock" => ContainerMenuAction::ToggleLock,
+                        "autohide" => ContainerMenuAction::ToggleAutoHide,
+                        "curtain" => ContainerMenuAction::ToggleCurtain,
+                        "edit" => ContainerMenuAction::EditProperties,
+                        "duplicate" => ContainerMenuAction::Duplicate,
+                        _ => ContainerMenuAction::Delete,
                     });
-                self.menu_rect = Some(resp.response.rect);
-                if let Some(a) = chosen {
-                    menu_action = Some(a);
                     self.ctx_menu_for = None;
                 }
             }
-            if ctx_menu_open.is_some() {
-                self.ctx_menu_for = Some((idx, ctx_menu_open.unwrap()));
+            if let Some(p) = ctx_menu_open {
+                if item_action.map(|(a, _)| a) != Some(ItemAction::Context) {
+                    self.ctx_menu_for = Some((idx, p));
+                    self.menu_for = None;
+                    self.item_menu = None;
+                }
             }
+            // Menu hamburger — structure et libellés exacts du .NET.
             if self.menu_for == Some(idx) {
-                let mut chosen: Option<HamburgerAction> = None;
-                let resp = egui::Area::new(Id::new(("hamburgermenu", idx)))
-                    .fixed_pos(Pos2::new(rx + 8.0, ry + 38.0))
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(18, 24, 33, 248))
-                            .corner_radius(CornerRadius::same(8))
-                            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)))
-                            .show(ui, |ui| {
-                                ui.set_min_width(220.0);
-                                ui.label(egui::RichText::new("Créer un raccourci").strong());
-                                if ui.button("Créer un raccourci").clicked() { chosen = Some(HamburgerAction::CreateShortcut); }
-                                ui.separator();
-                                ui.label(egui::RichText::new("Affichage").strong());
-                                for (label, val) in [("Tous", "All"), ("Programmes", "Applications"), ("Documents", "Documents"), ("Images", "Images"), ("Musique", "Music"), ("Archives", "Archives"), ("Dossiers", "Folders"), ("Liens", "Links")] {
-                                    let mark = if c.filter_type == val { "• " } else { "  " };
-                                    if ui.button(format!("Filtre: {}{}", mark, label)).clicked() { chosen = Some(HamburgerAction::SetFilter(val.to_string())); }
-                                }
-                                if ui.button(format!("Show counters {}", if c.show_counter { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleCounter); }
-                                for (label, val) in [("Icons", "Icons"), ("Details", "Details")] {
-                                    let mark = if c.view_mode == val { "• " } else { "  " };
-                                    if ui.button(format!("View: {}{}", mark, label)).clicked() { chosen = Some(HamburgerAction::SetView(val.to_string())); }
-                                }
-                                for (label, val) in [("Small 24", 24.0f32), ("Medium 36", 36.0), ("Large 48", 48.0), ("XLarge 64", 64.0)] {
-                                    let mark = if (c.shortcut_icon_size - val).abs() < 1.0 { "• " } else { "  " };
-                                    if ui.button(format!("Icon size: {}{}", mark, label)).clicked() { chosen = Some(HamburgerAction::SetIconSize(val)); }
-                                }
-                                ui.separator();
-                                ui.label(egui::RichText::new("Options").strong());
-                                if ui.button(format!("AutoHide {}", if c.auto_hide { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleAutoHide); }
-                                if ui.button(format!("Lock {}", if c.is_locked { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleLock); }
-                                if ui.button(format!("SVG Button Mode {}", if c.is_svg_button_container { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleSvg); }
-                                if ui.button(format!("Rounded corners {}", if c.rounded_corners { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleRounded); }
-                                if ui.button(format!("Title bar highlight {}", if c.title_hover_effect { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleTitleHover); }
-                                if ui.button(format!("Border {}", if c.show_border { "[x]" } else { "[ ]" })).clicked() { chosen = Some(HamburgerAction::ToggleBorder); }
-                                for (label, val) in [("Fast 200", 200.0f32), ("Normal 400", 400.0), ("Slow 600", 600.0)] {
-                                    let mark = if (c.animation_speed_ms - val).abs() < 1.0 { "• " } else { "  " };
-                                    if ui.button(format!("Animation: {}{}", mark, label)).clicked() { chosen = Some(HamburgerAction::SetAnimSpeed(val)); }
-                                }
-                                ui.separator();
-                                ui.label(egui::RichText::new("Actions").strong());
-                                if ui.button("Sort all shortcuts").clicked() { chosen = Some(HamburgerAction::SortNow); }
-                                if ui.button("Refresh icons").clicked() { chosen = Some(HamburgerAction::RefreshIcons); }
-                                if ui.button("Rename").clicked() { chosen = Some(HamburgerAction::RenameTitle); }
-                                ui.separator();
-                                ui.label(egui::RichText::new("Config").strong());
-                                if ui.button("Settings (Propriétés)").clicked() { chosen = Some(HamburgerAction::EditProperties); }
-                                if ui.button("Set as default").clicked() { chosen = Some(HamburgerAction::SetAsDefault); }
-                                if ui.button("Delete container").clicked() { chosen = Some(HamburgerAction::Delete); }
-                            });
+                let filter = |val: &str, label: &str| {
+                    menu::Entry::check(&format!("filter:{}", val), label, c.filter_type == val)
+                };
+                let entries = vec![
+                    menu::Entry::item("create", "Create shortcut"),
+                    menu::Entry::sep(),
+                    menu::Entry::sub("Display", vec![
+                        menu::Entry::sub("Filter", vec![
+                            filter("All", "All"),
+                            filter("Applications", "Programs"),
+                            filter("Documents", "Documents"),
+                            filter("Folders", "Folders"),
+                        ]),
+                        menu::Entry::sep(),
+                        menu::Entry::check("counter", "Show counters", c.show_counter),
+                        menu::Entry::sep(),
+                        menu::Entry::sub("View mode", vec![
+                            menu::Entry::check("view:Icons", "Icons", c.view_mode != "Details"),
+                            menu::Entry::check("view:Details", "Details", c.view_mode == "Details"),
+                        ]),
+                        menu::Entry::sep(),
+                        menu::Entry::sub("Icon size", vec![
+                            menu::Entry::item("size:24", "Small (24)"),
+                            menu::Entry::item("size:36", "Medium (36)"),
+                            menu::Entry::item("size:48", "Large (48)"),
+                            menu::Entry::item("size:64", "X-Large (64)"),
+                        ]),
+                    ]).with_icon("🎨"),
+                    menu::Entry::sub("Options", vec![
+                        menu::Entry::check("autohide", "Auto-hide", c.auto_hide),
+                        menu::Entry::check("lock", "Lock", c.is_locked),
+                        menu::Entry::check("svg", "SVG Button Mode", c.is_svg_button_container),
+                        menu::Entry::sep(),
+                        menu::Entry::check("rounded", "Rounded corners", c.rounded_corners),
+                        menu::Entry::check("titlehover", "Title bar highlight", c.title_hover_effect),
+                        menu::Entry::check("border", "Border", c.show_border),
+                        menu::Entry::sep(),
+                        menu::Entry::sub("Animation speed", vec![
+                            menu::Entry::item("anim:200", "Fast (200ms)"),
+                            menu::Entry::item("anim:400", "Normal (400ms)"),
+                            menu::Entry::item("anim:600", "Slow (600ms)"),
+                        ]),
+                    ]).with_icon("⚙"),
+                    menu::Entry::sep(),
+                    menu::Entry::sub("Actions", vec![
+                        menu::Entry::item("sort", "Sort all"),
+                        menu::Entry::item("refresh", "Refresh"),
+                        menu::Entry::item("rename", "Rename"),
+                    ]),
+                    menu::Entry::sub("Configuration", vec![
+                        menu::Entry::item("settings", "Settings"),
+                        menu::Entry::item("rules", "Sort rules"),
+                        menu::Entry::sep(),
+                        menu::Entry::item("setdefault", "Set as default"),
+                    ]),
+                    menu::Entry::sep(),
+                    menu::Entry::item("delete", "Delete"),
+                ];
+                let (rect, clicked) = menu::show(
+                    ctx,
+                    Id::new(("hamburgermenu", idx)),
+                    Pos2::new(fx + 8.0, fy + 38.0),
+                    &entries,
+                    218.0,
+                );
+                self.menu_rect = Some(rect);
+                if let Some(id) = clicked {
+                    hm_action = Some(match id.as_str() {
+                        "create" => HamburgerAction::CreateShortcut,
+                        "counter" => HamburgerAction::ToggleCounter,
+                        "autohide" => HamburgerAction::ToggleAutoHide,
+                        "lock" => HamburgerAction::ToggleLock,
+                        "svg" => HamburgerAction::ToggleSvg,
+                        "rounded" => HamburgerAction::ToggleRounded,
+                        "titlehover" => HamburgerAction::ToggleTitleHover,
+                        "border" => HamburgerAction::ToggleBorder,
+                        "sort" => HamburgerAction::SortNow,
+                        "refresh" => HamburgerAction::RefreshIcons,
+                        "rename" => HamburgerAction::RenameTitle,
+                        "settings" | "rules" => HamburgerAction::EditProperties,
+                        "setdefault" => HamburgerAction::SetAsDefault,
+                        "delete" => HamburgerAction::Delete,
+                        other => {
+                            if let Some(v) = other.strip_prefix("filter:") {
+                                HamburgerAction::SetFilter(v.to_string())
+                            } else if let Some(v) = other.strip_prefix("view:") {
+                                HamburgerAction::SetView(v.to_string())
+                            } else if let Some(v) = other.strip_prefix("size:") {
+                                HamburgerAction::SetIconSize(v.parse().unwrap_or(36.0))
+                            } else if let Some(v) = other.strip_prefix("anim:") {
+                                HamburgerAction::SetAnimSpeed(v.parse().unwrap_or(400.0))
+                            } else {
+                                HamburgerAction::CreateShortcut
+                            }
+                        }
                     });
-                self.menu_rect = Some(resp.response.rect);
-                if let Some(a) = chosen {
-                    hm_action = Some(a);
                     self.menu_for = None;
                 }
             }
@@ -1409,7 +1540,6 @@ impl PalisadesApp {
                         self.mark_dirty();
                         break;
                     }
-                    ContainerMenuAction::Hide => { self.config.containers[idx].is_visible = false; }
                     ContainerMenuAction::Delete => {
                         self.config.containers.remove(idx);
                         self.mark_dirty();
@@ -1520,6 +1650,7 @@ impl PalisadesApp {
         for gi in 0..n_gadgets {
             let g = self.config.gadgets[gi].clone();
             let mut pos_delta = Vec2::ZERO;
+            let mut widget_ctx: Option<Pos2> = None;
             let mut postit_text = g.custom.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
             let mut postit_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
             let media_clone = self.media.clone();
@@ -1556,6 +1687,9 @@ impl PalisadesApp {
                     if drag_resp.dragged() {
                         pos_delta += drag_resp.drag_delta();
                     }
+                    if drag_resp.clicked_by(egui::PointerButton::Secondary) {
+                        widget_ctx = drag_resp.interact_pointer_pos();
+                    }
                     egui::Frame::new()
                         .fill(bg_fill)
                         .corner_radius(CornerRadius::same(radius_g.min(255.0) as u8))
@@ -1570,9 +1704,10 @@ impl PalisadesApp {
                             match g.kind {
                                 GadgetKind::Clock => {
                                     let show_s = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
                                     let fsize = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0) as f32;
                                     let tcol = g.custom.get("text_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, 1.0)).unwrap_or_else(|| Color32::from_rgb(110, 198, 255));
-                                    clock::draw(ui, show_s, fsize, tcol);
+                                    clock::draw(ui, show_s, is24, fsize, tcol);
                                 }
                                 GadgetKind::Sysmon => sysmon_ref.draw(ui),
                                 GadgetKind::PostIt => {
@@ -1612,7 +1747,128 @@ impl PalisadesApp {
                     }
                 }
             }
+            if let Some(p) = widget_ctx {
+                self.menu_for = None;
+                self.ctx_menu_for = None;
+                self.item_menu = None;
+                self.widget_menu = Some((gi, p));
+            }
         }
+        // ---------- Menus contextuels Kali : item et widget ----------
+        if let Some(im) = self.item_menu.clone() {
+            let path = im.item.launch_path();
+            let is_exe = path.to_lowercase().ends_with(".exe");
+            let is_svg_container = self
+                .config
+                .containers
+                .get(im.container)
+                .map(|c| c.is_svg_button_container)
+                .unwrap_or(false);
+            let mut entries = Vec::new();
+            if is_svg_container {
+                entries.push(menu::Entry::item("editsvg", "Edit SVG Button..."));
+                entries.push(menu::Entry::sep());
+            }
+            entries.push(menu::Entry::item("open", "Open"));
+            entries.push(menu::Entry::item("loc", "Open file location"));
+            if is_exe {
+                entries.push(menu::Entry::item("admin", "Run as administrator"));
+            }
+            entries.push(menu::Entry::sep());
+            entries.push(menu::Entry::item("copypath", "Copy path"));
+            entries.push(menu::Entry::item("copy", "Copy"));
+            entries.push(menu::Entry::item("delete", "Delete"));
+            entries.push(menu::Entry::sep());
+            entries.push(menu::Entry::item("props", "Properties"));
+            let (rect, clicked) = menu::show(
+                ctx,
+                Id::new(("itemmenu", im.container)),
+                im.pos,
+                &entries,
+                218.0,
+            );
+            self.menu_rect = Some(rect);
+            if let Some(id) = clicked {
+                self.apply_item_menu(&id, &im, ctx);
+                self.item_menu = None;
+            }
+        }
+        if let Some((gi, wpos)) = self.widget_menu {
+            if let Some(g) = self.config.gadgets.get(gi).cloned() {
+                let hide_header = g.custom.get("hide_header").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut entries = vec![
+                    menu::Entry::item("rename", "Rename Widget"),
+                    menu::Entry::check("header", "Show Header Bar", !hide_header),
+                    menu::Entry::item("lock", if g.locked { "Unlock Widget" } else { "Lock Widget" }),
+                ];
+                match g.kind {
+                    GadgetKind::NowPlaying => {
+                        entries.push(menu::Entry::check(
+                            "pin",
+                            "Pin to taskbar",
+                            self.config.settings.now_playing_bar,
+                        ));
+                    }
+                    GadgetKind::Clock => {
+                        let show_sec = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
+                        let is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
+                        let col = g
+                            .custom
+                            .get("text_color")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("#7DD3FC")
+                            .to_uppercase();
+                        let fsz = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0);
+                        entries.push(menu::Entry::sep());
+                        entries.push(menu::Entry::sub(
+                            "Clock Settings...",
+                            vec![
+                                menu::Entry::check("clock_sec", "Show Seconds", show_sec),
+                                menu::Entry::check("clock_24", "24-Hour Format", is24),
+                                menu::Entry::sub(
+                                    "Clock Color",
+                                    vec![
+                                        menu::Entry::check("clock_color:#7DD3FC", "Ice Blue", col == "#7DD3FC"),
+                                        menu::Entry::check("clock_color:#FFFFFF", "White", col == "#FFFFFF"),
+                                        menu::Entry::check("clock_color:#4AF626", "Matrix Green", col == "#4AF626"),
+                                        menu::Entry::check("clock_color:#FFB000", "Amber Orange", col == "#FFB000"),
+                                        menu::Entry::check("clock_color:#FF3E3E", "Cyber Red", col == "#FF3E3E"),
+                                    ],
+                                ),
+                                menu::Entry::sub(
+                                    "Font Size",
+                                    vec![
+                                        menu::Entry::check("clock_size:24", "Small (24pt)", (fsz - 24.0).abs() < 0.1),
+                                        menu::Entry::check("clock_size:36", "Medium (36pt)", (fsz - 36.0).abs() < 0.1),
+                                        menu::Entry::check("clock_size:48", "Large (48pt)", (fsz - 48.0).abs() < 0.1),
+                                        menu::Entry::check("clock_size:64", "Huge (64pt)", (fsz - 64.0).abs() < 0.1),
+                                    ],
+                                ),
+                            ],
+                        ));
+                    }
+                    GadgetKind::Football => {
+                        entries.push(menu::Entry::sep());
+                        entries.push(menu::Entry::item("fb_refresh", "Refresh now"));
+                        entries.push(menu::Entry::item("fb_fav", "Favorites…"));
+                    }
+                    _ => {}
+                }
+                entries.push(menu::Entry::sep());
+                entries.push(menu::Entry::item("edit", "Edit Properties..."));
+                entries.push(menu::Entry::sep());
+                entries.push(menu::Entry::item("delete", "Delete Widget"));
+                let (rect, clicked) = menu::show(ctx, Id::new(("widgetmenu", gi)), wpos, &entries, 218.0);
+                self.menu_rect = Some(rect);
+                if let Some(id) = clicked {
+                    self.apply_widget_menu(&id, gi);
+                    self.widget_menu = None;
+                }
+            } else {
+                self.widget_menu = None;
+            }
+        }
+
         // Synchroniser les favoris radio vers la config persistée
         {
             let fav_urls: Vec<String> = self.radio.favorites.iter().map(|s| s.url.clone()).collect();

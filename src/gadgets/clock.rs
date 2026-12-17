@@ -9,12 +9,21 @@ pub fn now_parts() -> (u16, u16, u16, u16, u16, u16, u16) {
     (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wDayOfWeek)
 }
 
-pub fn draw(ui: &mut egui::Ui, show_seconds: bool, font_size: f32, color: Color32) {
+pub fn draw(ui: &mut egui::Ui, show_seconds: bool, is_24h: bool, font_size: f32, color: Color32) {
     let (y, mo, d, h, mi, s, dow) = now_parts();
-    let time = if show_seconds {
-        format!("{:02}:{:02}:{:02}", h, mi, s)
+    let (hh, suffix) = if is_24h {
+        (h, "")
     } else {
-        format!("{:02}:{:02}", h, mi)
+        let h12 = match h % 12 {
+            0 => 12,
+            v => v,
+        };
+        (h12, if h < 12 { " AM" } else { " PM" })
+    };
+    let time = if show_seconds {
+        format!("{:02}:{:02}:{:02}{}", hh, mi, s, suffix)
+    } else {
+        format!("{:02}:{:02}{}", hh, mi, suffix)
     };
     ui.vertical_centered(|ui| {
         ui.label(egui::RichText::new(time).size(font_size).color(color).strong());

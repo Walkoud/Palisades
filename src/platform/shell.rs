@@ -61,6 +61,14 @@ pub fn open_containing_folder(path: &str) {
     }
 }
 
+/// Ouvre la boîte de dialogue Propriétés de Windows pour un fichier/dossier.
+pub fn show_properties(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    shell_execute("properties", path, "");
+}
+
 pub fn set_autostart(enable: bool) -> Result<(), String> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;

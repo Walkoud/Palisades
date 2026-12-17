@@ -40,6 +40,13 @@
 - Version affichée dans le dashboard (sidebar + App Settings).
 - ADR-012 : installateur Inno Setup pour la phase packaging.
 
+### Fidélité menus + dashboard vs .NET (2026-12-17)
+- **Menus style Kali** (`src/app/menu.rs`) : panneau #F2181E26 coins 12, bord cyan #3D00E5FF, ombre, items 30 px coins 8, survol #232D3B + bord cyan, point de coche cyan, séparateurs #2A3340, sous-menus au survol avec flèche ›, largeur mini 230/200.
+- Menus réécrits avec la structure et les libellés exacts du .NET : clic droit container (Lock / Auto-Hide / Curtain Mode / Edit Properties / Duplicate / Delete Container), hamburger complet (Create shortcut, Display > Filter/Show counters/View mode/Icon size, Options, Actions, Configuration, Delete), clic droit item (Open / Open file location / Run as administrator / Copy path / Copy / Delete / Properties), clic droit widget (Rename, Show Header Bar, Lock, Pin to taskbar, Clock Settings… avec couleurs/tailles, Football Refresh now/Favorites…, Edit Properties, Delete Widget).
+- Doublon du bloc d'actions de menu supprimé (les actions de menu étaient exécutées deux fois).
+- Dashboard : sidebar 220 px avec icônes vectorielles, bord actif 4 px #7DD3FC, fonds #0F7DD3FC/#087DD3FC, libellés .NET (Restart Palisades…) ; page Dashboard en 2 colonnes (liste containers + widgets actifs | Widget Customization 340 px), cartes containers style XAML (rayon 12, aperçu header/body, 4 icônes, compteur, ✕), vue Simple list, bouton New + #3B82F6 avec menu Kali (Standard/SVG/Android/Folder Portal/Widgets), contrôles Arctic custom (toggle switch 36x20, checkbox 16x16, sliders piste 4 px/pouce 12x20, combo thème 180 px).
+- Libellés français résiduels des pages/menus passés en anglais (langue par défaut du .NET).
+
 ### Limites connues
 - Écran principal uniquement (pas de multi-écran runtime), pas d'ancrage WorkerW derrière les icônes (send_to_bottom en passthrough).
 - Pochette SMTC non récupérée, crests football en URL non affichés en texture, pas de menu tray, pas d'auto-organize (filtre par type seulement), Dynamic Island sans fenêtre taskbar séparée.
