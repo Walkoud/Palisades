@@ -53,3 +53,44 @@ Format d'entrée :
 - Erreur / résultat : fenêtre restaurée (vis=true, cloak=0, rect plein écran, ui() rappelé avec la bonne taille) mais bureau nu sur captures — présentation transparente.
 - Raison de l'échec : la surface glutin/glow détruite par la minimisation n'est pas recréée par un resize fusionné dans le même tick ; WS_MINIMIZE retiré n'empêche pas Explorer de minimiser.
 - Piste suivante (validée par capture) : toggle Visible(false)->Visible(true) en ticks séparés + resize échelonné + Maximized, dans logic().
+
+## 2026-12-17 — Win+D + transparence de l'overlay : série d'essais (état non résolu, WIP non commité)
+
+Contexte : l'utilisateur signale que Win+D ne doit pas fermer l'overlay et que le fond d'écran doit rester visible à travers (transparence). Après plusieurs builds, l'overlay apparaît **opaque noir** dès que le bureau est visible, même sans Win+D, et reste noir/invisible selon les variantes. Instrumentation ajoutée dans `dwm.rs` (`log_line` → `%TEMP%\palisades_embed.log`, en fait `C:\TempGame\palisades_embed.log` sur cette machine), logs `hb ui`, `state:`, hooks, et scripts PowerShell de mesure (capture d'écran + `ShowWindow` hide/show + diff de pixels).
+
+Essais successifs et résultats :
+
+1. **Sous-classement WndProc pour bloquer la minimisation Win+D** (`install_no_minimize` : blocage `WM_SYSCOMMAND SC_MINIMIZE`, réécriture du `WINDOWPOS` de minimisation `-32000` vers le dernier rect, `WM_SIZE(SIZE_MINIMIZED)` avalé).
+   - Résultat : la fenêtre reste `vis=true icon=false cloak=0`, mais l'utilisateur voit l'overlay **noir** (opaque). Confirmé par pixels : zones transparentes = `0,0,0` alors que le wallpaper caché est `55,50,44`.
+   - Cause partielle : pendant le mode « show desktop » de Windows, les fenêtres non minimisées sont composées sans alpha (noir). De plus le hook ne captait pas toujours Win+D.
+
+2. **Recréation de surface GL après minimisation interceptée** (`Visible(false)` → `Visible(true)+Maximized` + resize échelonné sur frames consécutives avec `request_repaint`).
+   - Résultat : toujours noir pendant/après Win+D.
+
+3. **Détection de l'état « bureau seul »** (`desktop_only_state()` : foreground Progman/WorkerW + aucune fenêtre applicative visible non minimisée, en filtrant UWP `ApplicationFrameWindow`/`CoreWindow` et les fenêtres cloaked) + `activate_on_desktop()` (retrait temporaire `WS_EX_NOACTIVATE`, `SetForegroundWindow`, `AttachThreadInput`) + remise au-dessus de Progman.
+   - Résultat : l'activation sort bien du mode show-desktop (fg = Palisades Overlay, wallpaper de nouveau visible derrière en cachant l'overlay), mais l'overlay reste **opaque noir**.
+   - Note : `SetForegroundWindow` depuis un process en arrière-plan échoue sans `AttachThreadInput` ; `ToggleDesktop()` COM ne déclenche pas les mêmes messages que le vrai Win+D clavier.
+
+4. **`SetParent` vers Progman (embed)** : la fenêtre enfant reste visible pendant Win+D et `ui()` continue d'être appelé (`hb ui` dans le log), contrairement à l'ancien essai ADR-010, mais le fond transparent devient **opaque noir** (enfant de Progman → DWM ne compose pas l'alpha de la surface GL). Testé en live via PowerShell : même résultat.
+
+5. **Hook clavier bas niveau `WH_KEYBOARD_LL` pour intercepter Win+D** (`RegisterHotKey` MOD_WIN+D échoue avec erreur 1409 HOTKEY_ALREADY_REGISTERED, Explorer l'a déjà enregistré). Le hook avale Win+D et l'application minimise/restaure elle-même les fenêtres via `EnumWindows` + `ShowWindowAsync(SW_MINIMIZE/SW_RESTORE)`, sans entrer dans le mode show-desktop de Windows.
+   - Résultat : le hook fonctionne (log `toggle_show_desktop: minimized N windows`), mais l'overlay reste **noir** sur le bureau. Piège test : `keybd_event` avec D enfoncé immédiatement après LWIN n'est pas toujours vu par `GetAsyncKeyState(VK_LWIN)` dans le hook ; ajouter ~120 ms entre les deux.
+
+6. **WS_EX_LAYERED / passthrough souris** : remplacement de `ViewportCommand::MousePassthrough` (winit ajoute `WS_EX_LAYERED | WS_EX_TRANSPARENT`, ex-style `0x80800B0`) par un retour `HTTRANSPARENT` sur `WM_NCHITTEST` dans le WndProc sous-classé + nettoyage du style (`ex=0x8000090`).
+   - Résultat : pas de changement, toujours noir. (Piste issue d'egui #8423 / notes d'un projet tiers : `WS_EX_LAYERED` avec alpha 255 peut rester compatible, mais ce n'était pas la cause ici.)
+
+7. **Diagnostic GL** : ajout d'un log `glGetIntegerv(GL_ALPHA_BITS)` dans le contexte glow :
+   - `gl alpha_bits=0 version=3.3.0 Core Profile Context 26.11.2.261112 renderer=AMD Radeon RX 6900 XT`.
+   - `glReadPixels` sur (1200,700) renvoie `[0,0,0,0]`.
+   - Piste forte : sur GPU AMD/Windows, eframe glow + viewport racine transparent rend un fond **opaque noir** malgré `clear_color=[0,0,0,0]` (issu egui #3551 « Native Transparency Nonfunctional On Certain Devices — AMD » ; #3551 fermé par « addition of viewports », #8423 : les viewports enfants transparents fonctionnent sur Windows glow).
+   - `enforce_desktop_window` et `send_to_bottom` sont inchangés depuis `43391cb` où l'overlay semblait transparent.
+
+8. **WIP en cours (interrompu à la demande de l'utilisateur)** : déplacer le rendu de l'overlay dans un **viewport immédiat dédié transparent** (`egui::ViewportId::from_hash_of("palisades_overlay_vp")`, titre `Palisades Overlay`) pendant que le viewport racine devient une fenêtre hôte transparente 1×1 « Palisades Host » ; `update_impl` garde le housekeeping + les fenêtres enfants, le rendu overlay passe dans `overlay_frame(ctx)`.
+   - État : `cargo check --offline` passe (0 erreur). Le `cargo build --release` lancé pour tester a été interrompu par l'utilisateur ; le binaire `target/release/palisades.exe` peut être en retard sur les sources.
+   - Modifs non commitées : `src/app.rs`, `src/platform/dwm.rs` (contient aussi les hooks Win+D, minimise watch, `HTTRANSPARENT`, fonctions d'essai `desktop_only_state`, `activate_on_desktop`, `embed_into_desktop`, `raise_top_noactivate`, logs de debug `hb ui`/`state:` à nettoyer).
+   - `send_to_bottom` a été remis dans sa version d'origine (SetWindowPos après Progman) après un essai où passer la fenêtre précédant Progman dans la z-order plaçait l'overlay au-dessus des applis.
+
+Pistes suivantes :
+- Tester réellement le rendu overlay en viewport enfant transparent (build release + vérif pixels via script `m4.ps1` : diff hide/show, `same` doit rester majoritaire, `B` ≈ 0, zones vides = wallpaper). Si le viewport enfant est aussi noir sur AMD, envisager `wgpu` (ADR : lourd) ou une fenêtre layered `UpdateLayeredWindow` avec rendu logiciel, ou vérifier `DwmEnableBlurBehindWindow` réappliqué après création du viewport.
+- Si le viewport enfant est transparent : vérifier Win+D (hook clavier + toggle minimize/restore) puis nettoyer les hooks/essais inutiles et les logs, mettre à jour CHANGELOG/ADR.
+- Scripts de diagnostic temporaires : `/tmp/m2.ps1`…`m4.ps1`, `/tmp/wins.ps1`, log `C:\TempGame\palisades_embed.log`.
