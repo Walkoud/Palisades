@@ -94,3 +94,9 @@ Pistes suivantes :
 - Tester réellement le rendu overlay en viewport enfant transparent (build release + vérif pixels via script `m4.ps1` : diff hide/show, `same` doit rester majoritaire, `B` ≈ 0, zones vides = wallpaper). Si le viewport enfant est aussi noir sur AMD, envisager `wgpu` (ADR : lourd) ou une fenêtre layered `UpdateLayeredWindow` avec rendu logiciel, ou vérifier `DwmEnableBlurBehindWindow` réappliqué après création du viewport.
 - Si le viewport enfant est transparent : vérifier Win+D (hook clavier + toggle minimize/restore) puis nettoyer les hooks/essais inutiles et les logs, mettre à jour CHANGELOG/ADR.
 - Scripts de diagnostic temporaires : `/tmp/m2.ps1`…`m4.ps1`, `/tmp/wins.ps1`, log `C:\TempGame\palisades_embed.log`.
+
+## 2026-12-18 — Overlay noir opaque : résolu (hôte racine 1x1 + WS_EX_LAYERED précoce)
+- Méthode tentée : viewport enfant transparent + hôte racine 1x1, puis `WS_EX_LAYERED` + `SetLayeredWindowAttributes(255, LWA_ALPHA)` posés après coup par le tick.
+- Erreur / résultat : toujours noir (pixels 4,4,4) ; `DwmEnableBlurBehindWindow` réappelé sans effet ; `SetLayeredWindowAttributes` après création sans effet.
+- Raison de l'échec : (1) l'hôte racine plein écran était lui-même opaque noir et couvrait tout ; (2) sur AMD le driver choisit le chemin DXGI (alpha ignoré) si `WS_EX_LAYERED` n'est pas présent AVANT la création de la surface GL (GLFW #2731, SDL #15751).
+- Piste suivante (validée par captures) : hôte 1x1 + `with_mouse_passthrough(true)` sur le viewport overlay (winit pose `WS_EX_LAYERED` avant la surface), puis `enforce_desktop_window` retire `WS_EX_TRANSPARENT` et appelle `SetLayeredWindowAttributes(255, LWA_ALPHA)`. Diff pixels bureau avec/sans overlay : ~90 % identiques, seuls les containers diffèrent.

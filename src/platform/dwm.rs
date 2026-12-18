@@ -1,12 +1,13 @@
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
     WS_EX_TOOLWINDOW,
-    SendMessageTimeoutW, ShowWindow, HWND_BOTTOM, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
-    HWND_TOPMOST, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SM_CXSCREEN, SM_CYSCREEN,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SWP_NOZORDER,
 };
 
@@ -24,19 +25,6 @@ fn find_by_title(title: &str) -> Option<windows::Win32::Foundation::HWND> {
     Some(hwnd)
 }
 
-pub fn raise_to_top(title: &str) {
-    if let Some(hwnd) = find_by_title(title) {
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
-        }
-    }
-}
-
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -50,85 +38,33 @@ pub fn log_line(msg: &str) {
     embed_log(msg);
 }
 
+pub fn has_window(title: &str) -> bool {
+    find_by_title(title).is_some()
+}
+
+/// Place la fenetre hote 1x1 dans le coin bas-droit, sous la barre des taches.
+pub fn park_host(title: &str) {
+    if let Some(h) = find_by_title(title) {
+        let (sw, sh) = screen_size();
+        unsafe {
+            let _ = SetWindowPos(
+                h,
+                None,
+                (sw - 1).max(0),
+                (sh - 1).max(0),
+                1,
+                1,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
 fn embed_log(msg: &str) {
     use std::io::Write;
-    if let Ok(temp) = std::env::var("TEMP") {
-        let p = std::path::Path::new(&temp).join("palisades_embed.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-            let _ = writeln!(f, "{}", msg);
-        }
-    }
-}
-
-pub fn embed_into_desktop(title: &str) -> bool {
-    fn rect_str(h: HWND) -> String {
-        unsafe {
-            let mut r = windows::Win32::Foundation::RECT::default();
-            let _ = GetWindowRect(h, &mut r);
-            format!("{},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top)
-        }
-    }
-    let Some(hwnd) = find_by_title(title) else {
-        embed_log("embed: overlay hwnd NOT FOUND by title");
-        return false;
-    };
-    unsafe {
-        embed_log(&format!("embed: overlay rect before {}", rect_str(hwnd)));
-        let Some(progman) = find_window_ex(None, None, "Progman") else {
-            embed_log("embed: Progman NOT FOUND");
-            return false;
-        };
-        let mut result: usize = 0;
-        let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, Some(&mut result));
-        let mut with_def: Vec<HWND> = Vec::new();
-        let mut after: Option<HWND> = None;
-        for _ in 0..50 {
-            let Some(w) = find_window_ex(None, after, "WorkerW") else { break };
-            after = Some(w);
-            if find_window_ex(Some(w), None, "SHELLDLL_DefView").is_some() {
-                with_def.push(w);
-            }
-        }
-        embed_log(&format!("embed: workerw_with_defview={} progman_rect={}", with_def.len(), rect_str(progman)));
-        let cx = GetSystemMetrics(SM_CXSCREEN);
-        let cy = GetSystemMetrics(SM_CYSCREEN);
-        let force_above_def = |parent: HWND| {
-            let insert_after = find_window_ex(Some(parent), None, "SHELLDLL_DefView");
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    insert_after,
-                    0, 0, cx, cy,
-                    SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                );
-                let _ = SetWindowPos(hwnd, insert_after, 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-                let _ = SetWindowPos(hwnd, insert_after, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-            }
-        };
-        if !with_def.is_empty() {
-            let p = with_def[0];
-            let res = SetParent(hwnd, Some(p));
-            embed_log(&format!("embed: SetParent workerw_with_defview ok={} rect_after={} parent_rect={}", res.is_ok(), rect_str(hwnd), rect_str(p)));
-            force_above_def(p);
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            embed_log(&format!("embed: after force rect={}", rect_str(hwnd)));
-            return true;
-        }
-        let res = SetParent(hwnd, Some(progman));
-        embed_log(&format!("embed: SetParent progman ok={} rect_after={}", res.is_ok(), rect_str(hwnd)));
-        force_above_def(progman);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        embed_log(&format!("embed: after force rect={}", rect_str(hwnd)));
-        true
-    }
-}
-
-pub fn apply_toolwindow(title: &str) {
-    if let Some(hwnd) = find_by_title(title) {
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
-        }
+    let p = std::env::temp_dir().join("palisades_embed.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let _ = writeln!(f, "{}", msg);
     }
 }
 
@@ -142,23 +78,42 @@ pub fn enforce_desktop_window(title: &str) {
         | 0x0002_0000                  // WS_MINIMIZEBOX
         | 0x0001_0000;                 // WS_MAXIMIZEBOX
     const WS_POPUP: isize = 0x8000_0000u32 as isize;
+    const WS_MINIMIZE: isize = 0x2000_0000u32 as isize;
+    const WS_MAXIMIZE: isize = 0x0100_0000;
+    const WS_EX_LAYERED: isize = 0x0008_0000;
     const WS_EX_NOACTIVATE: isize = 0x0800_0000;
     const WS_EX_APPWINDOW: isize = 0x0004_0000;
     if let Some(hwnd) = find_by_title(title) {
         unsafe {
+            if title == "Palisades Overlay" {
+                OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+            }
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            let new_style = (style & !STRIP) | WS_POPUP;
+            let new_style = (style & !STRIP & !WS_MINIMIZE & !WS_MAXIMIZE) | WS_POPUP;
             let mut changed = false;
             if new_style != style {
                 let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
                 changed = true;
             }
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let new_ex = (ex | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE) & !WS_EX_APPWINDOW;
+            // WS_EX_LAYERED (sans WS_EX_TRANSPARENT) : sur AMD le driver peut
+            // presenter OpenGL via une swapchain DXGI qui ignore l'alpha (fond
+            // noir opaque) ; le style layered force le chemin bitblt compatible
+            // DWM (SetLayeredWindowAttributes alpha 255 = pas de voile uniforme,
+            // l'alpha par pixel de la surface reste utilise).
+            let new_ex = (ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE)
+                & !WS_EX_APPWINDOW
+                & !0x0000_0020isize;
             if new_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
                 changed = true;
             }
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes(
+                hwnd,
+                windows::Win32::Foundation::COLORREF(0),
+                255,
+                windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
+            );
             if changed {
                 let _ = SetWindowPos(
                     hwnd,
@@ -209,14 +164,6 @@ pub fn foreground_is_ours() -> bool {
         let mut pid: u32 = 0;
         let _ = GetWindowThreadProcessId(h, Some(&mut pid));
         pid == windows::Win32::System::Threading::GetCurrentProcessId()
-    }
-}
-
-fn window_rect_str(h: HWND) -> String {
-    unsafe {
-        let mut r = windows::Win32::Foundation::RECT::default();
-        let _ = GetWindowRect(h, &mut r);
-        format!("{},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top)
     }
 }
 
@@ -345,45 +292,6 @@ pub fn resize_window(title: &str, w: i32, h: i32) {
     }
 }
 
-pub fn describe_window(title: &str) -> String {
-    match find_by_title(title) {
-        Some(h) => {
-            let mut cloaked: u32 = 0;
-            unsafe {
-                let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
-                    h,
-                    windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
-                    &mut cloaked as *mut u32 as *mut std::ffi::c_void,
-                    4,
-                );
-            }
-            format!(
-                "{} vis={} icon={} cloak={} rect={}",
-                title,
-                unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h).as_bool() },
-                unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() },
-                cloaked,
-                window_rect_str(h)
-            )
-        }
-        None => format!("{} NOT FOUND", title),
-    }
-}
-
-pub fn apply_no_minimize(title: &str) {
-    if let Some(h) = find_by_title(title) {
-        unsafe {
-            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            let _ = style;
-            let cur = GetWindowLongPtrW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE);
-            const WS_MINIMIZE: isize = 0x2000_0000;
-            if cur & WS_MINIMIZE != 0 {
-                let _ = SetWindowLongPtrW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE, cur & !WS_MINIMIZE);
-            }
-        }
-    }
-}
-
 pub fn send_to_bottom(title: &str) {
     if let Some(hwnd) = find_by_title(title) {
         unsafe {
@@ -396,55 +304,71 @@ pub fn send_to_bottom(title: &str) {
         }
     }
 }
-// ---------- Immunité à Win+D / Win+M : sous-classement du WndProc ----------
-// Win+D minimise toutes les fenêtres top-level via ShowWindow(SW_MINIMIZE).
-// Le sous-classement bloque la minimisation (WM_SYSCOMMAND SC_MINIMIZE), réécrit
-// le WINDOWPOS de minimisation (-32000,-32000) vers le dernier rect normal et
-// avale WM_SIZE(SIZE_MINIMIZED), donc winit/eframe ne détruit jamais la surface.
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+
+// ---------- Détection de minimisation + clic-traversant sans WS_EX_LAYERED ----------
 
 static MINIMIZE_EVENT: AtomicBool = AtomicBool::new(false);
+static MOUSE_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
 
-/// Vrai si Win+D/Win+M a tenté de minimiser une fenêtre (consommé par la boucle UI).
+/// Vrai si Win+D/Win+M a minimisé une de nos fenêtres (consommé par la boucle UI).
 pub fn take_minimize_event() -> bool {
     MINIMIZE_EVENT.swap(false, Ordering::Relaxed)
 }
 
-const NHOOK: usize = 8;
+/// Active/désactive le clic-traversant via WM_NCHITTEST (HTTRANSPARENT).
+/// Le style WS_EX_LAYERED de l'overlay n'est pas retire : il est necessaire a
+/// la transparence OpenGL (chemin DXGI AMD) et n'empeche pas HTTRANSPARENT.
+pub fn set_mouse_passthrough(v: bool) {
+    MOUSE_PASSTHROUGH.store(v, Ordering::Relaxed);
+}
+
+const NHOOK: usize = 16;
 static HOOK_HWND: [AtomicIsize; NHOOK] = [const { AtomicIsize::new(0) }; NHOOK];
 static HOOK_PROC: [AtomicIsize; NHOOK] = [const { AtomicIsize::new(0) }; NHOOK];
 static HOOK_RECT: [[AtomicI32; 4]; NHOOK] =
     [const { [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)] }; NHOOK];
+/// HWND de l'overlay : seul lui recoit HTTRANSPARENT (l'ile et la barre restent cliquables).
+static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
-unsafe extern "system" fn no_minimize_proc(
+/// Sous-classement : bloque la minimisation (Win+D/Win+M) sans detruire la
+/// surface GL, et renvoie HTTRANSPARENT sur l'overlay en mode passe-through.
+unsafe extern "system" fn minimize_watch_proc(
     hwnd: HWND,
     msg: u32,
     wp: WPARAM,
     lp: LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, ShowWindowAsync, GWLP_WNDPROC, GWL_STYLE,
-        SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW, SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOWPOS,
+        DefWindowProcW, ShowWindowAsync, GWLP_WNDPROC, GWL_STYLE, SET_WINDOW_POS_FLAGS,
+        SWP_HIDEWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS,
     };
+    const WM_NCHITTEST: u32 = 0x0084;
     const WM_SYSCOMMAND: u32 = 0x0112;
     const WM_SIZE: u32 = 0x0005;
     const WM_WINDOWPOSCHANGING: u32 = 0x0046;
     const SC_MINIMIZE: usize = 0xF020;
     const WS_MINIMIZE: isize = 0x2000_0000;
 
+    if msg == WM_NCHITTEST
+        && MOUSE_PASSTHROUGH.load(Ordering::Relaxed)
+        && hwnd.0 as isize == OVERLAY_HWND.load(Ordering::Relaxed)
+    {
+        return LRESULT(-1);
+    }
     if msg == WM_SYSCOMMAND && (wp.0 & 0xFFF0) == SC_MINIMIZE {
         MINIMIZE_EVENT.store(true, Ordering::Relaxed);
-        return windows::Win32::Foundation::LRESULT(0);
+        return LRESULT(0);
     }
     if msg == WM_SIZE && wp.0 == 1 {
-        // SIZE_MINIMIZED : on annule et on ne transmet pas à winit.
+        // SIZE_MINIMIZED : on annule et on ne transmet pas a winit.
         MINIMIZE_EVENT.store(true, Ordering::Relaxed);
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         if style & WS_MINIMIZE != 0 {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
         }
         let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
-        return windows::Win32::Foundation::LRESULT(0);
+        return LRESULT(0);
     }
     let mut slot: Option<usize> = None;
     for i in 0..NHOOK {
@@ -476,7 +400,7 @@ unsafe extern "system" fn no_minimize_proc(
             }
             MINIMIZE_EVENT.store(true, Ordering::Relaxed);
         } else if let Some(i) = slot {
-            if p.cx > 0 && p.cy > 0 && (p.flags.0 & SWP_NOSIZE.0) == 0 {
+            if p.cx > 0 && p.cy > 0 && (p.flags.0 & windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE.0) == 0 {
                 HOOK_RECT[i][0].store(p.x, Ordering::Relaxed);
                 HOOK_RECT[i][1].store(p.y, Ordering::Relaxed);
                 HOOK_RECT[i][2].store(p.cx, Ordering::Relaxed);
@@ -494,14 +418,14 @@ unsafe extern "system" fn no_minimize_proc(
             u32,
             WPARAM,
             LPARAM,
-        ) -> windows::Win32::Foundation::LRESULT = std::mem::transmute(orig);
+        ) -> LRESULT = std::mem::transmute(orig);
         return f(hwnd, msg, wp, lp);
     }
     let _ = GWLP_WNDPROC;
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-/// Installe le sous-classement anti-minimisation (Win+D / Win+M) sur une fenêtre.
+/// Installe le sous-classement anti-minimisation + clic-traversant sur une fenêtre.
 pub fn install_no_minimize(title: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GWLP_WNDPROC};
     let Some(hwnd) = find_by_title(title) else {
@@ -511,7 +435,15 @@ pub fn install_no_minimize(title: &str) {
         if (0..NHOOK).any(|i| HOOK_HWND[i].load(Ordering::Relaxed) == hwnd.0 as isize) {
             return;
         }
-        let Some(i) = (0..NHOOK).find(|&i| HOOK_HWND[i].load(Ordering::Relaxed) == 0) else {
+        // Reutilise un slot libre ou dont la fenetre n'existe plus (viewport recree).
+        let Some(i) = (0..NHOOK).find(|&i| {
+            let h = HOOK_HWND[i].load(Ordering::Relaxed);
+            h == 0
+                || !windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(
+                    h as *mut core::ffi::c_void,
+                )))
+                .as_bool()
+        }) else {
             return;
         };
         let cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
@@ -524,6 +456,154 @@ pub fn install_no_minimize(title: &str) {
         }
         HOOK_PROC[i].store(cur, Ordering::Relaxed);
         HOOK_HWND[i].store(hwnd.0 as isize, Ordering::Relaxed);
-        let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, no_minimize_proc as *const () as isize);
+        if title == "Palisades Overlay" {
+            OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        }
+        let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, minimize_watch_proc as *const () as isize);
+    }
+}
+
+// ---------- Win+D intercepte par hook clavier bas niveau ----------
+use windows::core::BOOL;
+use windows::Win32::Foundation::LPARAM as LP2;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowTextLengthW, IsIconic, IsWindowVisible,
+};
+use std::sync::atomic::AtomicU8;
+use std::sync::Mutex;
+
+static TOGGLE_DESKTOP: AtomicBool = AtomicBool::new(false);
+static SWALLOW_STATE: AtomicU8 = AtomicU8::new(0);
+static DESKTOP_MINIMIZED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+pub fn take_toggle_desktop() -> bool {
+    TOGGLE_DESKTOP.swap(false, Ordering::Relaxed)
+}
+
+unsafe extern "system" fn keyboard_ll_proc(
+    code: i32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT};
+    if code >= 0 && lp.0 != 0 {
+        let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode;
+        let down = wp.0 == 0x0100 || wp.0 == 0x0104;
+        let up = wp.0 == 0x0101 || wp.0 == 0x0105;
+        if vk == 0x44 {
+            let win_down = ((GetAsyncKeyState(VK_LWIN.0 as i32) as u16) & 0x8000) != 0
+                || ((GetAsyncKeyState(VK_RWIN.0 as i32) as u16) & 0x8000) != 0;
+            if down && win_down {
+                TOGGLE_DESKTOP.store(true, Ordering::Relaxed);
+                SWALLOW_STATE.store(1, Ordering::Relaxed);
+                return windows::Win32::Foundation::LRESULT(1);
+            }
+            if up && SWALLOW_STATE.load(Ordering::Relaxed) == 1 {
+                return windows::Win32::Foundation::LRESULT(1);
+            }
+        }
+        if up && (vk == 0x5B || vk == 0x5C) && SWALLOW_STATE.load(Ordering::Relaxed) != 0 {
+            SWALLOW_STATE.store(0, Ordering::Relaxed);
+            return windows::Win32::Foundation::LRESULT(1);
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+pub fn install_win_d_hook() {
+    use windows::Win32::Foundation::HINSTANCE;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_KEYBOARD_LL};
+    static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+    if HOOK_HANDLE.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    unsafe {
+        let hmod = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
+        if let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_ll_proc), hmod, 0) {
+            HOOK_HANDLE.store(h.0 as isize, Ordering::Relaxed);
+            log_line("win+d hook installed");
+        } else {
+            log_line("win+d hook FAILED");
+        }
+    }
+}
+
+unsafe extern "system" fn collect_minimizable(hwnd: HWND, lp: LP2) -> BOOL {
+    let v = &mut *(lp.0 as *mut Vec<isize>);
+    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == std::process::id() {
+        return BOOL(1);
+    }
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ex & WS_EX_TOOLWINDOW.0 as isize != 0 {
+        return BOOL(1);
+    }
+    if GetWindowTextLengthW(hwnd) == 0 {
+        return BOOL(1);
+    }
+    let mut cbuf = [0u16; 128];
+    let n = GetClassNameW(hwnd, &mut cbuf);
+    let cls = String::from_utf16_lossy(&cbuf[..n.max(0) as usize]);
+    if cls == "Progman"
+        || cls == "WorkerW"
+        || cls.starts_with("Shell_TrayWnd")
+        || cls.starts_with("Shell_SecondaryTrayWnd")
+        || cls.starts_with("Windows.UI.Core.CoreWindow")
+        || cls.starts_with("WinUIDesktopWin32WindowClass")
+        || cls.starts_with("Windows.UI.Composition")
+    {
+        return BOOL(1);
+    }
+    let mut cloaked: u32 = 0;
+    let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+        hwnd,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+        std::mem::size_of::<u32>() as u32,
+    );
+    if cloaked != 0 {
+        return BOOL(1);
+    }
+    v.push(hwnd.0 as isize);
+    BOOL(1)
+}
+
+pub fn toggle_show_desktop() {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_MINIMIZE, SW_RESTORE};
+    let Ok(mut list) = DESKTOP_MINIMIZED.lock() else {
+        return;
+    };
+    if list.is_empty() {
+        let mut v: Vec<isize> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(collect_minimizable), LP2(&mut v as *mut Vec<isize> as isize));
+        }
+        for &h in &v {
+            let hwnd = HWND(h as *mut core::ffi::c_void);
+            unsafe {
+                let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+            }
+        }
+        log_line(&format!("toggle_show_desktop: minimized {} windows", v.len()));
+        *list = v;
+    } else {
+        let old = std::mem::take(&mut *list);
+        let n = old.len();
+        for &h in &old {
+            let hwnd = HWND(h as *mut core::ffi::c_void);
+            unsafe {
+                if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() {
+                    let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+                }
+            }
+        }
+        log_line(&format!("toggle_show_desktop: restored {} windows", n));
     }
 }

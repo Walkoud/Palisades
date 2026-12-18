@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Transparence overlay AMD (2026-12-18)
+- **Fond noir opaque corrigé** : l'overlay est rendu dans un viewport enfant transparent (`Palisades Overlay`) et l'hôte racine eframe est réduit à une fenêtre 1x1 (`Palisades Host`). Sur AMD, le driver présentait OpenGL via DXGI et ignorait l'alpha ; la fenêtre overlay reçoit désormais `WS_EX_LAYERED` dès sa création (via `with_mouse_passthrough(true)`), puis `enforce_desktop_window` retire `WS_EX_TRANSPARENT` et appelle `SetLayeredWindowAttributes(255, LWA_ALPHA)` avant le premier swap. Vérifié par capture : bureau et fond d'écran visibles à travers l'overlay, seuls les containers sont dessinés.
+- Taille des viewports enfants calculée depuis `dwm::screen_size()` / `pixels_per_point` (l'hôte 1x1 ne définit plus la géométrie) ; commandes de restauration Win+D adressées au viewport overlay (`send_viewport_cmd_to`).
+- Hôte 1x1 parqué dans le coin bas-droit (sous la barre des tâches) ; sous-classement `install_no_minimize` réinstallé à chaque tick (les fenêtres enfants naissent après le premier frame), blocage effectif de `SC_MINIMIZE` / `WM_WINDOWPOSCHANGING` rétabli (ADR-015), `WS_MAXIMIZE` retiré par `enforce_desktop_window`, `HTTRANSPARENT` limité à l'overlay (l'île reste cliquable) ; `set_mouse_passthrough` ne retire plus `WS_EX_LAYERED`.
+
 ### Ajouté
 - Win+D / Win+M : quand la minimisation est interceptée, la surface GL est recréée (Visible(false) -> (true) + Maximized + resize sur frames consécutives avec request_repaint) pour retrouver la transparence.
 - Win+D / Win+M : l'overlay, l'île et la barre Now Playing ne sont plus minimisés ni fermés (sous-classement WndProc `install_no_minimize` dans `dwm.rs` : blocage SC_MINIMIZE, réécriture du WINDOWPOS de minimisation vers le dernier rect normal, WM_SIZE(SIZE_MINIMIZED) avalé) ; la restauration périodique existante reste en filet de sécurité.

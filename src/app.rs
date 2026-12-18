@@ -79,6 +79,9 @@ enum HamburgerAction {
     Delete,
 }
 
+fn overlay_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_overlay_vp"))
+}
 fn dashboard_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_dashboard"))
 }
@@ -96,6 +99,7 @@ struct PalisadesApp {
     icons: IconCache,
     dashboard_open: bool,
     started: bool,
+    overlay_styled: bool,
     /// Signature écran courante ("WxH+L+T"), clé des profils resolution_positions.
     screen_sig: String,
     fonts_ready: bool,
@@ -496,6 +500,7 @@ impl PalisadesApp {
             icons: IconCache::default(),
             dashboard_open: !autostart,
             started: false,
+            overlay_styled: false,
             screen_sig: dwm::screen_signature(),
             fonts_ready: false,
             embedded: false,
@@ -771,7 +776,8 @@ impl PalisadesApp {
                     if let Some(t) = self.tray.as_ref() {
                         t.set_suspended(self.suspended);
                     }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.suspended));
+                    // Les viewports enfants sont retires/recreees par update_impl ;
+                    // ne jamais masquer l'hote racine (la boucle UI s'arreterait).
                 }
                 tray::TrayAction::ToggleDiscord => {
                     self.config.discord.enabled = !self.config.discord.enabled;
@@ -948,6 +954,15 @@ impl PalisadesApp {
     }
 
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // La fenetre overlay est creee par eframe a la fin du 1er frame, apres que
+        // winit lui ait pose WS_EX_LAYERED (with_mouse_passthrough) et avant la
+        // creation de sa surface GL. On retire WS_EX_TRANSPARENT et on active
+        // l'alpha des que la fenetre existe, avant son premier swap.
+        if !self.overlay_styled && dwm::has_window("Palisades Overlay") {
+            dwm::enforce_desktop_window("Palisades Overlay");
+            dwm::install_no_minimize("Palisades Overlay");
+            self.overlay_styled = true;
+        }
         if !self.fonts_ready {
             self.fonts_ready = true;
             install_system_fonts(ctx);
@@ -955,7 +970,9 @@ impl PalisadesApp {
         self.poll_channels(ctx);
         self.handle_dropped(ctx);
         if self.suspended {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // Retour anticipe : les viewports enfants ne sont pas appeles ce frame
+            // et eframe ferme leurs fenetres (overlay, island, barre, dashboard).
+            self.overlay_styled = false;
             return;
         }
         // Résultats du menu shell natif (thread worker COM).
@@ -986,6 +1003,148 @@ impl PalisadesApp {
             self.dashboard_open = !self.dashboard_open;
         }
 
+        // L'overlay est rendu dans un viewport enfant transparent : sur AMD/Windows,
+        // le viewport racine d'eframe glow rend un fond opaque noir malgre
+        // clear_color alpha=0. L'hote racine est une fenetre 1x1, donc la taille
+        // de l'ecran vient de Win32 (pixels -> points egui), pas de content_rect().
+        let ppp = ctx.pixels_per_point().max(0.01);
+        let (sw_px, sh_px) = dwm::screen_size();
+        let sw = sw_px as f32 / ppp;
+        let sh = sh_px as f32 / ppp;
+        let (ov_w, ov_h) = (sw, sh);
+        let app = &mut *self;
+        ctx.show_viewport_immediate(
+            overlay_id(),
+            egui::ViewportBuilder::default()
+                .with_title("Palisades Overlay")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_taskbar(false)
+                // Force winit a poser WS_EX_LAYERED des la creation, avant la
+                // surface OpenGL : sur AMD (triple buffering/HDR), le driver
+                // presente sinon via DXGI et ignore l'alpha (fond noir opaque).
+                .with_mouse_passthrough(true)
+                .with_position([0.0, 0.0])
+                .with_inner_size([ov_w, ov_h]),
+            move |ctx2, _class| {
+                app.overlay_frame(ctx2);
+            },
+        );
+        // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
+        if self.dashboard_open {
+            let app = &mut *self;
+            ctx.show_viewport_immediate(
+                dashboard_id(),
+                egui::ViewportBuilder::default()
+                    .with_title("Palisades Dashboard")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_inner_size([1100.0, 720.0])
+                    .with_min_inner_size([900.0, 550.0])
+                    .with_position([70.0, 30.0]),
+                move |ctx2, _class| {
+                    app.draw_dashboard(ctx2);
+                },
+            );
+        }
+        if self.config.settings.island_enabled {
+            let (iw, ih) = if self.island.expanded { (380.0f32, 300.0f32) } else { (340.0f32, 56.0f32) };
+            let app = &mut *self;
+            ctx.show_viewport_immediate(
+                island_id(),
+                egui::ViewportBuilder::default()
+                    .with_title("Palisades Island")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_inner_size([iw, ih])
+                    .with_position([((sw - iw) / 2.0).max(0.0), 6.0]),
+                move |ctx2, _class| {
+                    app.draw_island(ctx2);
+                },
+            );
+        }
+        // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
+        // app plein écran (jeu, vidéo) a le focus.
+        if self.config.settings.now_playing_bar && !dwm::foreground_is_fullscreen() {
+            let app = &mut *self;
+            ctx.show_viewport_immediate(
+                bar_id(),
+                egui::ViewportBuilder::default()
+                    .with_title("Palisades Now Playing")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_inner_size([580.0, 52.0])
+                    .with_position([((sw - 580.0) / 2.0).max(0.0), (sh - 104.0).max(0.0)]),
+                move |ctx2, _class| {
+                    app.draw_nowplaying_bar(ctx2);
+                },
+            );
+        }
+
+        if !self.started {
+            self.started = true;
+            if let Some(t) = self.tray.as_ref() {
+                t.set_presence_disabled(!self.config.discord.enabled);
+            }
+            dwm::enforce_desktop_window("Palisades Overlay");
+            dwm::enforce_tool_window("Palisades Host");
+            dwm::enforce_tool_window("Palisades Island");
+            dwm::enforce_tool_window("Palisades Now Playing");
+            dwm::install_win_d_hook();
+            dwm::set_mouse_passthrough(self.passthrough);
+        }
+        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+            // winit réapplique ses propres styles à chaque changement d'état :
+            // on réaffirme le "vrai overlay de bureau" à chaque tick.
+            dwm::enforce_desktop_window("Palisades Overlay");
+            dwm::enforce_tool_window("Palisades Host");
+            dwm::park_host("Palisades Host");
+            dwm::enforce_tool_window("Palisades Island");
+            dwm::enforce_tool_window("Palisades Now Playing");
+            // Les viewports enfants naissent apres le premier frame : on (re)installe
+            // le sous-classement (idempotent) a chaque tick, y compris apres recreation.
+            dwm::install_no_minimize("Palisades Host");
+            dwm::install_no_minimize("Palisades Overlay");
+            dwm::install_no_minimize("Palisades Island");
+            dwm::install_no_minimize("Palisades Now Playing");
+            if dwm::is_minimized("Palisades Overlay") {
+                dwm::restore_and_bottom("Palisades Overlay");
+            } else {
+                if !dwm::foreground_is_ours() {
+                    dwm::send_to_bottom("Palisades Overlay");
+                }
+            }
+            self.last_bottom = Instant::now();
+        }
+
+        if self.dirty {
+            let _ = self.config.save(&self.path);
+            self.dirty = false;
+        }
+        if self.quit_requested {
+            let _ = self.config.save(&self.path);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        let mut repaint_ms = 1000u64;
+        if self.passthrough {
+            repaint_ms = repaint_ms.min(100);
+        }
+        if self.config.gadgets.iter().any(|g| g.kind == GadgetKind::Clock || g.kind == GadgetKind::Sysmon) {
+            repaint_ms = repaint_ms.min(250);
+        }
+        if self.media.playing {
+            repaint_ms = repaint_ms.min(500);
+        }
+        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+    }
+
+    fn overlay_frame(&mut self, ctx: &egui::Context) {
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
         self.handle_keyboard(ctx, sw, sh);
@@ -1028,7 +1187,11 @@ impl PalisadesApp {
         let want_passthrough = !interactive;
         if want_passthrough != self.passthrough {
             self.passthrough = want_passthrough;
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want_passthrough));
+            // Clic-traversant via WM_NCHITTEST (HTTRANSPARENT) sur l'overlay :
+            // WS_EX_LAYERED reste pose (necessaire a la transparence OpenGL,
+            // voir ADR-016) et on ne passe pas par MousePassthrough qui pose
+            // aussi WS_EX_TRANSPARENT sur toute la fenetre.
+            dwm::set_mouse_passthrough(want_passthrough);
         }
 
         self.dragging = false;
@@ -2220,114 +2383,6 @@ impl PalisadesApp {
             }
         }
 
-        // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
-        if self.dashboard_open {
-            let app = &mut *self;
-            ctx.show_viewport_immediate(
-                dashboard_id(),
-                egui::ViewportBuilder::default()
-                    .with_title("Palisades Dashboard")
-                    .with_decorations(false)
-                    .with_transparent(true)
-                    .with_inner_size([1100.0, 720.0])
-                    .with_min_inner_size([900.0, 550.0])
-                    .with_position([70.0, 30.0]),
-                move |ctx2, _class| {
-                    app.draw_dashboard(ctx2);
-                },
-            );
-        }
-        if self.config.settings.island_enabled {
-            let (iw, ih) = if self.island.expanded { (380.0f32, 300.0f32) } else { (340.0f32, 56.0f32) };
-            let app = &mut *self;
-            ctx.show_viewport_immediate(
-                island_id(),
-                egui::ViewportBuilder::default()
-                    .with_title("Palisades Island")
-                    .with_decorations(false)
-                    .with_transparent(true)
-                    .with_taskbar(false)
-                    .with_always_on_top()
-                    .with_inner_size([iw, ih])
-                    .with_position([((sw - iw) / 2.0).max(0.0), 6.0]),
-                move |ctx2, _class| {
-                    app.draw_island(ctx2);
-                },
-            );
-        }
-        // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
-        // app plein écran (jeu, vidéo) a le focus.
-        if self.config.settings.now_playing_bar && !dwm::foreground_is_fullscreen() {
-            let app = &mut *self;
-            ctx.show_viewport_immediate(
-                bar_id(),
-                egui::ViewportBuilder::default()
-                    .with_title("Palisades Now Playing")
-                    .with_decorations(false)
-                    .with_transparent(true)
-                    .with_taskbar(false)
-                    .with_always_on_top()
-                    .with_inner_size([580.0, 52.0])
-                    .with_position([((sw - 580.0) / 2.0).max(0.0), (sh - 104.0).max(0.0)]),
-                move |ctx2, _class| {
-                    app.draw_nowplaying_bar(ctx2);
-                },
-            );
-        }
-
-        if !self.started {
-            self.started = true;
-            if let Some(t) = self.tray.as_ref() {
-                t.set_presence_disabled(!self.config.discord.enabled);
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title("Palisades Overlay".to_string()));
-            dwm::enforce_desktop_window("Palisades Overlay");
-            dwm::enforce_tool_window("Palisades Island");
-            dwm::enforce_tool_window("Palisades Now Playing");
-            // Win+D / Win+M ne doivent jamais minimiser ni fermer l'overlay.
-            dwm::install_no_minimize("Palisades Overlay");
-            dwm::install_no_minimize("Palisades Island");
-            dwm::install_no_minimize("Palisades Now Playing");
-        }
-        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
-            // winit réapplique ses propres styles à chaque changement d'état :
-            // on réaffirme le "vrai overlay de bureau" à chaque tick.
-            let (pw, ph) = dwm::screen_size();
-            dwm::enforce_desktop_window("Palisades Overlay");
-            dwm::enforce_tool_window("Palisades Island");
-            dwm::enforce_tool_window("Palisades Now Playing");
-            if dwm::is_minimized("Palisades Overlay") {
-                dwm::restore_and_bottom("Palisades Overlay");
-            } else {
-                let _ = (pw, ph);
-                if !dwm::foreground_is_ours() {
-                    dwm::send_to_bottom("Palisades Overlay");
-                }
-            }
-            self.last_bottom = Instant::now();
-        }
-
-        if self.dirty {
-            let _ = self.config.save(&self.path);
-            self.dirty = false;
-        }
-        if self.quit_requested {
-            let _ = self.config.save(&self.path);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-
-        let mut repaint_ms = 1000u64;
-        if self.passthrough {
-            repaint_ms = repaint_ms.min(100);
-        }
-        if self.config.gadgets.iter().any(|g| g.kind == GadgetKind::Clock || g.kind == GadgetKind::Sysmon) {
-            repaint_ms = repaint_ms.min(250);
-        }
-        if self.media.playing {
-            repaint_ms = repaint_ms.min(500);
-        }
-        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
     }
 }
 
@@ -2352,11 +2407,16 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
 
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Win+D intercepte par le hook clavier : on minimise/restaure nous-memes.
+        if dwm::take_toggle_desktop() {
+            dwm::toggle_show_desktop();
+            ctx.request_repaint();
+        }
         // Win+D/Win+M intercepté : on force la recréation de la surface GL
         // (Visible false -> true + maximized + resize échelonné) pour retrouver
         // la transparence, comme en ADR-011.
         if dwm::take_minimize_event() && self.restore_phase == 0 && !self.suspended {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(false));
             self.restore_phase = 1;
             ctx.request_repaint();
         }
@@ -2365,9 +2425,12 @@ impl eframe::App for PalisadesApp {
         }
         if self.last_bottom.elapsed() >= Duration::from_millis(500) {
             self.refresh_screen_profile();
+            if dwm::is_minimized("Palisades Host") {
+                dwm::restore_window("Palisades Host");
+            }
             if dwm::is_minimized("Palisades Overlay") {
                 dwm::restore_and_bottom("Palisades Overlay");
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(false));
                 self.restore_phase = 1;
             } else if !dwm::foreground_is_ours() {
                 dwm::send_to_bottom("Palisades Overlay");
@@ -2381,8 +2444,7 @@ impl eframe::App for PalisadesApp {
             self.last_bottom = Instant::now();
         }
         if self.restore_phase == 1 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(true));
             self.restore_phase = 2;
         } else if self.restore_phase == 2 {
             let (cx, cy) = dwm::screen_size();
@@ -2391,7 +2453,6 @@ impl eframe::App for PalisadesApp {
         } else if self.restore_phase == 3 {
             let (cx, cy) = dwm::screen_size();
             dwm::resize_window("Palisades Overlay", cx, cy);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             self.restore_phase = 0;
         }
         ctx.request_repaint_after(Duration::from_millis(500));
@@ -2459,15 +2520,19 @@ pub fn run() {
         return;
     }
     let app = PalisadesApp::new();
-    let (sw0, sh0) = dwm::screen_size();
+    // Hote racine 1x1 : sur AMD/Windows le viewport racine d'eframe glow rend un
+    // fond noir opaque meme avec clear_color alpha=0, alors que les viewports
+    // enfants (overlay/dashboard/island/barre) sont transparents. Un hote plein
+    // ecran masquait donc tout le bureau ; en 1x1 il ne couvre rien et les
+    // viewports enfants prennent leur taille reelle via dwm::screen_size().
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Palisades Overlay")
+            .with_title("Palisades Host")
             .with_decorations(false)
             .with_transparent(true)
             .with_taskbar(false)
             .with_position([0.0, 0.0])
-            .with_inner_size([sw0 as f32, sh0 as f32]),
+            .with_inner_size([1.0, 1.0]),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,
         ..Default::default()

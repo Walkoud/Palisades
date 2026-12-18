@@ -15,14 +15,18 @@ pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h
                 (0.0, c.y, 48.0, c.height)
             };
         }
-        let w = c.curtain_open_width.clamp(150.0, screen_w);
-        let h = c.curtain_open_height.max(c.height).min(screen_h);
+        // Un hôte 1x1 (overlay en viewport dédié) ou une taille pas encore connue peut
+        // donner un écran plus petit que le minimum du clamp : on borne le max.
+        let sw = screen_w.max(1.0);
+        let sh = screen_h.max(1.0);
+        let w = c.curtain_open_width.clamp(150.0f32.min(sw), sw);
+        let h = c.curtain_open_height.max(c.height).min(sh);
         return if dir.contains("right") {
-            (screen_w - w, c.y.min(screen_h - h), w, h)
+            (sw - w, c.y.min(sh - h), w, h)
         } else if dir.contains("top") {
-            (c.x, 0.0, c.width.max(w), h.clamp(48.0, screen_h))
+            (c.x, 0.0, c.width.max(w), h.clamp(48.0f32.min(sh), sh))
         } else if dir.contains("bottom") {
-            (c.x, screen_h - h, c.width.max(w), h.clamp(48.0, screen_h))
+            (c.x, sh - h, c.width.max(w), h.clamp(48.0f32.min(sh), sh))
         } else {
             (0.0, c.y.min(screen_h - h), w, h)
         };
