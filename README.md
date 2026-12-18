@@ -24,7 +24,7 @@ Phases 1-5 implémentées (overlay, containers importés du .NET, gadgets, islan
       icons/           extraction icônes shell + cache textures
       gadgets/         gadgets : horloge, sysmon, post-it, Now Playing, Discord, radio, foot
       net/             workers réseau (Radio Browser, scores foot), hors thread UI
-    docs/              architecture, décisions, perf, import, workflow IA, gadgets
+    docs/              architecture, décisions, perf, import, workflow IA, gadgets, écart .NET (MISSING_VS_DOTNET.md), couverture fichier par fichier (COVERAGE_DOTNET_RUST.md)
     TODO.md            roadmap par phases (source de vérité avancement)
     ATTEMPTS.md        journal anti-boucle des échecs (à lire avant tout debug)
     AGENTS.md          règles pour les IA qui développent ce projet
