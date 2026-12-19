@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### CI GitHub Actions (2026-12-19)
+- Workflow `.github/workflows/ci.yml` (`windows-latest`) : `cargo check --locked --all-targets` puis `cargo test --locked` sur push `rust_dev`, PR et lancement manuel, cache Cargo, annotations `::error` sur les erreurs de compilation. Run verte 50492940879 (commit `31dec03`). Validation runtime Windows (overlay, hooks, hotkeys, auto-hide, island, etc.) toujours à faire sur la machine locale.
+
 ### Parties 17-24 partielles (2026-12-19, codé sans build ni test)
 - **Dynamic Island (17)** : 7 placements (`island_placement`), offsets X/Y, opacité, rayon de coins, liste ordonnée de widgets activables (`island_widgets` : NowPlaying/Clock/System/Radio/Football/PostIt/Portal) et hauteur étendue par widget (`island_widget_heights`). `IslandState::viewport_sized` calcule taille/position ; le panneau étendu et la pilule repliée parcourent la liste dynamique ; widgets Post-it et Portail (lancement des items du premier container) ajoutés dans l'île.
 - **Now Playing (18)** : 5 layouts (`Default`, `Compact`, `Minimal`, `Card`, `Bar`) dans `gadgets/nowplaying.rs` (`draw_styled`, wrapper `draw` conservé), barre de progression avec libellés temps `mm:ss`, couleurs bg/texte/accent configurables (gadget + barre + île), source épinglée persistée (`nowplaying_pinned_source`, renvoyée au worker au démarrage, bouton Unpin).

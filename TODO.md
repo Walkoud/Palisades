@@ -19,15 +19,15 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [ ] Partie 7 — Mesurer 240 Hz un repli/dépli (`PALISADES_FRAMESTATS=1`) et consigner dans docs/PERF.md
 - [x] Partie 8 — Expand/collapse animé de l'Island (ease-out-cubic, `island_expand_duration_ms`, resize du viewport)
 - [x] Partie 9 — Panneau Android animé (ouverture/fermeture) et transitions hover
-- [ ] Partie 10 — Supprimer le polling 100 ms passthrough (repaint sur événement) et réduire le tick 500 ms (codé : hook souris `WH_MOUSE_LL` + tick 2 s ; build/test reportés)
-- [ ] Partie 11 — Auto-hide réel : repli après `auto_hide_delay_ms`, restauration au survol, animé — codé (non buildé/testé)
-- [ ] Partie 12 — Private Box : auto-lock après N s, bouton Lock dashboard, CSPRNG + comparaison constante — codé (non buildé/testé)
-- [ ] Partie 13 — Snap/anti-collision + clamp du drag (marge 40 px) + resize sur multiples d'icônes — codé (non buildé/testé)
-- [ ] Partie 14 — Hotkeys globaux par raccourci et bouton SVG (`RegisterHotKey`) — codé (non buildé/testé)
-- [ ] Partie 15 — Auto-backup 5 min (20 backups) + instance unique + `crash.log` — codé (non buildé/testé)
-- [ ] Partie 16 — Export/Import config JSON + auto-snapshot/max snapshots — codé (non buildé/testé)
-- [ ] Partie 17 — Dynamic Island : placements, offsets, hauteurs par widget, opacité/rayon (pin/barre taskbar : voir ADR-008) — codé (non buildé/testé)
-- [ ] Partie 18 — Now Playing : 5 layouts, couleurs (12/13), progression + libellés, source persistée — codé (non buildé/testé)
+- [x] Partie 10 — Supprimer le polling 100 ms passthrough (repaint sur événement) et réduire le tick 500 ms — CI verte (run 50492940879 : `cargo check --locked --all-targets` + `cargo test --locked`)
+- [x] Partie 11 — Auto-hide réel : repli après `auto_hide_delay_ms`, restauration au survol, animé — CI verte
+- [x] Partie 12 — Private Box : auto-lock après N s, bouton Lock dashboard, CSPRNG + comparaison constante — CI verte
+- [x] Partie 13 — Snap/anti-collision + clamp du drag (marge 40 px) + resize sur multiples d'icônes — CI verte
+- [x] Partie 14 — Hotkeys globaux par raccourci et bouton SVG (`RegisterHotKey`) — CI verte
+- [x] Partie 15 — Auto-backup 5 min (20 backups) + instance unique + `crash.log` — CI verte
+- [x] Partie 16 — Export/Import config JSON + auto-snapshot/max snapshots — CI verte
+- [x] Partie 17 — Dynamic Island : placements, offsets, hauteurs par widget, opacité/rayon (pin/barre taskbar : voir ADR-008) — CI verte
+- [x] Partie 18 — Now Playing : 5 layouts, couleurs (12/13), progression + libellés, source persistée — CI verte
 - [ ] Partie 19 — Post-it : corriger l'effacement des couleurs/marges, B/I/U, titre, `notes.json` — partiel : bug custom couleurs/marges + titre (reste B/I/U, notes.json)
 - [ ] Partie 20 — Radio : pause/reprise, prev/next favori, tag search, volume persisté, artwork — partiel : pause/reprise, prev/next favori, tag search, volume persisté (reste artwork)
 - [ ] Partie 21 — Discord : boutons/URLs, priorité, artwork (Piped + Apple Search/iTunes), retry — partiel : boutons/URLs, show elapsed/app, limite 2 boutons (reste priorité, artwork, retry)
