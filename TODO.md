@@ -16,6 +16,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Partie 27 - Menus .NET complets portés dans Rust (inventaire docs/MENUS_DOTNET_RUST.md, widgets/barre Now Playing/Island/multi-sélection bureau, tests verts)
 - [x] Partie 28 - Ouverture des dossiers (explorer.exe, lignes Détails cliquables), menu Nouveau (Dossier/Texte/ZIP) bureau + Folder Portal, dashboard Arctic Shelter fidèle (logo/icônes XAML réels, titre, boutons, cartes), tests verts
 - [x] Partie 29 - Correctifs dashboard (marges panneau latéral, en-tête sans étirement) + création nouveau à la position du clic droit et dans les dossiers, tests verts
+- [x] Partie 30 - Fix sous-menus (pont padding/chevauchement) + largeur bornée des cartes Containers (Shortcuts sans débordement), tests verts
 
 ### À faire (ordre indicatif)
 - [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)

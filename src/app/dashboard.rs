@@ -326,13 +326,18 @@ fn section_label(ui: &mut Ui, text: &str) {
 
 /// Carte de page du dashboard : Border CornerRadius=8, Padding=20, marge basse 12.
 fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    // Largeur imposée par la page (la carte ne doit jamais s'élargir au-delà
+    // et passer sous le panneau latéral quand un enfant est trop large).
+    let outer_w = ui.available_width();
+    let inner_w = (outer_w - 40.0).max(120.0);
     Frame::new()
         .fill(GUI_CARD)
         .stroke(Stroke::new(1.0, GUI_BORDER))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             add(ui);
         });
@@ -1228,9 +1233,10 @@ impl PalisadesApp {
             card_title(ui, "Container Properties");
             ui.horizontal(|ui| {
                 ui.label("Select Container");
+                let combo_w = (ui.available_width() - 8.0).clamp(120.0, 260.0);
                 let cur_name = sel_idx.map(|i| self.config.containers[i].name.clone()).unwrap_or_default();
                 egui::ComboBox::from_id_salt("cont_select_combo")
-                    .width(260.0)
+                    .width(combo_w)
                     .selected_text(cur_name)
                     .show_ui(ui, |ui| {
                         for i in 0..self.config.containers.len() {
@@ -1244,13 +1250,14 @@ impl PalisadesApp {
             if let Some(i) = sel_idx {
                 ui.horizontal(|ui| {
                     ui.label("Container Name");
+                    let edit_w = (ui.available_width() - 8.0).clamp(120.0, 260.0);
                     let mut nm = self.config.containers[i].name.clone();
-                    if arctic_text_edit(ui, &mut nm, 260.0, "") {
+                    if arctic_text_edit(ui, &mut nm, edit_w, "") {
                         self.config.containers[i].name = nm;
                         changed = true;
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Reset to Defaults").clicked() {
                         let id = self.config.containers[i].id.clone();
                         let mut d = self.config.defaults.clone();
@@ -1285,7 +1292,10 @@ impl PalisadesApp {
             card_title(ui, "Shortcuts");
             ui.horizontal(|ui| {
                 ui.label("Shortcut / folder path:");
-                arctic_text_edit(ui, &mut self.new_path, 320.0, "C:\\...\\app.exe or folder");
+                // Largeur adaptée pour que le bouton "+ Add" et la marge droite
+                // de la carte restent toujours visibles (pas de débordement).
+                let edit_w = (ui.available_width() - 70.0).clamp(120.0, 320.0);
+                arctic_text_edit(ui, &mut self.new_path, edit_w, "C:\\...\\app.exe or folder");
                 if ui.button("+ Add").clicked() {
                     if let Some(i) = sel_idx {
                         let p = self.new_path.trim().to_string();
@@ -1589,8 +1599,9 @@ impl PalisadesApp {
                 card_title(ui, "Folder Portal");
                 ui.horizontal(|ui| {
                     ui.label("Path:");
+                    let edit_w = (ui.available_width() - 8.0).clamp(120.0, 320.0);
                     let c = &mut self.config.containers[i];
-                    changed |= arctic_text_edit(ui, &mut c.folder_portal_path, 320.0, "C:\\Users\\...");
+                    changed |= arctic_text_edit(ui, &mut c.folder_portal_path, edit_w, "C:\\Users\\...");
                 });
                 ui.label("Content is synced live from this folder.");
             });

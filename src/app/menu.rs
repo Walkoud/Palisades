@@ -477,7 +477,11 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         let in_parent = ptr
             .map(|p| item_rects.get(o).map(|r| r.contains(p)).unwrap_or(false))
             .unwrap_or(false);
-        if ptr.is_some() && !in_prev_sub && !in_parent {
+        // Rester ouvert tant que la souris est encore dans le panneau parent
+        // (marge/padding droit de 7 px avant le sous-menu) : sinon le sous-menu
+        // se refermait dès qu'on quittait la ligne pour aller vers la droite.
+        let in_panel = ptr.map(|p| panel_rect.contains(p)).unwrap_or(false);
+        if ptr.is_some() && !in_prev_sub && !in_parent && !in_panel {
             open = None;
         }
     }
@@ -487,7 +491,9 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     if let Some(o) = open {
         if let Some(Entry::Item(it)) = entries.get(o) {
             if !it.children.is_empty() {
-                let child_pos = Pos2::new(panel_rect.right() - 2.0, item_rects[o].top() - 6.0);
+                // Chevauche le bord droit du panneau parent : aucun trou entre
+                // la ligne survolée et le sous-menu.
+                let child_pos = Pos2::new(panel_rect.right() - 4.0, item_rects[o].top() - 6.0);
                 let (sr, sc) = show(ctx, id.with(("sub", o)), child_pos, &it.children, 188.0);
                 sub_rect = sr;
                 sub_clicked = sc;
