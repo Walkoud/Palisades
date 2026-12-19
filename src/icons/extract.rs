@@ -14,7 +14,9 @@ use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SIIGBF_BIGGERSIZEOK,
     SIIGBF_ICONONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO,
+};
 
 pub struct IconImage {
     pub width: u32,
@@ -31,20 +33,94 @@ pub fn extract(path: &str) -> Option<IconImage> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    // Le shell sur le chemin d'origine d'abord : pour un .lnk, il applique
-    // l'IconLocation personnalisé du raccourci (ex. profils TcNo) et l'overlay
-    // de raccourci, comme le PathToImageConverter du .NET. Résoudre la cible
-    // d'abord perdait ces icônes (tous les raccourcis d'un même exe finissaient
-    // avec l'icône générique de l'exe).
-    if let Some(img) = extract_highres(path) {
-        return Some(img);
+    let lower = path.to_lowercase();
+    if lower.ends_with(".lnk") {
+        let info = lnk_info(path);
+        // 1) IconLocation explicite du raccourci (ex. profils TcNo, dll indexé).
+        if !info.icon_path.is_empty() {
+            if let Some(img) = extract_private_icon(&info.icon_path, info.icon_index) {
+                return Some(img);
+            }
+        }
+        // 2) Ressource icône de l'exe/dll cible : PrivateExtractIconsW donne
+        //    l'icône pleine taille (IShellItemImageFactory renvoie parfois une
+        //    minuscule icône 32 px centrée dans un canevas 256 transparent).
+        if !info.target.is_empty() {
+            if let Some(img) = extract_private_icon(&info.target, 0) {
+                return Some(img);
+            }
+        }
+        // 3) Shell sur le .lnk, puis sur la cible.
+        if let Some(img) = extract_highres(path) {
+            return Some(img);
+        }
+        if !info.target.is_empty() {
+            if let Some(img) = extract_highres(&info.target) {
+                return Some(img);
+            }
+        }
+        return extract_fallback(path).or_else(|| {
+            if info.target.is_empty() {
+                None
+            } else {
+                extract_fallback(&info.target)
+            }
+        });
     }
-    if let Some(target) = resolve_lnk(path) {
-        if let Some(img) = extract_highres(&target) {
+    // Exe/dll/ico : ressource native d'abord, puis shell.
+    if lower.ends_with(".exe") || lower.ends_with(".dll") || lower.ends_with(".ico") {
+        if let Some(img) = extract_private_icon(path, 0) {
             return Some(img);
         }
     }
+    if let Some(img) = extract_highres(path) {
+        return Some(img);
+    }
     extract_fallback(path)
+}
+
+struct LnkInfo {
+    target: String,
+    icon_path: String,
+    icon_index: i32,
+}
+
+fn lnk_info(path: &str) -> LnkInfo {
+    let mut info = LnkInfo {
+        target: String::new(),
+        icon_path: String::new(),
+        icon_index: 0,
+    };
+    unsafe {
+        let clsid = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&clsid, None, CLSCTX_INPROC_SERVER) else {
+            return info;
+        };
+        let Ok(persist) = link.cast::<IPersistFile>() else {
+            return info;
+        };
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        if persist
+            .Load(PCWSTR(wide.as_ptr()), windows::Win32::System::Com::STGM(0))
+            .is_err()
+        {
+            return info;
+        }
+        let mut buf = [0u16; 1024];
+        let mut find = WIN32_FIND_DATAW::default();
+        if link.GetPath(&mut buf, &mut find, 0).is_ok() {
+            let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+            info.target = String::from_utf16_lossy(&buf[..end]);
+        }
+        let mut ibuf = [0u16; 260];
+        let mut idx = 0i32;
+        if link.GetIconLocation(&mut ibuf, &mut idx).is_ok() {
+            let end = ibuf.iter().position(|c| *c == 0).unwrap_or(ibuf.len());
+            info.icon_path = String::from_utf16_lossy(&ibuf[..end]);
+            info.icon_index = idx;
+        }
+    }
+    info
 }
 
 /// Cible résolue d'un raccourci .lnk (IShellLinkW).
@@ -56,20 +132,76 @@ fn resolve_lnk(path: &str) -> Option<String> {
     if !path.to_lowercase().ends_with(".lnk") {
         return None;
     }
-    unsafe {
-        let clsid = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
-        let link: IShellLinkW = CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER).ok()?;
-        let persist: IPersistFile = link.cast().ok()?;
-        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-        persist.Load(PCWSTR(wide.as_ptr()), windows::Win32::System::Com::STGM(0)).ok()?;
-        let mut buf = [0u16; 1024];
-        let mut find = WIN32_FIND_DATAW::default();
-        link.GetPath(&mut buf, &mut find, 0)
-        .ok()?;
-        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-        let s = String::from_utf16_lossy(&buf[..end]);
-        if s.is_empty() { None } else { Some(s) }
+    let info = lnk_info(path);
+    if info.target.is_empty() {
+        None
+    } else {
+        Some(info.target)
     }
+}
+
+/// Remplace les `%VAR%` d'un chemin d'icône (les variables inconnues restent).
+fn expand_env(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        if let Some(b) = after.find('%') {
+            let name = &after[..b];
+            if !name.is_empty() {
+                if let Ok(v) = std::env::var(name) {
+                    out.push_str(&v);
+                    rest = &after[b + 1..];
+                    continue;
+                }
+            }
+        }
+        out.push('%');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Icône d'un exe/dll/ico via PrivateExtractIconsW, à la plus grande taille
+/// disponible (MAX_ICON_DIM), sans canevas transparent autour.
+fn extract_private_icon(file: &str, index: i32) -> Option<IconImage> {
+    if file.is_empty() {
+        return None;
+    }
+    let path = expand_env(file);
+    if !std::path::Path::new(&path).exists() {
+        return None;
+    }
+    let mut arr = [0u16; 260];
+    for (i, c) in path.encode_utf16().enumerate() {
+        if i < 259 {
+            arr[i] = c;
+        }
+    }
+    unsafe {
+        for sz in [MAX_ICON_DIM as i32, 64, 48, 32, 16] {
+            let mut hicon = HICON::default();
+            let n = PrivateExtractIconsW(
+                &arr,
+                index,
+                sz,
+                sz,
+                Some(std::slice::from_mut(&mut hicon)),
+                None,
+                0,
+            );
+            if n > 0 && !hicon.is_invalid() {
+                let img = extract_from_hicon(hicon);
+                let _ = DestroyIcon(hicon);
+                if img.is_some() {
+                    return img;
+                }
+            }
+        }
+    }
+    None
 }
 
 fn extract_highres(path: &str) -> Option<IconImage> {

@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Correctifs icônes .lnk, glyphes widgets, ligne blanche Island (2026-12-19)
+- **Icônes raccourcis** : `PrivateExtractIconsW` sur l'`IconLocation` du `.lnk` puis sur l'exe/dll cible (tailles 128→16, variables `%VAR%` étendues) avant le shell — `IShellItemImageFactory` renvoyait pour certains vieux exe (Automatic Mouse and Keyboard) une icône 32 px minuscule centrée dans un canevas 256 transparent.
+- **Glyphes widgets** : ajout de `seguisym.ttf` (Segoe UI Symbol) en secours de la police proportionnelle — ★ ☆ ● ⚽ ⟳ ⏸ ▶ ⏮ ⏭ 🔍 🔊, ☐ ☑ et ⚙/⚡ s'affichent au lieu de carrés « tofu » (Football, Radio, Island, dashboard).
+- **Ligne blanche Dynamic Island** : même artefact DWM que l'overlay ; `DwmSetWindowAttribute` bordure/corners + `SetWindowRgn` découpant la 1re rangée en haut appliqués à `Palisades Island` et `Palisades Now Playing` (`dwm::cut_top_line`, réappliqué pendant l'animation resize).
+
 ### Post-it, Radio, Football, icônes .lnk, Dynamic Island, dashboard (2026-12-19)
 - **Post-it** : cases à cocher ☐/☑ cliquables (dessinées par-dessus le glyphe, toggle du caractère dans le texte, sauvegarde config) ; Entrée intelligente (case vide → retire la case sans nouvelle ligne, tâche non vide → insère `☐ ` sur la ligne suivante, curseur replacé). Test headless `postit_task_checkbox_toggles_headless`.
 - **Radio** : widget réécrit fidèle à `RadioPlugin.cs` — header 📻 Radio + pilule statut + bouton 🔍, carte dégradée avec logo 46, nom/tags/EQ, étoile favori + bouton play 42 dégradé, ⏮ ⏭ + slider volume slim + 🔊, puces favoris en wrap ou hint. Panneau de recherche sombre 340×460 « Find stations » (debounce 350 ms, lignes icône/nom/sous-titre/étoile, clic joue sans fermer, Close), favoris persistés `settings.radio_favorites`, favicons chargés en asynchrone (`RadioEvent::Icon`).

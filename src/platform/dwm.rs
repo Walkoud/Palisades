@@ -193,6 +193,63 @@ pub fn enforce_tool_window(title: &str) {
             if new_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
             }
+            // Même artefact que l'overlay : Windows 11 dessine une ligne blanche
+            // de 1 px en haut des fenêtres transparentes (bordure DWM/accent).
+            let no_border: u32 = 0xFFFF_FFFE;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                hwnd,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+                (&no_border as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let no_round: u32 = 1; // DWMWCP_DONOTROUND
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                hwnd,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+                (&no_round as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+        cut_top_line(title);
+    }
+}
+
+static TOOL_RGN_W: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+static TOOL_RGN_H: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+
+/// Découpe la 1re rangée de pixels du haut de la fenêtre (Island, barre Now
+/// Playing) pour supprimer la ligne blanche DWM. Mémoïse la dernière taille
+/// pour ne pas rappeler SetWindowRgn à chaque tick ; à rappeler quand la
+/// fenêtre change de taille (animation expand/collapse).
+pub fn cut_top_line(title: &str) {
+    let slot = match title {
+        "Palisades Island" => 0,
+        "Palisades Now Playing" => 1,
+        _ => return,
+    };
+    let Some(hwnd) = find_by_title(title) else {
+        return;
+    };
+    unsafe {
+        let mut wr = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut wr).is_err() {
+            return;
+        }
+        let w = wr.right - wr.left;
+        let h = wr.bottom - wr.top;
+        if w <= 0 || h <= 1 {
+            return;
+        }
+        if TOOL_RGN_W[slot].load(Ordering::Relaxed) == w
+            && TOOL_RGN_H[slot].load(Ordering::Relaxed) == h
+        {
+            return;
+        }
+        let rgn = windows::Win32::Graphics::Gdi::CreateRectRgn(0, 1, w, h);
+        if !rgn.0.is_null() {
+            let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(hwnd, Some(rgn), true);
+            TOOL_RGN_W[slot].store(w, Ordering::Relaxed);
+            TOOL_RGN_H[slot].store(h, Ordering::Relaxed);
         }
     }
 }

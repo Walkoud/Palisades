@@ -331,6 +331,22 @@ fn install_system_fonts(ctx: &egui::Context) {
             family.insert(0, "segoe_ui".to_owned());
         }
     }
+    // Segoe UI Symbol en secours : couvre ★ ☆ ● ⚽ ⟳ ⏸ ▶ ⏮ ⏭ 🔍 🔊, etc.
+    // (sans lui, ces glyphes rendent en carrés « tofu » dans les widgets).
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
+        fonts.font_data.insert(
+            "segoe_ui_symbol".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            let pos = if family.first().map(|f| f == "segoe_ui").unwrap_or(false) {
+                1
+            } else {
+                0
+            };
+            family.insert(pos, "segoe_ui_symbol".to_owned());
+        }
+    }
     // Famille "semibold" (Segoe UI Semibold) pour les titres du dashboard,
     // avec les polices de secours de la famille proportionnelle par défaut.
     let mut semibold: Vec<String> = Vec::new();
@@ -2934,6 +2950,10 @@ impl PalisadesApp {
                     app.draw_island(ctx2);
                 },
             );
+            // La fenêtre Island change de taille pendant l'animation : on
+            // réapplique le découpage 1 px (ligne blanche DWM) dès que la
+            // taille réelle a changé.
+            dwm::cut_top_line("Palisades Island");
         }
         // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
         // app plein écran (jeu, vidéo) a le focus.
@@ -2959,6 +2979,7 @@ impl PalisadesApp {
                     app.draw_nowplaying_bar(ctx2);
                 },
             );
+            dwm::cut_top_line("Palisades Now Playing");
         }
         if !self.started {
             self.started = true;
