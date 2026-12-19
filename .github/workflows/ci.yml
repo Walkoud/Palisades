@@ -28,7 +28,46 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Cargo check (all targets)
-        run: cargo check --locked --all-targets
+        shell: pwsh
+        run: |
+          $out = & cargo check --locked --all-targets 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -ne 0) {
+            $lines = $out -split "`r?`n"
+            $count = 0
+            for ($i = 0; $i -lt $lines.Count -and $count -lt 40; $i++) {
+              if ($lines[$i] -match '^(error(\[E\d+\])?:.*)$') {
+                $msg = $Matches[1].Trim()
+                $loc = ''
+                for ($j = $i + 1; $j -lt [Math]::Min($i + 4, $lines.Count); $j++) {
+                  if ($lines[$j] -match '^\s*-->\s+([^\s:]+):(\d+):(\d+)') {
+                    $loc = " file=$($Matches[1]),line=$($Matches[2]),col=$($Matches[3])"
+                    break
+                  }
+                }
+                Write-Output "::error$loc::$msg"
+                $count++
+              }
+            }
+            exit $code
+          }
 
       - name: Cargo test
-        run: cargo test --locked
+        shell: pwsh
+        run: |
+          $out = & cargo test --locked 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -ne 0) {
+            $lines = $out -split "`r?`n"
+            $count = 0
+            for ($i = 0; $i -lt $lines.Count -and $count -lt 40; $i++) {
+              if ($lines[$i] -match '^(error(\[E\d+\])?:.*|test .* FAILED.*|.*panicked at.*)$') {
+                $msg = $Matches[1].Trim()
+                Write-Output "::error::$msg"
+                $count++
+              }
+            }
+            exit $code
+          }
