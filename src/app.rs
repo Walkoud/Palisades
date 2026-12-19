@@ -3480,6 +3480,7 @@ impl PalisadesApp {
             };
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
+            let mut size_x_shift = 0.0f32;
             let mut item_action: Option<(ItemAction, usize)> = None;
             let mut menu_action: Option<ContainerMenuAction> = None;
             let mut hm_action: Option<HamburgerAction> = None;
@@ -4025,36 +4026,87 @@ impl PalisadesApp {
                             // replié (AutoHide/collapsed), le fond fait ~40 px et la
                             // poignée recouvrait le chevron du header, rendant la flèche
                             // incliquable (le drag resize volait le clic).
+                            let side_curtain_closed = is_side_curtain
+                                && !curtain_dragging_now
+                                && !(curtain_open || c.is_curtain_pinned)
+                                && anim_t < 0.05;
                             if c.show_resize_handle
                                 && !c.is_locked
-                                && !is_side_curtain
                                 && !bottom_curtain_closed
+                                && !side_curtain_closed
                                 && (c.is_curtain_mode || c.is_expanded)
                                 && !animating
                             {
-                                // Curtain bas : ancré en bas, seuls le bord haut (hauteur)
-                                // et le bord droit (largeur) sont libres -> bandes de 6 px
-                                // comme ResizeTop/ResizeRight du .NET (pas de coin qui
-                                // recouvrirait le chevron du header).
-                                let is_bottom_curtain = c.is_curtain_mode
-                                    && !is_side_curtain
-                                    && overlay::curtain_side(&c.curtain_direction) == "bottom";
-                                if is_bottom_curtain {
+                                // Tous les curtains : bandes de 6 px comme les bords
+                                // ResizeTop/Bottom/Left/Right du .NET.
+                                // - Bas/haut : bord libre = haut (bas) pour la hauteur
+                                //   ouverte ; gauche/droite pour la largeur (le bord
+                                //   gauche déplace aussi X).
+                                // - Gauche/droite : haut/bas pour la hauteur (longueur
+                                //   de la bande/header) ; bord intérieur pour la
+                                //   largeur ouverte (CurtainOpenWidth).
+                                if c.is_curtain_mode {
+                                    let side = overlay::curtain_side(&c.curtain_direction);
                                     let top_edge = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 6.0));
+                                    let bottom_edge = Rect::from_min_size(Pos2::new(fx, fy + fh - 6.0), Vec2::new(fw, 6.0));
+                                    let left_edge = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(6.0, fh));
                                     let right_edge = Rect::from_min_size(Pos2::new(fx + fw - 6.0, fy), Vec2::new(6.0, fh));
-                                    let rt = ui.interact(top_edge, Id::new(("resize_top", idx)), Sense::drag());
-                                    if rt.hovered() || rt.dragged() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                                    }
-                                    if rt.dragged() {
-                                        size_delta.y -= rt.drag_delta().y;
-                                    }
-                                    let rr = ui.interact(right_edge, Id::new(("resize_right", idx)), Sense::drag());
-                                    if rr.hovered() || rr.dragged() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                                    }
-                                    if rr.dragged() {
-                                        size_delta.x += rr.drag_delta().x;
+                                    if side == "bottom" || side == "top" {
+                                        let (v_edge, v_sign) = if side == "bottom" {
+                                            (top_edge, -1.0f32)
+                                        } else {
+                                            (bottom_edge, 1.0f32)
+                                        };
+                                        let rv = ui.interact(v_edge, Id::new(("resize_v", idx)), Sense::drag());
+                                        if rv.hovered() || rv.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                        }
+                                        if rv.dragged() {
+                                            size_delta.y += v_sign * rv.drag_delta().y;
+                                        }
+                                        let rl = ui.interact(left_edge, Id::new(("resize_l", idx)), Sense::drag());
+                                        if rl.hovered() || rl.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                        }
+                                        if rl.dragged() {
+                                            let dx = rl.drag_delta().x;
+                                            size_delta.x -= dx;
+                                            size_x_shift += dx;
+                                        }
+                                        let rr = ui.interact(right_edge, Id::new(("resize_r", idx)), Sense::drag());
+                                        if rr.hovered() || rr.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                        }
+                                        if rr.dragged() {
+                                            size_delta.x += rr.drag_delta().x;
+                                        }
+                                    } else {
+                                        let rt = ui.interact(top_edge, Id::new(("resize_t", idx)), Sense::drag());
+                                        if rt.hovered() || rt.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                        }
+                                        if rt.dragged() {
+                                            size_delta.y -= rt.drag_delta().y;
+                                        }
+                                        let rb = ui.interact(bottom_edge, Id::new(("resize_b", idx)), Sense::drag());
+                                        if rb.hovered() || rb.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                        }
+                                        if rb.dragged() {
+                                            size_delta.y += rb.drag_delta().y;
+                                        }
+                                        let (h_edge, h_sign) = if side == "left" {
+                                            (right_edge, 1.0f32)
+                                        } else {
+                                            (left_edge, -1.0f32)
+                                        };
+                                        let rh = ui.interact(h_edge, Id::new(("resize_h", idx)), Sense::drag());
+                                        if rh.hovered() || rh.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                        }
+                                        if rh.dragged() {
+                                            size_delta.x += h_sign * rh.drag_delta().x;
+                                        }
                                     }
                                 } else {
                                     let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
@@ -4171,23 +4223,43 @@ impl PalisadesApp {
                 self.mark_dirty();
                 }
             }
-            if size_delta != Vec2::ZERO && !c.is_locked {
-                // Resize aimanté sur les multiples de la cellule d'icônes.
-                let icon_sz = c.shortcut_icon_size;
-                let nw = overlay::snap_to_icon_grid(self.config.containers[idx].width + size_delta.x, icon_sz, 160.0, sw);
+            if (size_delta != Vec2::ZERO || size_x_shift != 0.0) && !c.is_locked {
                 if self.config.containers[idx].is_curtain_mode {
-                    // Curtain bas/haut : la hauteur visible = CurtainClosedHeight +
-                    // CurtainOpenHeight (le champ `height` n'est pas utilisé par le
-                    // rendu) ; on redimensionne donc CurtainOpenHeight, borné à la
-                    // zone de travail.
-                    let closed_h = self.config.containers[idx].collapsed_height.max(52.0).min(work_bottom);
-                    let max_open = (work_bottom - closed_h).max(100.0);
-                    let oh = self.config.containers[idx].curtain_open_height.max(100.0);
-                    let noh = (oh + size_delta.y).clamp(100.0, max_open);
-                    self.config.containers[idx].curtain_open_height = noh;
-                    self.config.containers[idx].height = closed_h + noh;
-                    self.config.containers[idx].width = nw.max(200.0);
+                    let side = overlay::curtain_side(&self.config.containers[idx].curtain_direction);
+                    if side == "bottom" || side == "top" {
+                        // Curtain bas/haut : la hauteur visible = CurtainClosedHeight +
+                        // CurtainOpenHeight (le champ `height` n'est pas utilisé par le
+                        // rendu) ; largeur continue (pas de snap par frame : avec des
+                        // deltas souris de 1-3 px, l'arrondi au pas d'icônes ramenait
+                        // toujours la largeur à la même valeur).
+                        let closed_h = self.config.containers[idx].collapsed_height.max(52.0).min(work_bottom);
+                        let max_open = (work_bottom - closed_h).max(100.0);
+                        let oh = self.config.containers[idx].curtain_open_height.max(100.0);
+                        let noh = (oh + size_delta.y).clamp(100.0, max_open);
+                        let nw = (self.config.containers[idx].width + size_delta.x).clamp(200.0, sw.max(200.0));
+                        self.config.containers[idx].curtain_open_height = noh;
+                        self.config.containers[idx].height = closed_h + noh;
+                        self.config.containers[idx].width = nw;
+                        if size_x_shift != 0.0 {
+                            self.config.containers[idx].x = (self.config.containers[idx].x + size_x_shift)
+                                .clamp(0.0, (sw - nw).max(0.0));
+                        }
+                    } else {
+                        // Curtain latéral : `height` = longueur de la bande (bord
+                        // haut/bas), `curtain_open_width` = largeur ouverte (bord
+                        // intérieur), comme les setters Width/Height du .NET.
+                        let nh = (self.config.containers[idx].height + size_delta.y).clamp(150.0, sh.max(150.0));
+                        let max_open = (sw - overlay::CURTAIN_STRIP).max(100.0);
+                        let ow = (self.config.containers[idx].curtain_open_width.max(100.0) + size_delta.x)
+                            .clamp(100.0, max_open);
+                        self.config.containers[idx].height = nh;
+                        self.config.containers[idx].curtain_open_width = ow;
+                        self.config.containers[idx].width = overlay::CURTAIN_STRIP + ow;
+                    }
                 } else {
+                    // Resize aimanté sur les multiples de la cellule d'icônes.
+                    let icon_sz = c.shortcut_icon_size;
+                    let nw = overlay::snap_to_icon_grid(self.config.containers[idx].width + size_delta.x, icon_sz, 160.0, sw);
                     let nh = overlay::snap_to_icon_grid(self.config.containers[idx].height + size_delta.y, icon_sz, 120.0, sh);
                     self.config.containers[idx].width = nw;
                     self.config.containers[idx].height = nh;
@@ -6890,19 +6962,100 @@ mod tests {
         let fx = rx + 7.0;
         let fy = ry + 7.0;
         let right_start = Pos2::new(fx + (rw - 14.0) - 3.0, fy + 60.0);
-        let right_end = Pos2::new(right_start.x + 40.0, right_start.y);
         let _ = test_frame_events(&ctx, size, vec![ev_move(right_start)], |ui| app.overlay_frame(ui.ctx()));
         let _ = test_frame_events(&ctx, size, vec![ev_move(right_start)], |ui| app.overlay_frame(ui.ctx()));
         let _ = test_frame_events(&ctx, size, vec![ev_move(right_start), ev_btn(right_start, true)], |ui| {
             app.overlay_frame(ui.ctx())
         });
-        let _ = test_frame_events(&ctx, size, vec![ev_move(right_end)], |ui| app.overlay_frame(ui.ctx()));
+        // Mouvements réalistes par petits pas (4 px/frame) : la largeur ne doit
+        // pas être ramenée au pas d'icônes à chaque frame.
+        for i in 1..=10 {
+            let p = Pos2::new(right_start.x + 4.0 * i as f32, right_start.y);
+            let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| app.overlay_frame(ui.ctx()));
+        }
+        let right_end = Pos2::new(right_start.x + 40.0, right_start.y);
         let _ = test_frame_events(&ctx, size, vec![ev_btn(right_end, false)], |ui| app.overlay_frame(ui.ctx()));
         assert!(
-            app.config.containers[0].width > 300.0,
+            (app.config.containers[0].width - 340.0).abs() < 3.0,
             "largeur agrandie : {}",
             app.config.containers[0].width
         );
+    }
+
+    #[test]
+    fn side_curtains_can_be_resized_both_axes_headless() {
+        let size = (1280.0, 720.0);
+        for direction in ["RightToLeft", "LeftToRight"] {
+            let ctx = test_ctx();
+            let mut cfg = AppConfig::default_config();
+            cfg.containers.truncate(1);
+            {
+                let c = &mut cfg.containers[0];
+                c.name = "Side".into();
+                c.x = 200.0;
+                c.y = 100.0;
+                c.width = 300.0;
+                c.height = 300.0;
+                c.is_curtain_mode = true;
+                c.is_curtain_pinned = true;
+                c.curtain_direction = direction.into();
+                c.curtain_open_width = 300.0;
+                c.is_expanded = true;
+                c.auto_hide = false;
+                c.show_title = true;
+                c.show_resize_handle = true;
+                c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+            }
+            let mut app = PalisadesApp::for_test(cfg);
+            let (rx, ry, rw, rh) = overlay::container_rect(&app.config.containers[0], true, size.0, size.1, size.1);
+            let fx = rx + 7.0;
+            let fy = ry + 7.0;
+            let fwid = rw - 14.0;
+            let fh = rh - 14.0;
+            // Bord intérieur : droite pour LeftToRight, gauche pour RightToLeft.
+            let inner_x = if direction == "LeftToRight" { fx + fwid - 3.0 } else { fx + 3.0 };
+            let dx = if direction == "LeftToRight" { 6.0 } else { -6.0 };
+            let start = Pos2::new(inner_x, fy + fh * 0.5);
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+            for i in 1..=10 {
+                let p = Pos2::new(start.x + dx * i as f32, start.y);
+                let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| app.overlay_frame(ui.ctx()));
+            }
+            let end = Pos2::new(start.x + dx * 10.0, start.y);
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+            assert!(
+                (app.config.containers[0].curtain_open_width - 360.0).abs() < 3.0,
+                "{direction} : largeur ouverte agrandie = {}",
+                app.config.containers[0].curtain_open_width
+            );
+            // Bord bas : agrandit la longueur de la bande/header (hauteur).
+            let (rx, ry, rw, rh) = overlay::container_rect(&app.config.containers[0], true, size.0, size.1, size.1);
+            let fx = rx + 7.0;
+            let fy = ry + 7.0;
+            let fwid = rw - 14.0;
+            let fh = rh - 14.0;
+            let b_start = Pos2::new(fx + fwid * 0.5, fy + fh - 3.0);
+            let _ = test_frame_events(&ctx, size, vec![ev_move(b_start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(b_start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(b_start), ev_btn(b_start, true)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+            for i in 1..=10 {
+                let p = Pos2::new(b_start.x, b_start.y + 8.0 * i as f32);
+                let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| app.overlay_frame(ui.ctx()));
+            }
+            let b_end = Pos2::new(b_start.x, b_start.y + 80.0);
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(b_end, false)], |ui| app.overlay_frame(ui.ctx()));
+            assert!(
+                (app.config.containers[0].height - 380.0).abs() < 3.0,
+                "{direction} : hauteur = {}",
+                app.config.containers[0].height
+            );
+        }
     }
 
     #[test]

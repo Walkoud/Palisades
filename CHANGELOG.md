@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Curtains : resize fiabilisé et curtains latéraux redimensionnables (2026-12-20)
+- **Largeur des curtains bas/haut** : le resize de largeur arrondissait au pas d'icônes à chaque frame ; avec des mouvements souris de 1-3 px, la largeur revenait toujours à la même valeur (blocage). Le resize des curtains est maintenant continu (plus de snap par frame) ; largeur via bords gauche/droite (le bord gauche déplace aussi X), hauteur via le bord libre (haut pour `BottomToTop`, bas pour `TopToBottom`).
+- **Curtains latéraux (`LeftToRight`/`RightToLeft`)** : redimensionnables quand ouverts/épinglés — bord intérieur (droite pour `LeftToRight`, gauche pour `RightToLeft`) pour la largeur ouverte (`curtain_open_width`), bords haut/bas pour la hauteur (longueur de la bande/header). Bandes de 6 px et curseurs adaptés, comme les bords Resize du .NET.
+- Tests : `bottom_curtain_can_be_resized_headless` passe en mouvements incrémentaux (4 px/frame) et vérifie la largeur exacte ; nouveau `side_curtains_can_be_resized_both_axes_headless` (47 tests verts).
+
 ### Curtain bas : redimensionnable (2026-12-20)
 - **Agrandir un curtain ancré en bas** : la poignée de resize n'était affichée que pour un conteneur normal déployé ; elle est maintenant disponible aussi pour un curtain horizontal ouvert/épinglé (masquée quand il est fermé). Le redimensionnement modifie `curtain_open_height` (hauteur ouverte) et la largeur au lieu de `height` (ignoré par le rendu des curtains).
 - **Bords de resize façon .NET** : pour un curtain bas, bande de 6 px en haut (tirer vers le haut agrandit la hauteur, curseur vertical) et bande de 6 px à droite (tirer vers la droite élargit, curseur horizontal), sans recouvrir le chevron du header. Le coin bas-droit reste utilisé pour les conteneurs normaux et les curtains `TopToBottom`.
