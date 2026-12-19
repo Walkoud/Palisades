@@ -3598,16 +3598,14 @@ impl PalisadesApp {
                         }
                     }
                     // Replié (AutoHide/collapsed) : le header occupe toute la hauteur
-                    // visible du conteneur et doit arrondir aussi ses coins du bas.
-                    // Le header est borné à la coque (`frame`) pour ne pas déborder
-                    // sous les coins arrondis du bas.
+                    // visible du conteneur et arrondit ses 4 coins, y compris quand
+                    // la coque fait exactement la taille du header (fh ~ 34-41 px).
+                    // Hors animation seulement : pendant le repli, le contenu reste
+                    // visible sous le header de 34 px.
                     let collapsed_header =
-                        !is_side_curtain && (fh <= 34.5 || !content_expanded || !c.is_expanded);
-                    let header_fills_frame = 34.0 >= fh - 0.5;
-                    // Garde la hauteur de header historique (34 px) : borner au
-                    // `frame` (26 px pour collapsed_height=40) rognait 8 px en bas.
+                        !is_side_curtain && !animating && (fh <= 34.5 || !content_expanded || !c.is_expanded);
                     let collapsed_header_rect = if collapsed_header {
-                        Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
+                        Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, fh.max(34.0)))
                     } else {
                         Rect::NOTHING
                     };
@@ -3619,7 +3617,7 @@ impl PalisadesApp {
                         } else {
                             Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
                         };
-                        let top_rounding = if collapsed_header && header_fills_frame {
+                        let top_rounding = if collapsed_header {
                             CornerRadius::same(radius_u8)
                         } else {
                             CornerRadius { nw: radius_u8, ne: radius_u8, sw: 0, se: 0 }
@@ -3652,7 +3650,7 @@ impl PalisadesApp {
                         );
                         let hover_bc = Color32::from_rgba_unmultiplied(255, 255, 255, (0x45 as f32 * alpha) as u8);
                         let bc = theme::lerp_color(base_bc, hover_bc, hover_t);
-                        let border_rect = if collapsed_header && header_fills_frame {
+                        let border_rect = if collapsed_header {
                             collapsed_header_rect
                         } else {
                             frame
@@ -6365,6 +6363,51 @@ mod tests {
         assert!(
             app.config.containers[0].is_expanded,
             "survol après sortie rouvre le conteneur"
+        );
+    }
+
+    #[test]
+    fn collapsed_container_same_height_as_header_keeps_rounded_bottom_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 200.0;
+            c.height = 300.0;
+            c.collapsed_height = 49.0;
+            c.auto_hide = true;
+            c.is_expanded = false;
+            c.is_curtain_mode = false;
+            c.corner_radius = 12.0;
+            c.rounded_corners = true;
+            c.show_title = true;
+            c.show_border = true;
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let mut rounded_bottom_header = false;
+        for cs in &out.shapes {
+            if let egui::Shape::Rect(r) = &cs.shape {
+                let cr = r.corner_radius;
+                if cr.nw == 12
+                    && cr.ne == 12
+                    && cr.sw == 12
+                    && cr.se == 12
+                    && (r.rect.height() - 35.0).abs() < 1.5
+                    && r.rect.width() > 150.0
+                {
+                    rounded_bottom_header = true;
+                }
+            }
+        }
+        assert!(
+            rounded_bottom_header,
+            "header replié de la taille du header : les 4 coins doivent être arrondis"
         );
     }
 

@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Coins arrondis des conteneurs repliés de la taille du header (2026-12-19)
+- **Collapsed Height ≈ taille du header (ex. 49 px)** : le header replié ne passe plus en coins bas carrés quand sa hauteur visible est proche de 34 px. Une fois l'animation terminée, le header replié remplit la coque visible (`max(34, hauteur visible)`) et arrondit toujours ses 4 coins (fond + bordure), quelle que soit la `Collapsed Height` (30, 49, 55…). Pendant l'animation de repli, le header reste à 34 px pour laisser le contenu visible sous lui. Test headless `collapsed_container_same_height_as_header_keeps_rounded_bottom_headless` (41 tests verts).
+
 ### Fermeture au clic pour tous les conteneurs + hauteur des conteneurs repliés (2026-12-19)
 - **Fermeture au clic (tous conteneurs, pas seulement les curtains)** : sur un conteneur ouvert (normal ou auto-hide), cliquer le chevron le replie immédiatement et le garde replié tant que la souris reste sur sa bande (`container_suppressed`) ; `update_auto_hide` ne le rouvre plus au survol dans la foulée. Dès que la souris sort puis revient, le survol rouvre normalement. Sur un conteneur replié, le clic rouvre et désactive l'AutoHide. Détection de survol combinant curseur Win32 et pointeur egui.
 - **Hauteur des conteneurs repliés** : le header des conteneurs repliés (AutoHide/collapsed) aurait dû garder sa hauteur visible de 34 px ; le borner au cadre de 26 px rognait 8 px en bas. Il reprend 34 px avec les 4 coins arrondis (bordure comprise). Test headless `container_chevron_close_stays_closed_under_pointer_headless` (40 tests verts).
