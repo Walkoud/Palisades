@@ -16,11 +16,14 @@ const HOVER_BORDER: Color32 = Color32::from_rgba_premultiplied(0x00, 0x2E, 0x33,
 const SEPARATOR: Color32 = Color32::from_rgb(0x2A, 0x33, 0x40);
 const CYAN: Color32 = Color32::from_rgb(0x00, 0xE5, 0xFF);
 const ARROW: Color32 = Color32::from_rgb(0x7D, 0x8C, 0xA3);
+const HINT_SIZE: f32 = 11.5;
+const HINT_COLOR: Color32 = Color32::from_rgb(0x73, 0x82, 0x99);
 
 pub struct MenuItem {
     pub id: String,
     pub label: String,
     pub icon: Option<&'static str>,
+    pub hint: Option<String>,
     pub checked: Option<bool>,
     pub enabled: bool,
     pub children: Vec<Entry>,
@@ -37,6 +40,7 @@ impl Entry {
             id: id.into(),
             label: label.into(),
             icon: None,
+            hint: None,
             checked: None,
             enabled: true,
             children: Vec::new(),
@@ -47,6 +51,7 @@ impl Entry {
             id: id.into(),
             label: label.into(),
             icon: None,
+            hint: None,
             checked: Some(checked),
             enabled: true,
             children: Vec::new(),
@@ -57,6 +62,7 @@ impl Entry {
             id: String::new(),
             label: label.into(),
             icon: None,
+            hint: None,
             checked: None,
             enabled: true,
             children,
@@ -68,6 +74,12 @@ impl Entry {
     pub fn with_icon(mut self, icon: &'static str) -> Entry {
         if let Entry::Item(it) = &mut self {
             it.icon = Some(icon);
+        }
+        self
+    }
+    pub fn with_hint(mut self, hint: &str) -> Entry {
+        if let Entry::Item(it) = &mut self {
+            it.hint = Some(hint.into());
         }
         self
     }
@@ -101,6 +113,9 @@ fn measure(ctx: &egui::Context, entries: &[Entry]) -> (f32, f32) {
                     iw += 18.0 + 8.0;
                 }
                 iw += text_width(ctx, &it.label, FONT_SIZE);
+                if let Some(hint) = &it.hint {
+                    iw += 28.0 + text_width(ctx, hint, HINT_SIZE);
+                }
                 if !it.children.is_empty() {
                     iw += 14.0 + text_width(ctx, "›", 14.0) + 2.0;
                 }
@@ -219,13 +234,25 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                         font.clone(),
                                         color,
                                     );
+                                    let mut right = r.right() - 12.0;
                                     if !it.children.is_empty() {
                                         p.text(
-                                            Pos2::new(r.right() - 12.0, cy),
+                                            Pos2::new(right, cy),
                                             egui::Align2::RIGHT_CENTER,
                                             "›",
                                             FontId::proportional(14.0),
                                             ARROW,
+                                        );
+                                        right -= 14.0;
+                                    }
+                                    if let Some(hint) = &it.hint {
+                                        let hc = if it.enabled { HINT_COLOR } else { TEXT_DISABLED };
+                                        p.text(
+                                            Pos2::new(right, cy),
+                                            egui::Align2::RIGHT_CENTER,
+                                            hint,
+                                            FontId::proportional(HINT_SIZE),
+                                            hc,
                                         );
                                     }
                                     if it.enabled && resp.clicked() && it.children.is_empty() && !it.id.is_empty() {

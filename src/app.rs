@@ -128,6 +128,13 @@ struct DesktopDrag {
     moved: bool,
 }
 
+/// Renommage en place d'une icône du bureau (F2 ou menu contextuel).
+struct DesktopRename {
+    path: String,
+    name: String,
+    just_opened: bool,
+}
+
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -243,6 +250,10 @@ struct PalisadesApp {
     draw_rect: Option<(Pos2, Pos2)>,
     /// Menu de création : position d'ouverture + rectangle tracé (None = clic droit).
     draw_rect_menu: Option<(Pos2, Option<Rect>)>,
+    /// Menu contextuel d'une icône du bureau : (position, chemin du fichier).
+    desktop_menu: Option<(Pos2, String)>,
+    /// Renommage inline d'une icône du bureau.
+    desktop_rename: Option<DesktopRename>,
     /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
     menu_outside_since: Option<Instant>,
     // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
@@ -703,6 +714,8 @@ impl PalisadesApp {
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
             draw_rect_menu: None,
+            desktop_menu: None,
+            desktop_rename: None,
             menu_outside_since: None,
         }
     }
@@ -728,8 +741,171 @@ impl PalisadesApp {
         self.item_menu = None;
         self.widget_menu = None;
         self.draw_rect_menu = None;
+        self.desktop_menu = None;
         self.menu_outside_since = None;
         self.menu_rect = None;
+    }
+
+    /// Chemins ciblés par le menu d'une icône (sélection multiple prise en compte).
+    fn desktop_menu_targets(&self, path: &str) -> Vec<String> {
+        if self.desktop_selected.contains(path) && self.desktop_selected.len() > 1 {
+            let mut v: Vec<String> = self
+                .desktop_icons
+                .iter()
+                .filter(|i| self.desktop_selected.contains(&i.path))
+                .map(|i| i.path.clone())
+                .collect();
+            if v.is_empty() {
+                v.push(path.to_string());
+            }
+            v
+        } else {
+            vec![path.to_string()]
+        }
+    }
+
+    fn start_desktop_rename(&mut self, path: &str) {
+        let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) else {
+            return;
+        };
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| ic.item.display_name());
+        self.desktop_menu = None;
+        self.menu_rect = None;
+        self.menu_outside_since = None;
+        self.desktop_rename = Some(DesktopRename {
+            path: path.to_string(),
+            name,
+            just_opened: true,
+        });
+    }
+
+    fn commit_desktop_rename(&mut self, old_path: &str, new_name: &str) {
+        let new_name = new_name.trim();
+        if new_name.is_empty()
+            || new_name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
+        {
+            return;
+        }
+        let old = std::path::Path::new(old_path);
+        let Some(parent) = old.parent() else {
+            return;
+        };
+        let new_path = parent.join(new_name);
+        let new_s = new_path.to_string_lossy().to_string();
+        if new_s.eq_ignore_ascii_case(old_path) || new_path.exists() {
+            return;
+        }
+        if std::fs::rename(old, &new_path).is_err() {
+            return;
+        }
+        let old_pos = self
+            .config
+            .desktop_icon_positions
+            .remove(old_path)
+            .or_else(|| {
+                self.desktop_icons
+                    .iter()
+                    .find(|i| i.path == old_path)
+                    .map(|i| [i.pos.x, i.pos.y])
+            });
+        if let Some(pos) = old_pos {
+            self.config.desktop_icon_positions.insert(new_s.clone(), pos);
+            self.mark_dirty();
+        }
+        let was_shortcut = old_path.to_lowercase().ends_with(".lnk")
+            || old_path.to_lowercase().ends_with(".url");
+        if let Some(ic) = self.desktop_icons.iter_mut().find(|i| i.path == old_path) {
+            ic.path = new_s.clone();
+            ic.item.target_path = new_s.clone();
+            if was_shortcut {
+                ic.item.shortcut_path = new_s.clone();
+                let lower = new_s.to_lowercase();
+                if lower.ends_with(".lnk") || lower.ends_with(".url") {
+                    ic.item.name = new_name[..new_name.len().saturating_sub(4)].to_string();
+                } else {
+                    ic.item.name = new_name.to_string();
+                }
+            } else {
+                ic.item.name = new_name.to_string();
+            }
+        }
+        if self.desktop_selected.remove(old_path) {
+            self.desktop_selected.insert(new_s.clone());
+        }
+        self.desktop_last_click = None;
+        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+    }
+
+    fn delete_desktop_paths(&mut self, paths: &[String]) {
+        let mut deleted: HashSet<String> = HashSet::new();
+        for p in paths {
+            if shell::recycle_path(p) {
+                deleted.insert(p.clone());
+            }
+        }
+        if deleted.is_empty() {
+            return;
+        }
+        self.desktop_icons.retain(|i| !deleted.contains(&i.path));
+        for p in &deleted {
+            self.desktop_selected.remove(p);
+            self.config.desktop_icon_positions.remove(p);
+        }
+        self.desktop_last_click = None;
+        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+        self.mark_dirty();
+    }
+
+    fn apply_desktop_icon_menu(&mut self, id: &str, path: &str, ctx: &egui::Context) {
+        let targets = self.desktop_menu_targets(path);
+        match id {
+            "open" => {
+                if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
+                    shell::launch(&ic.item.launch_path());
+                } else {
+                    shell::launch(path);
+                }
+            }
+            "loc" => shell::open_containing_folder(path),
+            "admin" => shell::launch_admin(path),
+            "openwith" => shell::open_with(path),
+            "cut" => {
+                let _ = shell::copy_files_to_clipboard(&targets, true);
+            }
+            "copy" => {
+                let _ = shell::copy_files_to_clipboard(&targets, false);
+            }
+            "paste" => {
+                if shell::paste_files_into(path) {
+                    self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                }
+            }
+            "copypath" => {
+                if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
+                    ctx.copy_text(ic.item.launch_path());
+                } else {
+                    ctx.copy_text(path.to_string());
+                }
+            }
+            "copyname" => {
+                if let Some(n) = std::path::Path::new(path).file_name() {
+                    ctx.copy_text(n.to_string_lossy().to_string());
+                }
+            }
+            "copynameext" => {
+                if let Some(n) = std::path::Path::new(path).file_stem() {
+                    ctx.copy_text(n.to_string_lossy().to_string());
+                }
+            }
+            "rename" => self.start_desktop_rename(path),
+            "delete" => self.delete_desktop_paths(&targets),
+            "props" => shell::show_properties(path),
+            "more" => self.open_shell_menu(path.to_string(), false, false),
+            _ => {}
+        }
     }
 
     fn apply_item_menu(&mut self, id: &str, im: &ItemMenuState, ctx: &egui::Context) {
@@ -1149,8 +1325,10 @@ impl PalisadesApp {
                 let path = self.desktop_icons[icon_idx].path.clone();
                 if !self.desktop_selected.contains(&path) {
                     self.desktop_selected.clear();
-                    self.desktop_selected.insert(path);
+                    self.desktop_selected.insert(path.clone());
                 }
+                self.desktop_menu = Some((pos, path));
+                self.menu_outside_since = None;
             } else {
                 if !self.desktop_selected.is_empty() {
                     self.desktop_selected.clear();
@@ -1782,9 +1960,12 @@ impl PalisadesApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (del, ctrl, z, c, x, v) = ctx.input(|i| {
+        let (del, f2, enter, alt, ctrl, z, c, x, v) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::Delete),
+                i.key_pressed(egui::Key::F2),
+                i.key_pressed(egui::Key::Enter),
+                i.modifiers.alt,
                 i.modifiers.ctrl,
                 i.key_pressed(egui::Key::Z),
                 i.key_pressed(egui::Key::C),
@@ -1792,6 +1973,11 @@ impl PalisadesApp {
                 i.key_pressed(egui::Key::V),
             )
         });
+        let desktop_single: Option<String> = if self.desktop_selected.len() == 1 {
+            self.desktop_selected.iter().next().cloned()
+        } else {
+            None
+        };
         if del {
             if let Some((ci, ii)) = self.selected_item {
                 if ci < self.config.containers.len() && ii < self.config.containers[ci].shortcuts.len() {
@@ -1799,6 +1985,27 @@ impl PalisadesApp {
                     self.undo_delete = Some((ci, item, ii));
                     self.selected_item = None;
                     self.mark_dirty();
+                }
+            } else if !self.desktop_selected.is_empty() {
+                let paths: Vec<String> = self
+                    .desktop_icons
+                    .iter()
+                    .filter(|i| self.desktop_selected.contains(&i.path))
+                    .map(|i| i.path.clone())
+                    .collect();
+                self.delete_desktop_paths(&paths);
+            }
+        }
+        if self.selected_item.is_none() {
+            if let Some(p) = &desktop_single {
+                if f2 {
+                    self.start_desktop_rename(p);
+                } else if enter && !alt {
+                    if let Some(ic) = self.desktop_icons.iter().find(|i| &i.path == p) {
+                        shell::launch(&ic.item.launch_path());
+                    }
+                } else if alt && enter {
+                    shell::show_properties(p);
                 }
             }
         }
@@ -1823,24 +2030,40 @@ impl PalisadesApp {
                         self.mark_dirty();
                     }
                 }
+            } else if !self.desktop_selected.is_empty() {
+                let paths: Vec<String> = self
+                    .desktop_icons
+                    .iter()
+                    .filter(|i| self.desktop_selected.contains(&i.path))
+                    .map(|i| i.path.clone())
+                    .collect();
+                let _ = shell::copy_files_to_clipboard(&paths, x);
             }
         }
-        if ctrl && v && !self.clipboard.is_empty() {
-            let (cx, cy) = dwm::cursor_pos();
-            let ppp = ctx.pixels_per_point().max(0.01);
-            let (px, py) = (cx / ppp, cy / ppp);
-            let _ = (sw, sh);
-            let target = (0..self.config.containers.len()).find(|&i| {
-                let c = &self.config.containers[i];
-                c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + c.height
-            })
-            .or_else(|| self.selected_item.map(|(ci, _)| ci))
-            .or(Some(0));
-            if let Some(t) = target {
-                if t < self.config.containers.len() {
-                    let items = self.clipboard.clone();
-                    self.config.containers[t].shortcuts.extend(items);
-                    self.mark_dirty();
+        if ctrl && v {
+            if let Some(p) = &desktop_single {
+                if std::path::Path::new(p).is_dir() && shell::clipboard_has_files() {
+                    if shell::paste_files_into(p) {
+                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                    }
+                }
+            } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
+                let (cx, cy) = dwm::cursor_pos();
+                let ppp = ctx.pixels_per_point().max(0.01);
+                let (px, py) = (cx / ppp, cy / ppp);
+                let _ = (sw, sh);
+                let target = (0..self.config.containers.len()).find(|&i| {
+                    let c = &self.config.containers[i];
+                    c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + c.height
+                })
+                .or_else(|| self.selected_item.map(|(ci, _)| ci))
+                .or(Some(0));
+                if let Some(t) = target {
+                    if t < self.config.containers.len() {
+                        let items = self.clipboard.clone();
+                        self.config.containers[t].shortcuts.extend(items);
+                        self.mark_dirty();
+                    }
                 }
             }
         }
@@ -2114,7 +2337,8 @@ impl PalisadesApp {
             || self.ctx_menu_for.is_some()
             || self.item_menu.is_some()
             || self.widget_menu.is_some()
-            || self.draw_rect_menu.is_some();
+            || self.draw_rect_menu.is_some()
+            || self.desktop_menu.is_some();
         if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
             if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.latest_pos()), self.menu_rect) {
                 if !r.contains(p) {
@@ -3620,6 +3844,158 @@ impl PalisadesApp {
                     }
                 }
                 self.shell_delete_prompt = None;
+            }
+        }
+
+        // Renommage inline d'une icône du bureau.
+        if let Some(mut rn) = self.desktop_rename.take() {
+            let icon_pos = self
+                .desktop_icons
+                .iter()
+                .find(|i| i.path == rn.path)
+                .map(|i| i.pos);
+            if let Some(pos) = icon_pos {
+                let mut commit: Option<String> = None;
+                let mut cancel = false;
+                let area_pos = Pos2::new((pos.x - 34.0).max(4.0), pos.y + 50.0);
+                egui::Area::new(Id::new("desktop_rename"))
+                    .fixed_pos(area_pos)
+                    .constrain(false)
+                    .order(egui::Order::Tooltip)
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(0x17, 0x1D, 0x24))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(0x00, 0xE5, 0xFF)))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                let te = ui.add(
+                                    egui::TextEdit::singleline(&mut rn.name)
+                                        .desired_width(156.0)
+                                        .font(FontId::proportional(12.5)),
+                                );
+                                if rn.just_opened {
+                                    te.request_focus();
+                                }
+                                let (enter, esc) = ui.input(|i| {
+                                    (
+                                        i.key_pressed(egui::Key::Enter),
+                                        i.key_pressed(egui::Key::Escape),
+                                    )
+                                });
+                                if esc {
+                                    cancel = true;
+                                } else if enter || (te.lost_focus() && !rn.just_opened) {
+                                    commit = Some(rn.name.clone());
+                                }
+                            });
+                    });
+                if cancel {
+                    self.desktop_rename = None;
+                } else if let Some(new_name) = commit {
+                    self.commit_desktop_rename(&rn.path, &new_name);
+                } else {
+                    rn.just_opened = false;
+                    self.desktop_rename = Some(rn);
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        // Menu contextuel d'une icône du bureau (style Kali, items inspirés de rustyfiles).
+        if let Some((mpos, path)) = self.desktop_menu.clone() {
+            let p = std::path::Path::new(&path);
+            let is_dir = p.is_dir();
+            let ext = p
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_exe = matches!(
+                ext.as_str(),
+                "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs" | "scr"
+            );
+            let has_ext = p.extension().is_some();
+            let can_paste = is_dir && shell::clipboard_has_files();
+            let mut entries = vec![
+                menu::Entry::item("open", "Ouvrir")
+                    .with_icon("▶")
+                    .with_hint("Entrée"),
+                menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("📂"),
+            ];
+            if is_exe {
+                entries.push(
+                    menu::Entry::item("admin", "Exécuter en tant qu'administrateur")
+                        .with_icon("🛡"),
+                );
+            }
+            if !is_dir {
+                entries.push(
+                    menu::Entry::sub(
+                        "Ouvrir avec",
+                        vec![menu::Entry::item(
+                            "openwith",
+                            "Choisir une autre application…",
+                        )],
+                    )
+                    .with_icon("📄"),
+                );
+            }
+            entries.push(menu::Entry::sep());
+            entries.push(
+                menu::Entry::item("cut", "Couper")
+                    .with_icon("✂")
+                    .with_hint("Ctrl+X"),
+            );
+            entries.push(
+                menu::Entry::item("copy", "Copier")
+                    .with_icon("📋")
+                    .with_hint("Ctrl+C"),
+            );
+            let paste = menu::Entry::item("paste", "Coller")
+                .with_icon("📌")
+                .with_hint("Ctrl+V");
+            entries.push(if can_paste { paste } else { paste.disabled() });
+            entries.push(menu::Entry::sep());
+            entries.push(
+                menu::Entry::item("copypath", "Copier le chemin")
+                    .with_icon("🧾")
+                    .with_hint("Ctrl+Maj+C"),
+            );
+            entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("📋"));
+            if has_ext && !is_dir {
+                entries.push(
+                    menu::Entry::item("copynameext", "Copier le nom sans extension")
+                        .with_icon("📋"),
+                );
+            }
+            entries.push(menu::Entry::sep());
+            entries.push(
+                menu::Entry::item("rename", "Renommer")
+                    .with_icon("✏")
+                    .with_hint("F2"),
+            );
+            entries.push(
+                menu::Entry::item("delete", "Supprimer")
+                    .with_icon("🗑")
+                    .with_hint("Suppr"),
+            );
+            entries.push(menu::Entry::sep());
+            entries.push(
+                menu::Entry::item("props", "Propriétés")
+                    .with_icon("⚙")
+                    .with_hint("Alt+Entrée"),
+            );
+            entries.push(menu::Entry::sep());
+            entries.push(
+                menu::Entry::item("more", "Afficher plus d'options").with_icon("⋯"),
+            );
+            let (rect, clicked) =
+                menu::show(ctx, Id::new("desktop_icon_menu"), mpos, &entries, 244.0);
+            self.menu_rect = Some(rect);
+            if let Some(id) = clicked {
+                self.apply_desktop_icon_menu(&id, &path, ctx);
+                self.desktop_menu = None;
+                self.menu_outside_since = None;
             }
         }
 

@@ -1,5 +1,16 @@
 use windows::core::PCWSTR;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::UI::Shell::{
+    DragQueryFileW, ShellExecuteW, DROPFILES, SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT, FO_COPY, FO_DELETE,
+    FO_MOVE, HDROP,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -67,6 +78,180 @@ pub fn show_properties(path: &str) {
         return;
     }
     shell_execute("properties", path, "");
+}
+
+/// « Ouvrir avec… » : dialogue Windows de choix d'application.
+pub fn open_with(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    shell_execute("openas", path, "");
+}
+
+fn wide_double(paths: &[String]) -> Vec<u16> {
+    let mut out = Vec::new();
+    for p in paths {
+        out.extend(p.encode_utf16());
+        out.push(0);
+    }
+    out.push(0);
+    out
+}
+
+fn sh_file_op(func: u32, from: &[String], to: Option<&str>) -> bool {
+    if from.is_empty() {
+        return false;
+    }
+    unsafe {
+        let from_w = wide_double(from);
+        let to_w = to.map(|t| {
+            let mut v: Vec<u16> = t.encode_utf16().collect();
+            v.push(0);
+            v.push(0);
+            v
+        });
+        let mut op = SHFILEOPSTRUCTW::default();
+        op.wFunc = func;
+        op.pFrom = PCWSTR(from_w.as_ptr());
+        op.pTo = match &to_w {
+            Some(v) => PCWSTR(v.as_ptr()),
+            None => PCWSTR::null(),
+        };
+        op.fFlags = (FOF_ALLOWUNDO.0
+            | FOF_NOCONFIRMATION.0
+            | FOF_NOCONFIRMMKDIR.0
+            | FOF_NOERRORUI.0
+            | FOF_SILENT.0) as u16;
+        SHFileOperationW(&mut op) == 0
+    }
+}
+
+/// Supprime un fichier/dossier en le mettant dans la corbeille.
+pub fn recycle_path(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    sh_file_op(FO_DELETE, &[path.to_string()], None)
+}
+
+fn preferred_drop_effect_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(windows::core::w!("Preferred DropEffect")) }
+}
+
+/// Met des fichiers dans le presse-papiers Windows (CF_HDROP), en copie ou en coupe.
+pub fn copy_files_to_clipboard(paths: &[String], cut: bool) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = (|| -> bool {
+            let _ = EmptyClipboard();
+            let list = wide_double(paths);
+            let header = std::mem::size_of::<DROPFILES>();
+            let bytes = header + list.len() * 2;
+            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+                return false;
+            };
+            let ptr = GlobalLock(h);
+            if ptr.is_null() {
+                return false;
+            }
+            let df = ptr as *mut DROPFILES;
+            *df = DROPFILES {
+                pFiles: header as u32,
+                pt: Default::default(),
+                fNC: windows::core::BOOL(0),
+                fWide: windows::core::BOOL(1),
+            };
+            std::ptr::copy_nonoverlapping(
+                list.as_ptr(),
+                (ptr as *mut u8).add(header) as *mut u16,
+                list.len(),
+            );
+            let _ = GlobalUnlock(h);
+            if SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(h.0))).is_err() {
+                return false;
+            }
+            let fmt = preferred_drop_effect_format();
+            if fmt != 0 {
+                if let Ok(eh) = GlobalAlloc(GMEM_MOVEABLE, 4) {
+                    let ep = GlobalLock(eh);
+                    if !ep.is_null() {
+                        *(ep as *mut u32) = if cut { 2 } else { 1 };
+                        let _ = GlobalUnlock(eh);
+                        let _ = SetClipboardData(fmt, Some(HANDLE(eh.0)));
+                    }
+                }
+            }
+            true
+        })();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+/// Vrai si le presse-papiers contient au moins un fichier (CF_HDROP).
+pub fn clipboard_has_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
+}
+
+fn read_clipboard_files() -> (Vec<String>, bool) {
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return (Vec::new(), false);
+        }
+        let mut paths = Vec::new();
+        let mut cut = false;
+        if let Ok(handle) = GetClipboardData(CF_HDROP.0 as u32) {
+            let hdrop = HDROP(handle.0);
+            let count = DragQueryFileW(hdrop, u32::MAX, None);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, None) as usize;
+                if len == 0 {
+                    continue;
+                }
+                let mut buf = vec![0u16; len + 1];
+                let got = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
+                if got > 0 {
+                    paths.push(String::from_utf16_lossy(&buf[..got]));
+                }
+            }
+        }
+        let fmt = preferred_drop_effect_format();
+        if fmt != 0 {
+            if let Ok(eh) = GetClipboardData(fmt) {
+                let ep = GlobalLock(windows::Win32::Foundation::HGLOBAL(eh.0));
+                if !ep.is_null() {
+                    let effect = *(ep as *const u32);
+                    cut = effect & 2 != 0;
+                    let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(eh.0));
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        (paths, cut)
+    }
+}
+
+/// Colle les fichiers du presse-papiers dans `target_dir` (copie ou déplacement).
+pub fn paste_files_into(target_dir: &str) -> bool {
+    let (paths, cut) = read_clipboard_files();
+    if paths.is_empty() || target_dir.is_empty() {
+        return false;
+    }
+    let ok = sh_file_op(if cut { FO_MOVE } else { FO_COPY }, &paths, Some(target_dir));
+    if ok && cut && clipboard_has_files() {
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                let _ = EmptyClipboard();
+                let _ = CloseClipboard();
+            }
+        }
+    }
+    ok
 }
 
 pub fn set_autostart(enable: bool) -> Result<(), String> {
