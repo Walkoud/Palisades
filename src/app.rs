@@ -228,6 +228,9 @@ struct PalisadesApp {
     /// proposée se recalcule depuis cette origine pour que l'aimant ne décale
     /// jamais le container par rapport au curseur.
     drag_origin: Option<(f32, f32, Pos2)>,
+    /// Index du container curtain en cours de drag (affiché en bande fermée
+    /// pendant le déplacement, puis ré-ancré au bord le plus proche au relâchement).
+    curtain_drag: Option<usize>,
     /// Auto-backup config (5 min) + export/import config JSON.
     last_backup: Instant,
     config_io_path: String,
@@ -786,6 +789,7 @@ impl PalisadesApp {
             drag_last: None,
             snap_guides: None,
             drag_origin: None,
+            curtain_drag: None,
             last_backup: Instant::now(),
             config_io_path,
             config_io_msg: String::new(),
@@ -3105,7 +3109,7 @@ impl PalisadesApp {
         let primary_down = ctx.input(|i| i.pointer.primary_down());
         let curtain_ids: Vec<(usize, String)> = self.config.containers.iter().enumerate().filter(|(_, c)| c.is_curtain_mode && !c.is_curtain_pinned).map(|(i, c)| (i, c.id.clone())).collect();
         for (ci, id) in curtain_ids {
-            if primary_down && was_dragging == Some(ci) {
+            if self.curtain_drag == Some(ci) || (primary_down && was_dragging == Some(ci)) {
                 continue;
             }
             let c = self.config.containers.iter().find(|c| c.id == id).unwrap().clone();
@@ -3165,10 +3169,17 @@ impl PalisadesApp {
                 continue;
             }
             let curtain_open = self.open_curtains.contains(&c.id);
+            let curtain_side = if c.is_curtain_mode {
+                overlay::curtain_side(&c.curtain_direction)
+            } else {
+                ""
+            };
+            let is_side_curtain = curtain_side == "left" || curtain_side == "right";
+            let curtain_dragging_now = self.curtain_drag == Some(idx);
             let closed_rect = overlay::container_rect(&c, false, sw, sh);
             let open_rect = overlay::container_rect(&c, true, sw, sh);
             let anim_t = if c.is_curtain_mode && !c.is_curtain_pinned {
-                ctx.animate_bool_with_time(Id::new(("curtain_anim", idx)), curtain_open, (c.animation_speed_ms.max(50.0) / 1000.0) as f32)
+                ctx.animate_bool_with_time(Id::new(("curtain_anim", idx)), curtain_open || curtain_dragging_now, (c.animation_speed_ms.max(50.0) / 1000.0) as f32)
             } else {
                 1.0
             };
@@ -3187,7 +3198,16 @@ impl PalisadesApp {
                     Instant::now(),
                 )
             };
-            let (rx, ry, rw, rh) = if c.is_curtain_mode {
+            let (rx, ry, rw, rh) = if is_side_curtain && curtain_dragging_now {
+                // Pendant le drag d'un curtain latéral, on déplace la bande fermée
+                // librement sur l'écran (ré-ancrage au bord le plus proche au relâchement).
+                (
+                    c.x,
+                    c.y,
+                    overlay::CURTAIN_STRIP,
+                    c.height.max(150.0).min(sh),
+                )
+            } else if c.is_curtain_mode {
                 (
                     closed_rect.0 + (open_rect.0 - closed_rect.0) * anim_t,
                     closed_rect.1 + (open_rect.1 - closed_rect.1) * anim_t,
@@ -3205,7 +3225,7 @@ impl PalisadesApp {
             };
             // Pendant un repli, is_expanded est déjà false : on continue d'afficher le
             // contenu tant que le clip se referme.
-            let content_expanded = c.is_expanded || animating;
+            let content_expanded = if is_side_curtain { true } else { c.is_expanded || animating };
             let curtain_animating =
                 c.is_curtain_mode && !c.is_curtain_pinned && anim_t > 0.001 && anim_t < 0.999;
             if animating || curtain_animating {
@@ -3255,8 +3275,9 @@ impl PalisadesApp {
             let title_c = theme::parse_color(&c.title_color, alpha.max(0.45));
             let labels_c = theme::parse_color(&c.labels_color, alpha.max(0.45));
             let gradient_end = c.gradient_end_color.as_ref().map(|g| theme::parse_color(g, alpha));
-            // Onglet curtain fermé (survol = ouverture, clic = ouvrir, glisser = déplacer le long du bord)
-            if c.is_curtain_mode && !c.is_curtain_pinned && anim_t < 0.05 && !curtain_open {
+            // Onglet curtain fermé pour les curtains horizontaux (haut/bas).
+            // Les curtains latéraux (gauche/droite) utilisent le layout dédié plus bas.
+            if c.is_curtain_mode && !is_side_curtain && !c.is_curtain_pinned && anim_t < 0.05 && !curtain_open {
                 let mut clicked_open = false;
                 let mut tab_drag = Vec2::ZERO;
                 let mut tab_dragging = false;
@@ -3269,15 +3290,12 @@ impl PalisadesApp {
                         let painter = ui.painter().clone();
                         painter.rect_filled(rect, CornerRadius::same(10), header_c);
                         let center_x = rect.center().x;
-                        let dir_lower = c.curtain_direction.to_lowercase();
-                        let (arrow, horizontal) = if dir_lower.contains("right") {
-                            ("‹", false)
-                        } else if dir_lower.contains("top") {
-                            ("⌄", true)
-                        } else if dir_lower.contains("bottom") {
-                            ("⌃", true)
-                        } else {
-                            ("›", false)
+                        let side = overlay::curtain_side(&c.curtain_direction);
+                        let (arrow, horizontal) = match side {
+                            "bottom" => ("⌃", true),
+                            "top" => ("⌄", true),
+                            "right" => ("‹", false),
+                            _ => ("›", false),
                         };
                         if horizontal {
                             painter.text(rect.center(), Align2::CENTER_CENTER, format!("{} {}", arrow, truncate_name(&c.name, 14)), FontId::proportional(13.0), title_c);
@@ -3302,8 +3320,7 @@ impl PalisadesApp {
                         }
                     });
                 if tab_dragging && !c.is_locked {
-                    let dir = c.curtain_direction.to_lowercase();
-                    if dir.contains("right") || dir.contains("left") {
+                    if is_side_curtain {
                         self.config.containers[idx].y = (c.y + tab_drag.y).clamp(0.0, (sh - rh).max(0.0));
                     } else {
                         self.config.containers[idx].x = (c.x + tab_drag.x).clamp(0.0, (sw - rw).max(0.0));
@@ -3398,6 +3415,33 @@ impl PalisadesApp {
             let mut edit_buf = self.editing_title.as_ref().and_then(|(i, s)| if *i == idx { Some(s.clone()) } else { None }).unwrap_or_else(|| c.name.clone());
             let icons = &mut self.icons;
             let mut drag_active = false;
+            let mut click_strip_open = false;
+            // Curtain latéral : bande verticale 34 px côté écran + zone de contenu
+            // à côté (comme CurtainLayoutRoot du XAML). La zone de contenu a une
+            // largeur nulle quand le curtain est fermé.
+            let (strip_rect, layout_rect) = if is_side_curtain {
+                let swidth = 34.0f32.min(fw);
+                let sr = if curtain_side == "left" {
+                    Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(swidth, fh))
+                } else {
+                    Rect::from_min_size(Pos2::new(fx + fw - swidth, fy), Vec2::new(swidth, fh))
+                };
+                let lr = if curtain_side == "left" {
+                    Rect::from_min_max(Pos2::new(fx + swidth, fy), Pos2::new(fx + fw, fy + fh))
+                } else {
+                    Rect::from_min_max(Pos2::new(fx, fy), Pos2::new(fx + fw - swidth, fy + fh))
+                };
+                (sr, lr)
+            } else {
+                (Rect::NOTHING, frame)
+            };
+            let lw = layout_rect.width().max(0.0);
+            let lh = layout_rect.height().max(0.0);
+            let ctrl_bar_rect = if is_side_curtain {
+                Rect::from_min_size(layout_rect.min, Vec2::new(lw, 34.0f32.min(lh)))
+            } else {
+                Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
+            };
             egui::Area::new(Id::new(("container", idx)))
                 .fixed_pos(Pos2::new(rx, ry))
                 // Ne jamais ramener un container d'un autre ecran dans le viewport.
@@ -3411,14 +3455,30 @@ impl PalisadesApp {
                     // jamais vrai (clic droit cassé sur les containers et widgets).
                     let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::click_and_drag());
                     let header_drag_zone = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
-                    let drag_in_zone = !c.is_curtain_mode
-                        || ctx
-                            .input(|i| i.pointer.press_origin())
-                            .map(|p| header_drag_zone.contains(p))
-                            .unwrap_or(true);
+                    let drag_in_zone = if !c.is_curtain_mode {
+                        true
+                    } else {
+                        ctx.input(|i| i.pointer.press_origin())
+                            .map(|p| {
+                                if is_side_curtain {
+                                    strip_rect.contains(p)
+                                        || (lw > 12.0 && ctrl_bar_rect.contains(p))
+                                } else {
+                                    header_drag_zone.contains(p)
+                                }
+                            })
+                            .unwrap_or(true)
+                    };
                     if drag_resp.dragged() && drag_in_zone {
                         drag_active = true;
                         pos_delta += drag_resp.drag_delta();
+                    }
+                    if is_side_curtain && drag_resp.clicked() {
+                        if let Some(pp) = drag_resp.interact_pointer_pos() {
+                            if strip_rect.contains(pp) && !c.is_curtain_pinned {
+                                click_strip_open = true;
+                            }
+                        }
                     }
                     if drag_resp.clicked_by(egui::PointerButton::Secondary) {
                         if let Some(p) = drag_resp.interact_pointer_pos() {
@@ -3435,8 +3495,58 @@ impl PalisadesApp {
                             painter.rect_filled(frame, CornerRadius::same(radius_u8), body_c);
                         }
                     }
-                    if c.show_title {
-                        let header_rect = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
+                    // Curtain latéral : bande (titre vertical) dessinée côté écran.
+                    if is_side_curtain {
+                        let strip_round = if fw <= 35.0 {
+                            CornerRadius::same(radius_u8)
+                        } else if curtain_side == "left" {
+                            CornerRadius { nw: radius_u8, ne: 0, sw: radius_u8, se: 0 }
+                        } else {
+                            CornerRadius { nw: 0, ne: radius_u8, sw: 0, se: radius_u8 }
+                        };
+                        painter.rect_filled(strip_rect, strip_round, header_c);
+                        let mode = c.curtain_header_mode.to_lowercase();
+                        if mode != "hidden" && strip_rect.width() > 4.0 && strip_rect.height() > 12.0 {
+                            let tsize = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
+                            let tfont = FontId::new(tsize.clamp(9.0, 20.0), egui::FontFamily::Name("semibold".into()));
+                            if mode == "stacked" {
+                                let step = (tsize * 1.12).max(10.0);
+                                let max_chars = ((strip_rect.height() - 8.0) / step).max(1.0) as usize;
+                                let chars: Vec<char> = c.name.chars().take(max_chars).collect();
+                                let start_y = strip_rect.center().y - (chars.len() as f32 - 1.0) * step * 0.5;
+                                for (i, ch) in chars.iter().enumerate() {
+                                    painter.text(
+                                        Pos2::new(strip_rect.center().x, start_y + i as f32 * step),
+                                        Align2::CENTER_CENTER,
+                                        ch.to_string(),
+                                        tfont.clone(),
+                                        title_c,
+                                    );
+                                }
+                            } else {
+                                // LayoutTransform RotateTransform -90 (gauche) / +90 (droite) :
+                                // le titre est penché à 90° selon le côté de l'écran.
+                                let txt = dashboard::truncate_to_width(ui, &c.name, tfont.clone(), (strip_rect.height() - 12.0).max(12.0));
+                                let galley = painter.layout_no_wrap(txt, tfont, title_c);
+                                let angle = if curtain_side == "left" {
+                                    -std::f32::consts::FRAC_PI_2
+                                } else {
+                                    std::f32::consts::FRAC_PI_2
+                                };
+                                let rv = egui::emath::Rot2::from_angle(angle) * galley.rect.center().to_vec2();
+                                let pos = strip_rect.center() - rv;
+                                painter.add(egui::Shape::Text(
+                                    egui::epaint::TextShape::new(pos, galley, title_c).with_angle(angle),
+                                ));
+                            }
+                        }
+                    }
+                    if (c.show_title || is_side_curtain) && (!is_side_curtain || lw > 12.0) {
+                        let header_rect = if is_side_curtain {
+                            ctrl_bar_rect
+                        } else {
+                            Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
+                        };
                         let top_rounding = CornerRadius { nw: radius_u8, ne: radius_u8, sw: 0, se: 0 };
                         match (c.header_gradient_enabled, gradient_end) {
                             (true, Some(end_c)) => {
@@ -3460,17 +3570,24 @@ impl PalisadesApp {
                         }
                     }
                     if c.show_border {
-                        let ba = 37.0 + (69.0 - 37.0) * hover_t;
-                        let bc = Color32::from_rgba_unmultiplied(255, 255, 255, (ba * alpha) as u8);
+                        let base_bc = theme::parse_color(
+                            if c.border_color.is_empty() { "#25FFFFFF" } else { &c.border_color },
+                            alpha,
+                        );
+                        let hover_bc = Color32::from_rgba_unmultiplied(255, 255, 255, (0x45 as f32 * alpha) as u8);
+                        let bc = theme::lerp_color(base_bc, hover_bc, hover_t);
                         painter.rect(frame, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
                     }
-                    egui::Frame::new()
-                        .fill(Color32::TRANSPARENT)
-                        .corner_radius(CornerRadius::same(radius_u8))
-                        .inner_margin(egui::Margin::same(7))
-                        .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(fw, layout_fh));
-                            if c.show_title {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(layout_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(full_rect.intersect(ui.clip_rect()));
+                            ui.set_width(lw);
+                            ui.set_min_height(lh.max(layout_fh.min(lh.max(1.0))));
+                            if !is_side_curtain || (lw > 12.0 && lh > 16.0) {
+                            if c.show_title || is_side_curtain {
                                 // XAML : les boutons du header (hamburger/recherche/lock/chevron)
                                 // sont invisibles (opacity 0, non cliquables) tant que le
                                 // container n'est pas survolé, sauf en AutoHide/Curtain.
@@ -3522,7 +3639,11 @@ impl PalisadesApp {
                                     if header_controls && search_resp.clicked() {
                                         search_toggle = true;
                                     }
-                                    let title_w = (fw - 134.0).max(50.0);
+                                    // Largeur du titre calculée pour pousser le chevron tout
+                                    // à droite (marge droite 2 px comme le XAML), au lieu de
+                                    // laisser un vide à droite occupé visuellement par le grip.
+                                    let right_extra = if c.is_password_locked { 30.0 } else { 0.0 };
+                                    let title_w = (lw - 2.0 - 34.0 - 30.0 - right_extra - 34.0 - 2.0).max(10.0);
                                     let search_active = self.search_open.contains(&c.id);
                                     if search_active {
                                         // Hybride recherche .NET : champ intégré à la place du
@@ -3583,7 +3704,7 @@ impl PalisadesApp {
                                             search_close = true;
                                         }
                                         let _ = pill_resp;
-                                    } else if editing_this {
+                                    } else if editing_this && !is_side_curtain {
                                         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                         let out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
                                         if out.lost_focus() {
@@ -3591,21 +3712,23 @@ impl PalisadesApp {
                                         }
                                     } else {
                                         let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
-                                        let align_center = Pos2::new(title_rect.center().x, title_rect.center().y);
-                                        // WPF : FontSize = TitleFontSize tel quel (14.7 chez l'utilisateur).
-                                        let font_size = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
-                                        let display_title = if c.show_counter {
-                                            format!("{} ({})", truncate_name(&c.name, 26), display_items.len())
-                                        } else {
-                                            truncate_name(&c.name, 30)
-                                        };
-                                        ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
-                                        if title_resp.double_clicked() {
-                                            edit_start = true;
-                                        }
-                                        if title_resp.clicked_by(egui::PointerButton::Secondary) {
-                                            if let Some(p) = title_resp.interact_pointer_pos() {
-                                                ctx_menu_open = Some(p);
+                                        if !is_side_curtain {
+                                            let align_center = Pos2::new(title_rect.center().x, title_rect.center().y);
+                                            // WPF : FontSize = TitleFontSize tel quel (14.7 chez l'utilisateur).
+                                            let font_size = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
+                                            let display_title = if c.show_counter {
+                                                format!("{} ({})", truncate_name(&c.name, 26), display_items.len())
+                                            } else {
+                                                truncate_name(&c.name, 30)
+                                            };
+                                            ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
+                                            if title_resp.double_clicked() {
+                                                edit_start = true;
+                                            }
+                                            if title_resp.clicked_by(egui::PointerButton::Secondary) {
+                                                if let Some(p) = title_resp.interact_pointer_pos() {
+                                                    ctx_menu_open = Some(p);
+                                                }
                                             }
                                         }
                                     }
@@ -3622,11 +3745,30 @@ impl PalisadesApp {
                                     let (chev_rect, chev_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
                                     if controls_t > 0.01 {
                                         let p = ui.painter();
-                                        let cx = chev_rect.center().x;
-                                        let cy = chev_rect.center().y;
-                                        let (dy1, dy2) = if c.is_expanded { (-2.0, 2.5) } else { (2.0, -2.5) };
-                                        p.line_segment([Pos2::new(cx - 5.0, cy + dy1), Pos2::new(cx, cy + dy2)], Stroke::new(1.5, ctrl_c));
-                                        p.line_segment([Pos2::new(cx, cy + dy2), Pos2::new(cx + 5.0, cy + dy1)], Stroke::new(1.5, ctrl_c));
+                                        let ctr = chev_rect.center();
+                                        let open_now = curtain_open || c.is_curtain_pinned;
+                                        // ChevronAngle du ViewModel .NET : -90/+90 pour les
+                                        // curtains latéraux, 0/180 sinon.
+                                        let deg: f32 = if is_side_curtain {
+                                            if curtain_side == "left" {
+                                                if open_now { 90.0 } else { -90.0 }
+                                            } else if open_now { -90.0 } else { 90.0 }
+                                        } else if c.is_curtain_mode {
+                                            if open_now { 0.0 } else { 180.0 }
+                                        } else if c.is_expanded {
+                                            0.0
+                                        } else {
+                                            180.0
+                                        };
+                                        let a = deg.to_radians();
+                                        let rot = |x: f32, y: f32| -> Pos2 {
+                                            Pos2::new(
+                                                ctr.x + x * a.cos() - y * a.sin(),
+                                                ctr.y + x * a.sin() + y * a.cos(),
+                                            )
+                                        };
+                                        p.line_segment([rot(-5.0, -2.5), rot(0.0, 2.5)], Stroke::new(1.5, ctrl_c));
+                                        p.line_segment([rot(0.0, 2.5), rot(5.0, -2.5)], Stroke::new(1.5, ctrl_c));
                                     }
                                     if header_controls && chev_resp.clicked() {
                                         collapse_toggle = true;
@@ -3651,15 +3793,15 @@ impl PalisadesApp {
                                 });
                             } else if content_expanded {
                                 let icon_sz = (if c.is_curtain_mode { c.curtain_shortcut_icon_size } else { c.shortcut_icon_size }).clamp(20.0, 72.0);
-                                let avail_h = (layout_fh - 48.0).max(60.0);
+                                let avail_h = (lh - 44.0).max(30.0);
                                 if c.view_mode == "Details" {
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cdetails", idx))
                                         .max_height(avail_h)
-                                        .max_width(rw - 8.0)
+                                        .max_width((lw - 8.0).max(40.0))
                                         .show(ui, |ui| {
                                             for (di, item) in display_items.iter().enumerate() {
-                                                let row_w = (rw - 18.0).max(80.0);
+                                                let row_w = (lw - 14.0).max(80.0);
                                                 let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 28.0), Sense::click());
                                                 let p = ui.painter().clone();
                                                 let sel = self.selected_item == Some((idx, if portal_mode { di } else { item_idx_in_original(&c, di) }));
@@ -3696,10 +3838,10 @@ impl PalisadesApp {
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cscroll", idx))
                                         .max_height(avail_h)
-                                        .max_width(rw - 8.0)
+                                        .max_width((lw - 8.0).max(40.0))
                                         .show(ui, |ui| {
                                             let cell_w = icon_sz + 16.0;
-                                            let cols = (((fw - 8.0) / cell_w) as i32).max(1) as usize;
+                                            let cols = (((lw - 8.0) / cell_w) as i32).max(1) as usize;
                                             let mut offset = 0usize;
                                             for row in display_items.chunks(cols) {
                                                 ui.horizontal(|ui| {
@@ -3722,7 +3864,7 @@ impl PalisadesApp {
                                         });
                                 }
                             }
-                            if c.show_resize_handle && !c.is_locked {
+                            if c.show_resize_handle && !c.is_locked && !is_side_curtain {
                                 let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
                                 let p = ui.painter().clone();
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
@@ -3732,10 +3874,15 @@ impl PalisadesApp {
                                     size_delta += r.drag_delta();
                                 }
                             }
+                            }
                         });
                 });
             if lock_pw != lock_pw_initial {
                 self.lock_inputs.insert(c.id.clone(), lock_pw);
+            }
+            if click_strip_open {
+                self.open_curtains.insert(c.id.clone());
+                ctx.request_repaint();
             }
             // Menu hamburger ouvert via bouton menu : hm_action RenameTitle est un marqueur, on ouvre le menu
             let open_hamburger = hamburger_clicked;
@@ -3750,17 +3897,23 @@ impl PalisadesApp {
             let continuing_drag = self.drag_origin.is_some() && pointer_down && was_dragging == Some(idx);
             if (pos_delta != Vec2::ZERO || continuing_drag || (c.is_curtain_mode && drag_active)) && !c.is_locked {
                 if c.is_curtain_mode {
-                    // Panneau curtain ouvert : glisser le long de son bord (axe de la
-                    // direction), sans aimant ni collision.
-                    let dir = c.curtain_direction.to_lowercase();
-                    if dir.contains("right") || dir.contains("left") {
-                        self.config.containers[idx].y = (c.y + pos_delta.y).clamp(0.0, (sh - rh).max(0.0));
-                    } else {
-                        self.config.containers[idx].x = (c.x + pos_delta.x).clamp(0.0, (sw - rw).max(0.0));
+                    // Drag libre comme le .NET : on déplace la bande sur les deux axes,
+                    // puis au relâchement (post-boucle) on ré-ancre au bord le plus proche.
+                    let ptr_now = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+                    if self.drag_origin.is_none() {
+                        let start_ptr = ctx
+                            .input(|i| i.pointer.press_origin())
+                            .unwrap_or(ptr_now - pos_delta);
+                        self.drag_origin = Some((c.x, c.y, start_ptr));
                     }
+                    let (ox, oy, op) = self.drag_origin.unwrap();
+                    let strip_w = if is_side_curtain { overlay::CURTAIN_STRIP } else { rw };
+                    let strip_h = if is_side_curtain { c.height.max(150.0).min(sh) } else { rh };
+                    self.config.containers[idx].x = (ox + (ptr_now.x - op.x)).clamp(0.0, (sw - strip_w).max(0.0));
+                    self.config.containers[idx].y = (oy + (ptr_now.y - op.y)).clamp(0.0, (sh - strip_h).max(0.0));
+                    self.curtain_drag = Some(idx);
                     self.dragging = true;
                     self.drag_idx = Some(idx);
-                    self.open_curtains.remove(&c.id);
                     self.mark_dirty();
                     // Pas de snap/collision pour les curtains.
                 } else {
@@ -4177,7 +4330,82 @@ impl PalisadesApp {
         if let (Some(idx), None) = (was_dragging, self.drag_idx) {
             if idx < self.config.containers.len() {
                 let c = self.config.containers[idx].clone();
-                if !c.is_locked && !c.is_curtain_mode {
+                if c.is_curtain_mode {
+                    // Relâchement d'un curtain : Alt = sortir du mode curtain sur place,
+                    // sinon ré-ancrage au bord le plus proche (gauche/droite/bas) comme
+                    // DockCurtainToScreenEdge du .NET.
+                    let alt = ctx.input(|i| i.modifiers.alt);
+                    if alt {
+                        self.config.containers[idx].is_curtain_mode = false;
+                        self.config.containers[idx].is_curtain_pinned = false;
+                        let cc = &mut self.config.containers[idx];
+                        cc.x = cc.x.clamp(40.0 - cc.width, (sw - 40.0).max(40.0 - cc.width));
+                        cc.y = cc.y.clamp(40.0 - cc.height, (sh - 40.0).max(40.0 - cc.height));
+                        self.open_curtains.remove(&c.id);
+                    } else {
+                        let side = overlay::curtain_side(&c.curtain_direction);
+                        let strip_h = c.height.max(150.0).min(sh);
+                        let (cx, cy) = if c.is_curtain_mode && self.curtain_drag.is_some() {
+                            // Position libre du drag (bande de 48 px).
+                            let dir_before = side;
+                            let sx = if dir_before == "bottom" || dir_before == "top" { c.width.max(200.0).min(sw) } else { overlay::CURTAIN_STRIP };
+                            (c.x + sx * 0.5, c.y + strip_h * 0.5)
+                        } else {
+                            let r = overlay::container_rect(&c, true, sw, sh);
+                            (r.0 + r.2 * 0.5, r.1 + r.3 * 0.5)
+                        };
+                        let d_left = cx.abs();
+                        let d_right = (sw - cx).abs();
+                        let d_bottom = (sh - cy).abs();
+                        let mut best = "bottom";
+                        let mut min_d = d_bottom;
+                        if d_left < min_d {
+                            min_d = d_left;
+                            best = "left";
+                        }
+                        if d_right < min_d {
+                            best = "right";
+                        }
+                        let dir = match best {
+                            "left" => "LeftToRight",
+                            "right" => "RightToLeft",
+                            _ => "BottomToTop",
+                        };
+                        let cc = &mut self.config.containers[idx];
+                        cc.curtain_direction = dir.to_string();
+                        match best {
+                            "left" => {
+                                cc.x = 0.0;
+                                let h = cc.height.max(150.0).min(sh);
+                                cc.y = cc.y.clamp(0.0, (sh - h).max(0.0));
+                            }
+                            "right" => {
+                                cc.x = (sw - overlay::CURTAIN_STRIP).max(0.0);
+                                let h = cc.height.max(150.0).min(sh);
+                                cc.y = cc.y.clamp(0.0, (sh - h).max(0.0));
+                            }
+                            _ => {
+                                cc.width = cc.width.max(200.0).min(sw);
+                                if cc.curtain_open_height < 100.0 {
+                                    cc.curtain_open_height = 300.0;
+                                }
+                                cc.x = cc.x.clamp(0.0, (sw - cc.width).max(0.0));
+                                let ch = cc.collapsed_height.max(52.0).min(sh);
+                                cc.y = (sh - ch).max(0.0);
+                            }
+                        }
+                        let c2 = self.config.containers[idx].clone();
+                        let open_r = overlay::container_rect(&c2, true, sw, sh);
+                        let ptr = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(Pos2::ZERO);
+                        if overlay::point_in_rect(ptr.x, ptr.y, open_r) {
+                            self.open_curtains.insert(c2.id.clone());
+                        } else if !c2.is_curtain_pinned {
+                            self.open_curtains.remove(&c2.id);
+                        }
+                        self.sync_screen_profile(idx);
+                    }
+                    self.mark_dirty();
+                } else if !c.is_locked {
                     let others: Vec<(f32, f32, f32, f32)> = self
                         .config
                         .containers
@@ -4198,6 +4426,7 @@ impl PalisadesApp {
             }
             self.snap_guides = None;
             self.drag_origin = None;
+            self.curtain_drag = None;
         }
         self.drag_last = self.drag_idx;
         // Guides d'aimantation (snap) pendant le drag d'un container.
@@ -5942,7 +6171,8 @@ mod tests {
         assert!(!app.config.containers[0].filter_enabled);
         // Chevron : replie + AutoHide, puis 2e clic rouvre et désactive AutoHide.
         let fw: f32 = 320.0 - 14.0;
-        let title_w = (fw - 134.0f32).max(50.0);
+        // Chevron tout à droite (marge droite 2 px).
+        let title_w = (fw - 2.0 - 34.0 - 30.0 - 34.0 - 2.0).max(10.0);
         let chev_pos = Pos2::new(
             100.0 + 7.0 + 2.0 + 34.0 + 30.0 + title_w + 17.0,
             100.0 + 7.0 + 15.0,
@@ -5992,6 +6222,63 @@ mod tests {
             (app.config.containers[0].y - 190.0).abs() < 3.0,
             "curtain déplacé le long de son bord : y={}",
             app.config.containers[0].y
+        );
+    }
+
+    #[test]
+    fn curtain_side_layout_vertical_title_chevron_and_open_click_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "Side".into();
+            c.x = 1280.0 - 48.0;
+            c.y = 100.0;
+            c.width = 48.0;
+            c.height = 300.0;
+            c.is_curtain_mode = true;
+            c.is_curtain_pinned = true;
+            c.curtain_direction = "RightToLeft".into();
+            c.curtain_open_width = 300.0;
+            c.show_title = true;
+            c.auto_hide = false;
+            c.is_expanded = true;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let mut rotated = false;
+        for cs in &out.shapes {
+            if let egui::Shape::Text(t) = &cs.shape {
+                if (t.angle.abs() - std::f32::consts::FRAC_PI_2).abs() < 0.01
+                    && t.galley.text().contains("Side")
+                {
+                    rotated = true;
+                }
+            }
+        }
+        assert!(rotated, "titre curtain latéral tourné à 90°");
+        // Chevron tout à droite de la barre de contrôle du contenu.
+        let chev_pos = Pos2::new(
+            1280.0 - 7.0 - 34.0 - 2.0 - 17.0,
+            100.0 + 7.0 + 15.0,
+        );
+        click_overlay(&ctx, &mut app, size, chev_pos);
+        assert!(
+            !app.config.containers[0].is_curtain_pinned,
+            "clic chevron désépingle le curtain"
+        );
+        // Curtain fermé non épinglé : un clic sur la bande l'ouvre.
+        app.config.containers[0].is_curtain_pinned = false;
+        app.open_curtains.clear();
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        click_overlay(&ctx, &mut app, size, Pos2::new(1280.0 - 24.0, 150.0));
+        assert!(
+            app.open_curtains.contains(&app.config.containers[0].id),
+            "clic sur la bande ouvre le curtain"
         );
     }
 

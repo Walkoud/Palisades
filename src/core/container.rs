@@ -154,6 +154,8 @@ pub struct Container {
     pub open_on_double_click: bool,
     #[serde(default)]
     pub show_border: bool,
+    #[serde(default = "d_border")]
+    pub border_color: String,
     #[serde(default)]
     pub rounded_corners: bool,
     #[serde(default)]
@@ -268,6 +270,7 @@ fn dall() -> String { "All".to_string() }
 fn d_header() -> String { "#FF202020".to_string() }
 fn d_body() -> String { "#FF181818".to_string() }
 fn d_white() -> String { "#FFFFFFFF".to_string() }
+fn d_border() -> String { "#25FFFFFF".to_string() }
 fn d12() -> f32 { 12.0 }
 fn d52() -> f32 { 52.0 }
 fn d36() -> f32 { 36.0 }
@@ -303,7 +306,7 @@ impl Default for Container {
             header_gradient_enabled: true, body_gradient_enabled: true,
             corner_radius: 12.0, body_opacity: 100.0, is_expanded: true,
             collapsed_height: 52.0, sort_order: 0, is_visible: true,
-            open_on_double_click: true, show_border: false, rounded_corners: true,
+            open_on_double_click: true, show_border: false, border_color: d_border(), rounded_corners: true,
             show_counter: false, shortcut_icon_size: 36.0, header_icon_size: 9.0,
             two_line_shortcuts: false, show_shortcut_arrow: true,
             show_resize_handle: false, show_recycle_bin: true,

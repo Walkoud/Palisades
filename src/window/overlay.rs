@@ -1,35 +1,64 @@
 use crate::core::container::Container;
 use std::collections::HashSet;
 
-pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h: f32) -> (f32, f32, f32, f32) {
-    if c.is_curtain_mode && !c.is_curtain_pinned {
-        let dir = c.curtain_direction.to_lowercase();
-        if !curtain_open {
-            return if dir.contains("right") {
-                (screen_w - 48.0, c.y, 48.0, c.height)
-            } else if dir.contains("top") {
-                (c.x, 0.0, c.width, 48.0)
-            } else if dir.contains("bottom") {
-                (c.x, screen_h - 48.0, c.width, 48.0)
+/// Côté d'ancrage d'un conteneur curtain :
+/// "left" (LeftToRight, bande à gauche), "right" (RightToLeft),
+/// "bottom" (BottomToTop), "top" (TopToBottom).
+pub fn curtain_side(dir: &str) -> &'static str {
+    match dir.to_lowercase().as_str() {
+        "lefttoright" => "left",
+        "righttoleft" => "right",
+        "bottomtotop" => "bottom",
+        "toptobottom" => "top",
+        _ => {
+            let d = dir.to_lowercase();
+            if d.contains("bottom") {
+                "bottom"
+            } else if d.contains("top") {
+                "top"
+            } else if d.contains("right") && !d.contains("left") {
+                "right"
             } else {
-                (0.0, c.y, 48.0, c.height)
-            };
+                "left"
+            }
         }
-        // Un hôte 1x1 (overlay en viewport dédié) ou une taille pas encore connue peut
-        // donner un écran plus petit que le minimum du clamp : on borne le max.
+    }
+}
+
+/// Épaisseur du viewport fermé d'un curtain (bande 34 px + marges 7 px).
+pub const CURTAIN_STRIP: f32 = 48.0;
+
+pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h: f32) -> (f32, f32, f32, f32) {
+    if c.is_curtain_mode {
         let sw = screen_w.max(1.0);
         let sh = screen_h.max(1.0);
-        let w = c.curtain_open_width.clamp(150.0f32.min(sw), sw);
-        let h = c.curtain_open_height.max(c.height).min(sh);
-        return if dir.contains("right") {
-            (sw - w, c.y.min(sh - h), w, h)
-        } else if dir.contains("top") {
-            (c.x, 0.0, c.width.max(w), h.clamp(48.0f32.min(sh), sh))
-        } else if dir.contains("bottom") {
-            (c.x, sh - h, c.width.max(w), h.clamp(48.0f32.min(sh), sh))
-        } else {
-            (0.0, c.y.min(screen_h - h), w, h)
-        };
+        let open = curtain_open || c.is_curtain_pinned;
+        let side = curtain_side(&c.curtain_direction);
+        match side {
+            "left" | "right" => {
+                let h = c.height.max(150.0).min(sh);
+                if !open {
+                    let x = if side == "right" { sw - CURTAIN_STRIP } else { 0.0 };
+                    return (x, c.y.clamp(0.0, (sh - h).max(0.0)), CURTAIN_STRIP, h);
+                }
+                let w = (CURTAIN_STRIP + c.curtain_open_width.max(100.0)).clamp(CURTAIN_STRIP, sw);
+                let x = if side == "right" { sw - w } else { 0.0 };
+                return (x, c.y.clamp(0.0, (sh - h).max(0.0)), w, h);
+            }
+            "bottom" | "top" => {
+                let closed_h = c.collapsed_height.max(52.0).min(sh);
+                let w = c.width.max(200.0).min(sw);
+                let x = c.x.clamp(0.0, (sw - w).max(0.0));
+                if !open {
+                    let y = if side == "bottom" { sh - closed_h } else { 0.0 };
+                    return (x, y, w, closed_h);
+                }
+                let h = (closed_h + c.curtain_open_height.max(100.0)).min(sh);
+                let y = if side == "bottom" { sh - h } else { 0.0 };
+                return (x, y, w, h);
+            }
+            _ => {}
+        }
     }
     let h = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
     (c.x, c.y, c.width, h)

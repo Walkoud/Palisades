@@ -22,6 +22,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Partie 33 — Containers : loupe hybride (3 s d'inactivité), chevron exact, curseurs/onglets curtain déplaçables, clic droit fiabilisé — tests headless verts (34 tests)
 - [x] Partie 34 — Post-it cases cochables + Entrée intelligente, Radio fidèle .NET + recherche/favoris/favicons, Football fidèle .NET (config custom héritée, ESPN multi-ligues, thèmes classic/dark, filtres, clics), icônes `.lnk` d'origine, Dynamic Island extérieur fidèle (pilule + panneau étendu + seek média), colonne droite dashboard 340 px — 37 tests headless verts
 - [x] Partie 35 — Fix icônes `.lnk` (PrivateExtractIconsW plein format), glyphes Segoe UI Symbol (fin des carrés tofu), ligne blanche Island/barre supprimée (région 1 px) — 37 tests verts
+- [x] Partie 36 — Curtains fidèles .NET (bande verticale + titre tourné 90° selon le côté, barre contrôle chevron extrême droite, clic bande ouvre, drag libre + ré-ancrage au bord le plus proche/Alt) + picker de couleurs visuel egui et `border_color` par conteneur — 38 tests headless verts
 
 ### À faire (ordre indicatif)
 - [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)

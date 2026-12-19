@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Curtains fidèles .NET (titre vertical, drag/ré-ancrage, chevron) + picker de couleurs (2026-12-19)
+- **Curtains latéraux (`LeftToRight`/`RightToLeft`)** : layout `CurtainLayoutRoot` du XAML — bande verticale 34 px côté écran + zone de contenu à côté ; le viewport ouvert fait `48 + CurtainOpenWidth` et reste ancré au bord pendant l'animation ; le mode épinglé (`Curtain pinned`) reste en layout curtain au lieu du layout horizontal.
+- **Titre vertical** : titre penché à 90° selon le côté (`-90°` bande gauche, `+90°` bande droite) via `TextShape::with_angle` (remplace les lettres empilées) ; mode `Vertical`/`Stacked`/`Hidden` réglable dans le dashboard.
+- **Chevron / barre de contrôle** : la barre du haut du contenu du curtain a hamburger + recherche à gauche et le chevron tout à droite (marge 2 px), sans poignée de resize ; chevron rotaté selon le côté/état (`ChevronAngle` .NET). Plus de zone morte : bande et panneau sont dans la même Area, le clic sur la bande ouvre le curtain, le clic chevron épingle/désépingle. Chevron des conteneurs normaux aussi poussé tout à droite (largeur de titre calculée).
+- **Déplacement des curtains** : drag libre sur les deux axes depuis la bande ou la barre de contrôle (bande fermée affichée pendant le drag, plus de fermeture pendant le drag), puis ré-ancrage automatique au bord le plus proche (gauche/droite/bas) au relâchement avec changement de direction ; Alt+relâcher sort du mode curtain sur place.
+- **Picker de couleurs visuel** : le champ hexadécimal du dashboard ouvre maintenant le sélecteur visuel egui (carré SV, teinte, alpha, RVB) en plus des pastilles ; ajout de `border_color` par conteneur (défaut `#25FFFFFF`, utilisé au rendu et éclairci au survol) avec picker dans Customization et Defaults ; couleurs Android panel/backdrop passées aussi par le picker.
+- **Tests** : 38 headless verts, dont `curtain_side_layout_vertical_title_chevron_and_open_click_headless` (titre tourné, chevron extrême droite, clic chevron, clic bande ouvre).
+
 ### Correctifs icônes .lnk, glyphes widgets, ligne blanche Island (2026-12-19)
 - **Icônes raccourcis** : `PrivateExtractIconsW` sur l'`IconLocation` du `.lnk` puis sur l'exe/dll cible (tailles 128→16, variables `%VAR%` étendues) avant le shell — `IShellItemImageFactory` renvoyait pour certains vieux exe (Automatic Mouse and Keyboard) une icône 32 px minuscule centrée dans un canevas 256 transparent.
 - **Glyphes widgets** : ajout de `seguisym.ttf` (Segoe UI Symbol) en secours de la police proportionnelle — ★ ☆ ● ⚽ ⟳ ⏸ ▶ ⏮ ⏭ 🔍 🔊, ☐ ☑ et ⚙/⚡ s'affichent au lieu de carrés « tofu » (Football, Radio, Island, dashboard).

@@ -31,7 +31,7 @@ fn paint_minus(p: &egui::Painter, c: Pos2, w: f32, color: Color32, stroke_w: f32
 }
 
 /// Tronque un texte pour tenir dans `max_w` pixels (ellipse …).
-fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, max_w: f32) -> String {
+pub(super) fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, max_w: f32) -> String {
     if text.is_empty() {
         return String::new();
     }
@@ -472,8 +472,23 @@ fn hex_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
         if !label.is_empty() {
             ui.label(egui::RichText::new(label).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
         }
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(3), theme::parse_color(value, 1.0));
+        // Picker visuel (pastille cliquable : carré SV, teinte, alpha, RVB) en plus
+        // du champ hexadécimal éditable.
+        let mut col = theme::parse_color(value, 1.0);
+        let resp = egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut col,
+            egui::color_picker::Alpha::BlendOrAdditive,
+        );
+        if resp.changed() {
+            let [r, g, b, a] = col.to_srgba_unmultiplied();
+            *value = if a == 255 {
+                format!("#FF{:02X}{:02X}{:02X}", r, g, b)
+            } else {
+                format!("#{:02X}{:02X}{:02X}{:02X}", a, r, g, b)
+            };
+            changed = true;
+        }
         changed |= ui.add(egui::TextEdit::singleline(value).desired_width(110.0)).changed();
     });
     changed
@@ -1468,10 +1483,7 @@ impl PalisadesApp {
                     section_label(ui, "Android Folder Appearance");
                     field_label(ui, "Panel background color");
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Custom");
-                        changed |= arctic_text_edit(ui, &mut c.android_panel_background_color, 110.0, "#F21E3A5F");
-                    });
+                    changed |= hex_field(ui, "Custom", &mut c.android_panel_background_color);
                     changed |= arctic_switch(ui, &mut c.android_panel_gradient_enabled, "Gradient background");
                     changed |= arctic_slider(ui, &mut c.android_panel_gradient_angle, 0.0, 360.0, "Gradient angle");
                     changed |= arctic_slider(ui, &mut c.android_panel_corner_radius, 0.0, 40.0, "Corner radius");
@@ -1479,10 +1491,7 @@ impl PalisadesApp {
                     changed |= arctic_slider(ui, &mut c.android_tile_corner_radius, 0.0, 40.0, "Tile corner radius");
                     changed |= arctic_slider(ui, &mut c.android_animation_duration_ms, 50.0, 800.0, "Animation duration (ms)");
                     field_label(ui, "Backdrop");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Backdrop color");
-                        changed |= arctic_text_edit(ui, &mut c.android_backdrop_color, 110.0, "#CC000000");
-                    });
+                    changed |= hex_field(ui, "Backdrop color", &mut c.android_backdrop_color);
                     changed |= arctic_slider(ui, &mut c.android_backdrop_dim, 0.0, 1.0, "Dim (0-1)");
                 });
             }
@@ -1502,6 +1511,19 @@ impl PalisadesApp {
                         .show_ui(ui, |ui| {
                             for d in ["LeftToRight", "RightToLeft", "TopToBottom", "BottomToTop"] {
                                 changed |= ui.selectable_value(&mut c.curtain_direction, d.to_string(), d).changed();
+                            }
+                        });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Curtain title");
+                    if c.curtain_header_mode.is_empty() {
+                        c.curtain_header_mode = "Vertical".to_string();
+                    }
+                    egui::ComboBox::from_id_salt("cont_curtain_hdr")
+                        .selected_text(c.curtain_header_mode.clone())
+                        .show_ui(ui, |ui| {
+                            for m in ["Vertical", "Stacked", "Hidden"] {
+                                changed |= ui.selectable_value(&mut c.curtain_header_mode, m.to_string(), m).changed();
                             }
                         });
                 });
@@ -1606,6 +1628,10 @@ impl PalisadesApp {
                 changed |= arctic_slider(ui, &mut c.corner_radius, 0.0, 30.0, "Corner radius");
                 changed |= arctic_switch(ui, &mut c.rounded_corners, "Rounded Corners");
                 changed |= arctic_switch(ui, &mut c.show_border, "Show Border");
+                if c.border_color.is_empty() {
+                    c.border_color = "#25FFFFFF".to_string();
+                }
+                changed |= hex_field(ui, "Border Color", &mut c.border_color);
                 changed |= arctic_switch(ui, &mut c.show_title, "Show Title");
                 changed |= arctic_slider(ui, &mut c.title_font_size, 9.0, 20.0, "Title Font Size");
                 changed |= arctic_slider(ui, &mut c.header_icon_size, 6.0, 16.0, "Icon size (header)");
@@ -1798,6 +1824,10 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.two_line_shortcuts, "Two-line shortcut names");
             changed |= arctic_switch(ui, &mut d.rounded_corners, "Rounded Corners");
             changed |= arctic_switch(ui, &mut d.show_border, "Show Border");
+            if d.border_color.is_empty() {
+                d.border_color = "#25FFFFFF".to_string();
+            }
+            changed |= hex_field(ui, "Border Color", &mut d.border_color);
             changed |= arctic_switch(ui, &mut d.show_counter, "Show Item Counter");
             changed |= arctic_switch(ui, &mut d.show_shortcut_arrow, "Show shortcut arrow");
             changed |= arctic_switch(ui, &mut d.show_resize_handle, "Show resize handle");
@@ -1818,6 +1848,10 @@ impl PalisadesApp {
             ui.add_space(4.0);
             hex_field(ui, "Title Color", &mut d.title_color);
             hex_field(ui, "Labels Color", &mut d.labels_color);
+            if d.border_color.is_empty() {
+                d.border_color = "#25FFFFFF".to_string();
+            }
+            hex_field(ui, "Border Color", &mut d.border_color);
             ui.add_space(4.0);
             ui.label("Gradient");
             match &mut d.gradient_end_color {
@@ -3098,6 +3132,10 @@ impl PalisadesApp {
                 changed |= hex_field(ui, "Body", &mut c.body_color);
                 changed |= hex_field(ui, "Title", &mut c.title_color);
                 changed |= hex_field(ui, "Labels", &mut c.labels_color);
+                if c.border_color.is_empty() {
+                    c.border_color = "#25FFFFFF".to_string();
+                }
+                changed |= hex_field(ui, "Border", &mut c.border_color);
                 match &mut c.gradient_end_color {
                     Some(s) => {
                         changed |= hex_field(ui, "Gradient end", s);
@@ -3139,6 +3177,16 @@ impl PalisadesApp {
                     .show_ui(ui, |ui| {
                         for d in ["LeftToRight", "RightToLeft", "TopToBottom", "BottomToTop"] {
                             changed |= ui.selectable_value(&mut c.curtain_direction, d.to_string(), d).changed();
+                        }
+                    });
+                if c.curtain_header_mode.is_empty() {
+                    c.curtain_header_mode = "Vertical".to_string();
+                }
+                egui::ComboBox::from_label("Curtain title")
+                    .selected_text(c.curtain_header_mode.clone())
+                    .show_ui(ui, |ui| {
+                        for m in ["Vertical", "Stacked", "Hidden"] {
+                            changed |= ui.selectable_value(&mut c.curtain_header_mode, m.to_string(), m).changed();
                         }
                     });
                 egui::ComboBox::from_label("View mode")
