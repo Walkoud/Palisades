@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Curtain bas : header standard .NET + déplacement horizontal (2026-12-19)
+- **Style du header des curtains bas/haut** : suppression de l'ancien onglet `⌃ Name` ; le curtain `BottomToTop` fermé utilise le layout normal du .NET (`NormalLayoutRoot`) — header 34 px avec titre centré semi-gras, hamburger/recherche/chevron (rotation 180° fermé / 0° ouvert), header transparent sur le fond arrondi du corps (DataTrigger `IsCurtainMode && IsVisuallyCollapsed`), contenu masqué. Le contenu est aussi clippé au cadre (`frame`) pour éviter tout débordement dans les marges.
+- **Déplacement gauche/droite des curtains bas** : le titre du header n'intercepte plus le drag (alloc `Sense::hover`, double-clic renommage et clic droit détectés via `drag_resp`), la bande pendant le drag part de sa position ancrée en bas et le calcul de ré-ancrage utilise les dimensions réelles de la bande (plus le panneau ouvert). On peut déplacer un curtain bas horizontalement ; il reste en bas (ou se ré-ancre sur un côté si on le tire assez loin).
+- Tests : `bottom_curtain_closed_uses_normal_header_style_headless`, `bottom_curtain_drags_horizontally_headless` (45 tests verts).
+
 ### Curtains BottomToTop ancrés au-dessus de la barre des tâches (2026-12-19)
 - **Curtains collés en bas** : comme `Screen.WorkingArea.Bottom` du .NET, les curtains `BottomToTop` (fermés et ouverts) et le ré-ancrage au relâchement utilisent le bas de la zone de travail (`SPI_GETWORKAREA`, hors barre des tâches) au lieu du bas de l'écran. Plus de bande/panneau masqué sous la taskbar. Les curtains latéraux sont aussi bornés à la zone de travail en bas. Test `bottom_curtain_docks_above_taskbar` (43 tests verts).
 
