@@ -3864,7 +3864,16 @@ impl PalisadesApp {
                                         });
                                 }
                             }
-                            if c.show_resize_handle && !c.is_locked && !is_side_curtain {
+                            // Poignée de resize uniquement quand le contenu est déployé :
+                            // replié (AutoHide/collapsed), le fond fait ~40 px et la
+                            // poignée recouvrait le chevron du header, rendant la flèche
+                            // incliquable (le drag resize volait le clic).
+                            if c.show_resize_handle
+                                && !c.is_locked
+                                && !is_side_curtain
+                                && c.is_expanded
+                                && !animating
+                            {
                                 let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
                                 let p = ui.painter().clone();
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
@@ -6222,6 +6231,42 @@ mod tests {
             (app.config.containers[0].y - 190.0).abs() < 3.0,
             "curtain déplacé le long de son bord : y={}",
             app.config.containers[0].y
+        );
+    }
+
+    #[test]
+    fn collapsed_container_chevron_clickable_not_stolen_by_resize_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 200.0;
+            c.height = 300.0;
+            c.collapsed_height = 40.0;
+            c.auto_hide = true;
+            c.is_expanded = false;
+            c.is_curtain_mode = false;
+            c.show_title = true;
+            c.show_resize_handle = true;
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        // Chevron tout à droite du header replié : frame right = x+width-7 ;
+        // centre = right - 2 - 17. On clique dans la zone où le grip resize
+        // chevauchait auparavant le chevron.
+        let chev_pos = Pos2::new(
+            100.0 + 200.0 - 7.0 - 2.0 - 17.0,
+            100.0 + 7.0 + 15.0,
+        );
+        click_overlay(&ctx, &mut app, size, chev_pos);
+        assert!(
+            !app.config.containers[0].auto_hide && app.config.containers[0].is_expanded,
+            "le clic sur le chevron replié doit rouvrir le conteneur"
         );
     }
 

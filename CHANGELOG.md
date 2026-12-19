@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Chevron cliquable sur conteneur replié (2026-12-19)
+- **Flèche incliquable (conteneurs repliés AutoHide/collapsed)** : la poignée de resize (18×18 en bas à droite) se superposait au chevron du header quand le conteneur fait ~40 px de haut et volait le clic (drag resize). La poignée n'est plus affichée/active que lorsque le contenu est déployé (`is_expanded && !animating`) ; le chevron tout à droite reçoit bien le clic et rouvre le conteneur. Test headless `collapsed_container_chevron_clickable_not_stolen_by_resize_headless` (39 tests verts).
+
 ### Curtains fidèles .NET (titre vertical, drag/ré-ancrage, chevron) + picker de couleurs (2026-12-19)
 - **Curtains latéraux (`LeftToRight`/`RightToLeft`)** : layout `CurtainLayoutRoot` du XAML — bande verticale 34 px côté écran + zone de contenu à côté ; le viewport ouvert fait `48 + CurtainOpenWidth` et reste ancré au bord pendant l'animation ; le mode épinglé (`Curtain pinned`) reste en layout curtain au lieu du layout horizontal.
 - **Titre vertical** : titre penché à 90° selon le côté (`-90°` bande gauche, `+90°` bande droite) via `TextShape::with_angle` (remplace les lettres empilées) ; mode `Vertical`/`Stacked`/`Hidden` réglable dans le dashboard.
