@@ -371,6 +371,30 @@ pub fn foreground_is_fullscreen() -> bool {
     }
 }
 
+/// Bas de la zone de travail du moniteur principal (hors barre des tâches),
+/// en pixels physiques. Comme `Screen.WorkingArea.Bottom` du .NET, utilisé pour
+/// ancrer les curtains `BottomToTop` au-dessus de la barre des tâches.
+pub fn work_area_bottom() -> i32 {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut r = RECT::default();
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut r as *mut RECT as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    if r.bottom > 0 {
+        r.bottom
+    } else {
+        screen_size().1
+    }
+}
+
 /// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),
 /// identique aux clés `ResolutionPositions` du JSON importé (ex. "2560x1440+0+0").
 pub fn screen_signature() -> String {

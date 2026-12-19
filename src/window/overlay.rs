@@ -28,10 +28,19 @@ pub fn curtain_side(dir: &str) -> &'static str {
 /// Épaisseur du viewport fermé d'un curtain (bande 34 px + marges 7 px).
 pub const CURTAIN_STRIP: f32 = 48.0;
 
-pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h: f32) -> (f32, f32, f32, f32) {
+pub fn container_rect(
+    c: &Container,
+    curtain_open: bool,
+    screen_w: f32,
+    screen_h: f32,
+    work_bottom: f32,
+) -> (f32, f32, f32, f32) {
     if c.is_curtain_mode {
         let sw = screen_w.max(1.0);
         let sh = screen_h.max(1.0);
+        // Bas de la zone de travail (hors barre des tâches) : les curtains
+        // BottomToTop s'y ancrent comme le .NET (Screen.WorkingArea.Bottom).
+        let wb = work_bottom.max(1.0).min(sh);
         let open = curtain_open || c.is_curtain_pinned;
         let side = curtain_side(&c.curtain_direction);
         match side {
@@ -46,15 +55,15 @@ pub fn container_rect(c: &Container, curtain_open: bool, screen_w: f32, screen_h
                 return (x, c.y.clamp(0.0, (sh - h).max(0.0)), w, h);
             }
             "bottom" | "top" => {
-                let closed_h = c.collapsed_height.max(52.0).min(sh);
+                let closed_h = c.collapsed_height.max(52.0).min(wb);
                 let w = c.width.max(200.0).min(sw);
                 let x = c.x.clamp(0.0, (sw - w).max(0.0));
                 if !open {
-                    let y = if side == "bottom" { sh - closed_h } else { 0.0 };
+                    let y = if side == "bottom" { wb - closed_h } else { 0.0 };
                     return (x, y, w, closed_h);
                 }
-                let h = (closed_h + c.curtain_open_height.max(100.0)).min(sh);
-                let y = if side == "bottom" { sh - h } else { 0.0 };
+                let h = (closed_h + c.curtain_open_height.max(100.0)).min(wb);
+                let y = if side == "bottom" { wb - h } else { 0.0 };
                 return (x, y, w, h);
             }
             _ => {}
@@ -75,13 +84,14 @@ pub fn any_hit(
     open_curtains: &HashSet<String>,
     screen_w: f32,
     screen_h: f32,
+    work_bottom: f32,
 ) -> bool {
     containers
         .iter()
         .filter(|c| c.is_visible)
         .any(|c| {
             let open = open_curtains.contains(&c.id);
-            point_in_rect(px, py, container_rect(c, open, screen_w, screen_h))
+            point_in_rect(px, py, container_rect(c, open, screen_w, screen_h, work_bottom))
         })
 }
 
@@ -236,6 +246,23 @@ mod tests {
         let (x, y) = resolve_collision(90.0, 0.0, 100.0, 100.0, &[(100.0, 0.0, 100.0, 100.0)], 0.0);
         assert!((x - 0.0).abs() < 0.01);
         assert_eq!(y, 0.0);
+    }
+
+    #[test]
+    fn bottom_curtain_docks_above_taskbar() {
+        let mut c = Container::default();
+        c.is_curtain_mode = true;
+        c.curtain_direction = "BottomToTop".into();
+        c.collapsed_height = 40.0;
+        c.curtain_open_height = 300.0;
+        c.width = 300.0;
+        c.x = 500.0;
+        // Écran 1920x1080 avec barre des tâches de 48 px : zone de travail jusqu'à 1032.
+        let (_, y, _, h) = container_rect(&c, false, 1920.0, 1080.0, 1032.0);
+        assert_eq!(h, 52.0);
+        assert!((y + h - 1032.0).abs() < 0.01, "fermé au-dessus de la taskbar : y={y} h={h}");
+        let (_, y2, _, h2) = container_rect(&c, true, 1920.0, 1080.0, 1032.0);
+        assert!((y2 + h2 - 1032.0).abs() < 0.01, "ouvert ancré au-dessus de la taskbar : y={y2} h={h2}");
     }
 
     #[test]

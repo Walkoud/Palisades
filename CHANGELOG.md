@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Curtains BottomToTop ancrés au-dessus de la barre des tâches (2026-12-19)
+- **Curtains collés en bas** : comme `Screen.WorkingArea.Bottom` du .NET, les curtains `BottomToTop` (fermés et ouverts) et le ré-ancrage au relâchement utilisent le bas de la zone de travail (`SPI_GETWORKAREA`, hors barre des tâches) au lieu du bas de l'écran. Plus de bande/panneau masqué sous la taskbar. Les curtains latéraux sont aussi bornés à la zone de travail en bas. Test `bottom_curtain_docks_above_taskbar` (43 tests verts).
+
 ### Perf animations : cache négatif des icônes (2026-12-19)
 - **Cause du ralentissement des animations** : `IconCache::get` ne mémorisait que les extractions réussies ; pour chaque chemin en échec (raccourcis/URLs/fichiers sans icône), le dashboard (aperçus des cartes) et les conteneurs relançaient l'extraction shell/COM à chaque frame. Mesure : ~10 ms/frame pour le dashboard + ~8 ms pour les conteneurs All Apps/Jeux → animations à 27-48 fps.
 - **Fix** : cache négatif `IconCache.failed` (vidé avec le cache par RefreshIcons). Dashboard ~2 ms, conteneurs ~0,5 ms. Mesure réelle release après fix (dashboard ouvert, profilage) : **77-115 fps**, p50 8-11 ms, total ~10-13 ms par frame (overlay UI ~1 ms, Island ~2 ms, eframe ~2-4 ms), slow8 encore fréquent mais drop16 quasi nul.

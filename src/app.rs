@@ -307,6 +307,17 @@ fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("semibold".into()))
 }
 
+/// Bas de la zone de travail (hors barre des tâches) exprimé dans l'unité de
+/// `screen_h` (points egui en production, taille synthétique en test).
+fn overlay_work_bottom(screen_h: f32) -> f32 {
+    let phys_h = dwm::screen_size().1 as f32;
+    if phys_h > 0.0 {
+        (dwm::work_area_bottom() as f32 * (screen_h / phys_h)).clamp(1.0, screen_h)
+    } else {
+        screen_h
+    }
+}
+
 fn truncate_name(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() > max {
@@ -1901,7 +1912,8 @@ impl PalisadesApp {
                 continue;
             }
             let open = self.open_curtains.contains(&c.id);
-            let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
+            let wb = overlay_work_bottom(sh);
+            let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
             let full_h = if c.is_expanded { c.height } else { rh };
             blocked.push(Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh))));
         }
@@ -2127,7 +2139,8 @@ impl PalisadesApp {
                             return false;
                         }
                         let open = self.open_curtains.contains(&c.id);
-                        let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
+                        let wb = overlay_work_bottom(sh);
+                        let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
                         let full_h = if c.is_expanded { c.height } else { rh };
                         let r = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh)));
                         r.contains(pos)
@@ -2386,7 +2399,7 @@ impl PalisadesApp {
                 self.auto_hide_leave.remove(&id);
                 continue;
             }
-            let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0);
+            let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0, 1.0);
             let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect)
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
             if hovered {
@@ -2458,7 +2471,7 @@ impl PalisadesApp {
             if !c.is_password_locked || !self.unlocked.contains(&c.id) {
                 continue;
             }
-            let rect = overlay::container_rect(c, false, 1.0, 1.0);
+            let rect = overlay::container_rect(c, false, 1.0, 1.0, 1.0);
             let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect);
             watched.push((c.id.clone(), hovered));
         }
@@ -3150,6 +3163,8 @@ impl PalisadesApp {
         self.container_anims.retain(|id| self.config.containers.iter().any(|c| c.id == id));
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
+        // Bas de la zone de travail en points egui (hors barre des tâches).
+        let work_bottom = overlay_work_bottom(sh);
         // Tout clic reçu par l'overlay (bureau vide, icône, menu) lui donne le
         // focus clavier : la saisie ne part plus dans une autre application.
         if self.overlay_styled && ctx.input(|i| i.pointer.any_pressed()) {
@@ -3206,8 +3221,8 @@ impl PalisadesApp {
                 continue;
             }
             let c = self.config.containers.iter().find(|c| c.id == id).unwrap().clone();
-            let tab = overlay::container_rect(&c, false, sw, sh);
-            let open_rect = overlay::container_rect(&c, true, sw, sh);
+            let tab = overlay::container_rect(&c, false, sw, sh, work_bottom);
+            let open_rect = overlay::container_rect(&c, true, sw, sh, work_bottom);
             // Vient d'être refermé au clic sur le chevron : ne pas rouvrir tant
             // que la souris n'a pas quitté la zone du conteneur.
             if self.curtain_suppressed.contains(&id) {
@@ -3226,7 +3241,7 @@ impl PalisadesApp {
         let gadget_hit = self.config.gadgets.iter().any(|g| {
             pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
         });
-        let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh);
+        let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
         // Couche bureau : l'overlay reste cliquable sur tout l'ecran (il est en bas
         // du z-order, donc les fenetres au-dessus gardent leurs clics) pour le trace
         // de rectangle au clic gauche et les icones du bureau.
@@ -3283,8 +3298,8 @@ impl PalisadesApp {
             };
             let is_side_curtain = curtain_side == "left" || curtain_side == "right";
             let curtain_dragging_now = self.curtain_drag == Some(idx);
-            let closed_rect = overlay::container_rect(&c, false, sw, sh);
-            let open_rect = overlay::container_rect(&c, true, sw, sh);
+            let closed_rect = overlay::container_rect(&c, false, sw, sh, work_bottom);
+            let open_rect = overlay::container_rect(&c, true, sw, sh, work_bottom);
             let anim_t = if c.is_curtain_mode && !c.is_curtain_pinned {
                 ctx.animate_bool_with_time(Id::new(("curtain_anim", idx)), curtain_open || curtain_dragging_now, (c.animation_speed_ms.max(50.0) / 1000.0) as f32)
             } else {
@@ -4084,7 +4099,7 @@ impl PalisadesApp {
                     let strip_w = if is_side_curtain { overlay::CURTAIN_STRIP } else { rw };
                     let strip_h = if is_side_curtain { c.height.max(150.0).min(sh) } else { rh };
                     self.config.containers[idx].x = (ox + (ptr_now.x - op.x)).clamp(0.0, (sw - strip_w).max(0.0));
-                    self.config.containers[idx].y = (oy + (ptr_now.y - op.y)).clamp(0.0, (sh - strip_h).max(0.0));
+                    self.config.containers[idx].y = (oy + (ptr_now.y - op.y)).clamp(0.0, (work_bottom - strip_h).max(0.0));
                     self.curtain_drag = Some(idx);
                     self.dragging = true;
                     self.drag_idx = Some(idx);
@@ -4550,12 +4565,12 @@ impl PalisadesApp {
                             let sx = if dir_before == "bottom" || dir_before == "top" { c.width.max(200.0).min(sw) } else { overlay::CURTAIN_STRIP };
                             (c.x + sx * 0.5, c.y + strip_h * 0.5)
                         } else {
-                            let r = overlay::container_rect(&c, true, sw, sh);
+                            let r = overlay::container_rect(&c, true, sw, sh, work_bottom);
                             (r.0 + r.2 * 0.5, r.1 + r.3 * 0.5)
                         };
                         let d_left = cx.abs();
                         let d_right = (sw - cx).abs();
-                        let d_bottom = (sh - cy).abs();
+                        let d_bottom = (work_bottom - cy).abs();
                         let mut best = "bottom";
                         let mut min_d = d_bottom;
                         if d_left < min_d {
@@ -4576,12 +4591,12 @@ impl PalisadesApp {
                             "left" => {
                                 cc.x = 0.0;
                                 let h = cc.height.max(150.0).min(sh);
-                                cc.y = cc.y.clamp(0.0, (sh - h).max(0.0));
+                                cc.y = cc.y.clamp(0.0, (work_bottom - h).max(0.0));
                             }
                             "right" => {
                                 cc.x = (sw - overlay::CURTAIN_STRIP).max(0.0);
                                 let h = cc.height.max(150.0).min(sh);
-                                cc.y = cc.y.clamp(0.0, (sh - h).max(0.0));
+                                cc.y = cc.y.clamp(0.0, (work_bottom - h).max(0.0));
                             }
                             _ => {
                                 cc.width = cc.width.max(200.0).min(sw);
@@ -4589,12 +4604,12 @@ impl PalisadesApp {
                                     cc.curtain_open_height = 300.0;
                                 }
                                 cc.x = cc.x.clamp(0.0, (sw - cc.width).max(0.0));
-                                let ch = cc.collapsed_height.max(52.0).min(sh);
-                                cc.y = (sh - ch).max(0.0);
+                                let ch = cc.collapsed_height.max(52.0).min(work_bottom);
+                                cc.y = (work_bottom - ch).max(0.0);
                             }
                         }
                         let c2 = self.config.containers[idx].clone();
-                        let open_r = overlay::container_rect(&c2, true, sw, sh);
+                        let open_r = overlay::container_rect(&c2, true, sw, sh, work_bottom);
                         let ptr = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(Pos2::ZERO);
                         if overlay::point_in_rect(ptr.x, ptr.y, open_r) {
                             self.open_curtains.insert(c2.id.clone());
@@ -6601,7 +6616,7 @@ mod tests {
         let mut app = PalisadesApp::for_test(cfg);
         let id = app.config.containers[0].id.clone();
         app.open_curtains.insert(id);
-        let (rx, ry, _rw, _rh) = overlay::container_rect(&app.config.containers[0], true, size.0, size.1);
+        let (rx, ry, _rw, _rh) = overlay::container_rect(&app.config.containers[0], true, size.0, size.1, size.1);
         let start = Pos2::new(rx + 7.0 + 80.0, ry + 7.0 + 15.0);
         let end = Pos2::new(start.x, start.y + 40.0);
         let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
