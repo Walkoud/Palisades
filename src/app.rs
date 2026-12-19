@@ -55,6 +55,9 @@ enum ContainerMenuAction {
     EditProperties,
     Duplicate,
     Delete,
+    NewFolder,
+    NewTxt,
+    NewZip,
 }
 
 #[derive(Clone, PartialEq)]
@@ -290,6 +293,8 @@ struct PalisadesApp {
     island_menu: Option<(Pos2, bool, String)>,
     /// Contexte egui de l'overlay (pour réveiller le menu depuis les autres viewports).
     overlay_ctx: Option<egui::Context>,
+    /// Textures du dashboard (logo Palisades + icônes de navigation).
+    dash_logo: HashMap<String, egui::TextureHandle>,
     /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
     menu_outside_since: Option<Instant>,
     // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
@@ -345,24 +350,32 @@ fn is_lnk(item: &Item) -> bool {
 /// et le rendu ne ressemble pas au WPF d'origine (qui est en Segoe UI).
 fn install_system_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let faces = [
-        ("segoe_ui", "C:\\Windows\\Fonts\\segoeui.ttf"),
-        ("segoe_ui_semibold", "C:\\Windows\\Fonts\\seguisb.ttf"),
-    ];
-    let mut loaded: Vec<String> = Vec::new();
-    for (name, path) in faces {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            loaded.push(name.to_owned());
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
+        fonts
+            .font_data
+            .insert("segoe_ui".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "segoe_ui".to_owned());
         }
     }
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        for (i, name) in loaded.iter().rev().enumerate() {
-            family.insert(i.min(family.len()), name.clone());
-        }
+    // Famille "semibold" (Segoe UI Semibold) pour les titres du dashboard,
+    // avec les polices de secours de la famille proportionnelle par défaut.
+    let mut semibold: Vec<String> = Vec::new();
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\seguisb.ttf") {
+        fonts
+            .font_data
+            .insert("segoe_ui_semibold".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        semibold.push("segoe_ui_semibold".to_owned());
     }
+    let fallback = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    semibold.extend(fallback);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("semibold".into()), semibold);
     ctx.set_fonts(fonts);
 }
 
@@ -755,6 +768,7 @@ impl PalisadesApp {
             np_bar_menu: None,
             island_menu: None,
             overlay_ctx: None,
+            dash_logo: HashMap::new(),
             menu_outside_since: None,
         }
     }
@@ -900,6 +914,35 @@ impl PalisadesApp {
         self.desktop_last_click = None;
         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
         self.mark_dirty();
+    }
+
+    /// Crée un nouvel élément (dossier/fichier) sur le bureau puis lance le renommage inline.
+    fn create_desktop_new(&mut self, kind: &str, sw: f32, sh: f32) {
+        let Some(dir) = Self::desktop_dirs()
+            .into_iter()
+            .next()
+            .map(|p| p.to_string_lossy().to_string())
+        else {
+            return;
+        };
+        if let Some(path) = shell::create_new_item(&dir, kind) {
+            self.refresh_desktop_icons(sw, sh);
+            self.start_desktop_rename(&path);
+        }
+    }
+
+    /// Crée un nouvel élément dans le dossier source d'un container Folder Portal.
+    fn create_portal_new(&mut self, idx: usize, kind: &str) {
+        let dir = self
+            .config
+            .containers
+            .get(idx)
+            .map(|c| c.folder_portal_path.clone())
+            .unwrap_or_default();
+        if shell::create_new_item(&dir, kind).is_some() {
+            self.portal_cache.remove(&dir);
+            self.mark_dirty();
+        }
     }
 
     /// Crée un container autour d'une sélection d'icônes du bureau (menu multi-sélection).
@@ -3458,16 +3501,37 @@ impl PalisadesApp {
                                         .max_width(rw - 8.0)
                                         .show(ui, |ui| {
                                             for (di, item) in display_items.iter().enumerate() {
-                                                ui.horizontal(|ui| {
-                                                    let resp = draw_item_icon(ui, item, icons, 24.0);
-                                                    if resp.double_clicked() || (resp.clicked() && !c.open_on_double_click) {
-                                                        item_action = Some((ItemAction::Launch, di));
-                                                    } else if resp.clicked() {
-                                                        item_action = Some((ItemAction::Select, di));
-                                                    }
-                                                    if resp.secondary_clicked() { item_action = Some((ItemAction::Context, di)); }
-                                                    ui.label(egui::RichText::new(truncate_name(&item.display_name(), 40)).color(labels_c));
-                                                });
+                                                let row_w = (rw - 18.0).max(80.0);
+                                                let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 28.0), Sense::click());
+                                                let p = ui.painter().clone();
+                                                let sel = self.selected_item == Some((idx, if portal_mode { di } else { item_idx_in_original(&c, di) }));
+                                                if sel {
+                                                    p.rect_filled(row_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(125, 211, 252, 70));
+                                                } else if resp.hovered() {
+                                                    p.rect_filled(row_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
+                                                }
+                                                let ic_rect = Rect::from_min_size(Pos2::new(row_rect.left() + 6.0, row_rect.center().y - 11.0), Vec2::new(22.0, 22.0));
+                                                if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
+                                                    p.image(t.id, ic_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                                } else {
+                                                    p.rect_filled(ic_rect, CornerRadius::same(4), category_color(item.category()));
+                                                }
+                                                p.text(
+                                                    Pos2::new(ic_rect.right() + 8.0, row_rect.center().y),
+                                                    Align2::LEFT_CENTER,
+                                                    truncate_name(&item.display_name(), 40),
+                                                    FontId::proportional(12.0),
+                                                    labels_c,
+                                                );
+                                                if resp.hovered() {
+                                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+                                                if resp.double_clicked() || (resp.clicked() && !c.open_on_double_click) {
+                                                    item_action = Some((ItemAction::Launch, di));
+                                                } else if resp.clicked() {
+                                                    item_action = Some((ItemAction::Select, di));
+                                                }
+                                                if resp.secondary_clicked() { item_action = Some((ItemAction::Context, di)); }
                                             }
                                         });
                                 } else {
@@ -3677,15 +3741,31 @@ impl PalisadesApp {
             // Menu contextuel du container (clic droit) — style Kali, libellés .NET.
             if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
                 let mpos = self.ctx_menu_for.unwrap().1;
-                let entries = vec![
+                let mut entries = vec![
                     menu::Entry::item("lock", "Lock"),
                     menu::Entry::item("autohide", "Auto-Hide"),
                     menu::Entry::check("curtain", "Curtain Mode", c.is_curtain_mode),
                     menu::Entry::sep(),
+                ];
+                if !c.folder_portal_path.is_empty() {
+                    entries.push(
+                        menu::Entry::sub(
+                            "Nouveau",
+                            vec![
+                                menu::Entry::item("newfolder", "Dossier").with_icon("folder"),
+                                menu::Entry::item("newtxt", "Document texte"),
+                                menu::Entry::item("newzip", "Dossier compressé (.zip)"),
+                            ],
+                        )
+                        .with_icon("folder"),
+                    );
+                    entries.push(menu::Entry::sep());
+                }
+                entries.extend([
                     menu::Entry::item("edit", "Edit Properties"),
                     menu::Entry::item("duplicate", "Duplicate"),
                     menu::Entry::item("delete", "Delete Container"),
-                ];
+                ]);
                 let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
                 self.menu_rect = Some(rect);
                 if let Some(id) = clicked {
@@ -3695,6 +3775,9 @@ impl PalisadesApp {
                         "curtain" => ContainerMenuAction::ToggleCurtain,
                         "edit" => ContainerMenuAction::EditProperties,
                         "duplicate" => ContainerMenuAction::Duplicate,
+                        "newfolder" => ContainerMenuAction::NewFolder,
+                        "newtxt" => ContainerMenuAction::NewTxt,
+                        "newzip" => ContainerMenuAction::NewZip,
                         _ => ContainerMenuAction::Delete,
                     });
                     self.ctx_menu_for = None;
@@ -3833,6 +3916,9 @@ impl PalisadesApp {
                         self.mark_dirty();
                         break;
                     }
+                    ContainerMenuAction::NewFolder => self.create_portal_new(idx, "folder"),
+                    ContainerMenuAction::NewTxt => self.create_portal_new(idx, "txt"),
+                    ContainerMenuAction::NewZip => self.create_portal_new(idx, "zip"),
                 }
                 self.mark_dirty();
             }
@@ -4651,6 +4737,16 @@ impl PalisadesApp {
                     ],
                 ),
                 menu::Entry::sep(),
+                menu::Entry::sub(
+                    "Nouveau",
+                    vec![
+                        menu::Entry::item("new:folder", "Dossier").with_icon("folder"),
+                        menu::Entry::item("new:txt", "Document texte (.txt)"),
+                        menu::Entry::item("new:zip", "Dossier compressé (.zip)"),
+                    ],
+                )
+                .with_icon("folder"),
+                menu::Entry::sep(),
                 menu::Entry::item("desk_display", "Paramètres d'affichage").with_icon("open"),
                 menu::Entry::item("desk_personalize", "Personnaliser").with_icon("props"),
                 menu::Entry::item("desk_shell", "Menu du bureau").with_icon("more"),
@@ -4660,6 +4756,9 @@ impl PalisadesApp {
             if let Some(id) = clicked {
                 match id.as_str() {
                     "palisades" => self.dashboard_open = true,
+                    "new:folder" => self.create_desktop_new("folder", sw, sh),
+                    "new:txt" => self.create_desktop_new("txt", sw, sh),
+                    "new:zip" => self.create_desktop_new("zip", sw, sh),
                     "desk_display" => shell::launch("ms-settings:display"),
                     "desk_personalize" => shell::launch("ms-settings:personalization"),
                     "desk_shell" => {

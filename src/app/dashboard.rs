@@ -7,6 +7,28 @@ const GUI_BORDER: Color32 = Color32::from_rgb(0x22, 0x2A, 0x35);
 const ACCENT: Color32 = Color32::from_rgb(0x7D, 0xD3, 0xFC);
 const GUI_TEXT: Color32 = Color32::from_rgb(0xE2, 0xF1, 0xFF);
 const MUTED: Color32 = Color32::from_rgb(0x8A, 0x9C, 0xAE);
+const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
+
+fn semibold_family() -> egui::FontFamily {
+    egui::FontFamily::Name("semibold".into())
+}
+
+fn semibold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, semibold_family())
+}
+
+fn paint_x(p: &egui::Painter, c: Pos2, r: f32, color: Color32, w: f32) {
+    let s = Stroke::new(w, color);
+    p.line_segment([Pos2::new(c.x - r, c.y - r), Pos2::new(c.x + r, c.y + r)], s);
+    p.line_segment([Pos2::new(c.x - r, c.y + r), Pos2::new(c.x + r, c.y - r)], s);
+}
+
+fn paint_minus(p: &egui::Painter, c: Pos2, w: f32, color: Color32, stroke_w: f32) {
+    p.line_segment(
+        [Pos2::new(c.x - w, c.y), Pos2::new(c.x + w, c.y)],
+        Stroke::new(stroke_w, color),
+    );
+}
 
 /// Style global de la fenêtre dashboard, calqué sur Ressources/ArcticShelterTheme.xaml :
 /// coins carrés (CornerRadius=0 partout), boutons transparents à bordure 1 px,
@@ -147,9 +169,15 @@ fn paint_nav_icon(p: &egui::Painter, r: Rect, icon: NavIcon, c: Color32) {
 }
 
 /// Bouton de sidebar calqué sur SidebarBtnStyle / SidebarBtnActiveStyle du XAML :
-/// hauteur 44, marge verticale 4, bord gauche 4 px accent si actif,
-/// fond #0F7DD3FC actif / #087DD3FC survol, texte 13 px, icône 16 px.
-fn sidebar_button(ui: &mut Ui, label: &str, icon: NavIcon, active: bool) -> bool {
+/// hauteur 44, marge verticale 4, bord gauche 4 px accent si actif, padding 18,
+/// icône 16 px puis texte à +14 (colonne 22), fond #0F7DD3FC actif / #087DD3FC survol.
+fn sidebar_button(
+    ui: &mut Ui,
+    label: &str,
+    tex: Option<&egui::TextureHandle>,
+    icon: NavIcon,
+    active: bool,
+) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
     let painter = ui.painter();
     let bg = if active {
@@ -174,13 +202,23 @@ fn sidebar_button(ui: &mut Ui, label: &str, icon: NavIcon, active: bool) -> bool
     } else {
         MUTED
     };
-    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 18.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
-    paint_nav_icon(painter, icon_rect, icon, color);
+    // BorderThickness 4 + Padding 18 = contenu à x=22 ; colonne icône 22 px.
+    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 22.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
+    if let Some(t) = tex {
+        painter.image(
+            t.id(),
+            icon_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            color,
+        );
+    } else {
+        paint_nav_icon(painter, icon_rect, icon, color);
+    }
     painter.text(
-        Pos2::new(rect.left() + 18.0 + 22.0 + 14.0, rect.center().y),
+        Pos2::new(rect.left() + 22.0 + 22.0 + 14.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(13.0),
+        semibold(13.0),
         color,
     );
     if resp.hovered() {
@@ -379,6 +417,38 @@ fn custom_set(g: &mut GadgetInstance, key: &str, val: serde_json::Value) {
 }
 
 impl PalisadesApp {
+    /// Texture du logo Palisades officiel (rendu exact des Path du XAML Arctic Shelter).
+    fn dash_logo_tex(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        texture_from_bytes(
+            ctx,
+            "palisades_logo",
+            include_bytes!("../../assets/logo.png"),
+            &mut self.dash_logo,
+        )
+    }
+
+    /// Icône de navigation officielle (Path 24x24 du XAML rendu en blanc, teinté à l'affichage).
+    fn nav_icon_tex(
+        ctx: &egui::Context,
+        cache: &mut HashMap<String, egui::TextureHandle>,
+        key: &str,
+    ) -> Option<egui::TextureHandle> {
+        let bytes: &'static [u8] = match key {
+            "DashboardBtn" => include_bytes!("../../assets/icons/nav_DashboardBtn.png"),
+            "ContainersBtn" => include_bytes!("../../assets/icons/nav_ContainersBtn.png"),
+            "DefaultsBtn" => include_bytes!("../../assets/icons/nav_DefaultsBtn.png"),
+            "DeskBtn" => include_bytes!("../../assets/icons/nav_DeskBtn.png"),
+            "SnapshotsBtn" => include_bytes!("../../assets/icons/nav_SnapshotsBtn.png"),
+            "ThemesBtn" => include_bytes!("../../assets/icons/nav_ThemesBtn.png"),
+            "PluginsBtn" => include_bytes!("../../assets/icons/nav_PluginsBtn.png"),
+            "IslandBtn" => include_bytes!("../../assets/icons/nav_IslandBtn.png"),
+            "RebootBtn" => include_bytes!("../../assets/icons/nav_RebootBtn.png"),
+            "AppBtn" => include_bytes!("../../assets/icons/nav_AppBtn.png"),
+            _ => return None,
+        };
+        texture_from_bytes(ctx, &format!("nav_{}", key), bytes, cache)
+    }
+
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
         if ui.ctx().input(|i| i.viewport().close_requested()) {
             self.dashboard_open = false;
@@ -405,90 +475,92 @@ impl PalisadesApp {
         let remove_g = std::cell::Cell::new(None::<usize>);
         let remove_s = std::cell::Cell::new(None::<usize>);
 
+        let logo_tex = self.dash_logo_tex(ui.ctx());
+        let mut nav_pick: Option<DashPage> = None;
+        let mut do_reboot = false;
         egui::Panel::left("dash_nav")
             .exact_size(220.0)
             .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
                 ui.set_min_width(220.0);
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                // Logo + titre (marges XAML : 24,24,24,32 ; Viewbox 54x54 sans cadre).
+                // StackPanel Margin=24,24,24,32 : logo 54x54, PALISADES 18 bold, sous-titre 10.
                 ui.add_space(24.0);
-                let (logo_rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 54.0), Sense::hover());
-                {
-                    let p = ui.painter().clone();
-                    let o = Pos2::new(logo_rect.left() + 24.0, logo_rect.top());
-                    // Marque stylisée : deux volumes cyan/bleu évoquant le logo Palisades.
-                    let p1 = vec![
-                        o + Vec2::new(6.0, 26.0),
-                        o + Vec2::new(52.0, 2.0),
-                        o + Vec2::new(52.0, 22.0),
-                        o + Vec2::new(6.0, 48.0),
-                    ];
-                    p.add(egui::Shape::convex_polygon(p1, Color32::from_rgb(0x7D, 0xD3, 0xFC), Stroke::NONE));
-                    let p2 = vec![
-                        o + Vec2::new(22.0, 44.0),
-                        o + Vec2::new(52.0, 28.0),
-                        o + Vec2::new(52.0, 46.0),
-                        o + Vec2::new(30.0, 54.0),
-                    ];
-                    p.add(egui::Shape::convex_polygon(p2, Color32::from_rgb(0x1C, 0x8F, 0xC5), Stroke::NONE));
-                    let p3 = vec![
-                        o + Vec2::new(6.0, 6.0),
-                        o + Vec2::new(30.0, 0.0),
-                        o + Vec2::new(30.0, 16.0),
-                        o + Vec2::new(6.0, 24.0),
-                    ];
-                    p.add(egui::Shape::convex_polygon(p3, Color32::from_rgb(0x30, 0xCB, 0xC5), Stroke::NONE));
+                let (logo_slot, _) = ui.allocate_exact_size(Vec2::new(220.0, 54.0), Sense::hover());
+                let logo_rect = Rect::from_min_size(
+                    Pos2::new(logo_slot.left() + 24.0, logo_slot.top()),
+                    Vec2::new(54.0, 54.0),
+                );
+                if let Some(t) = &logo_tex {
+                    ui.painter().image(
+                        t.id(),
+                        logo_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
                 }
-                ui.allocate_ui_with_layout(Vec2::new(220.0, 30.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.add_space(0.0);
+                ui.add_space(12.0);
+                ui.allocate_ui_with_layout(Vec2::new(220.0, 34.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
-                        ui.label(egui::RichText::new("P A L I S A D E S").size(18.0).strong().color(GUI_TEXT));
+                        ui.label(egui::RichText::new("P A L I S A D E S").font(semibold(18.0)).color(GUI_TEXT));
                     });
+                    ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
-                        ui.label(egui::RichText::new("Desktop Customization Suite").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                        ui.label(egui::RichText::new("Desktop Customization Suite").size(10.0).color(SMALL));
                     });
                 });
-                ui.add_space(24.0);
+                ui.add_space(28.0);
                 let nav_h = (ui.available_height() - 116.0).max(120.0);
+                let dash_page = self.dash_page;
+                let cache = &mut self.dash_logo;
                 egui::ScrollArea::vertical()
                     .id_salt("dash_nav_scroll")
                     .max_height(nav_h)
                     .show(ui, |ui| {
-                        let pages: [(DashPage, &str, NavIcon); 8] = [
-                            (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard),
-                            (DashPage::Containers, "Containers", NavIcon::Containers),
-                            (DashPage::Defaults, "Defaults", NavIcon::Defaults),
-                            (DashPage::DeskSettings, "Desk Settings", NavIcon::Desk),
-                            (DashPage::Snapshots, "Snapshots", NavIcon::Snapshots),
-                            (DashPage::Themes, "Themes Manager", NavIcon::Themes),
-                            (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins),
-                            (DashPage::Island, "Dynamic Island", NavIcon::Island),
+                        let pages: [(DashPage, &str, NavIcon, &str); 8] = [
+                            (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
+                            (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
+                            (DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
+                            (DashPage::DeskSettings, "Desk Settings", NavIcon::Desk, "DeskBtn"),
+                            (DashPage::Snapshots, "Snapshots", NavIcon::Snapshots, "SnapshotsBtn"),
+                            (DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
+                            (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
+                            (DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
                         ];
-                        for (page, label, icon) in pages {
+                        for (page, label, icon, key) in pages {
+                            let tex = Self::nav_icon_tex(ui.ctx(), cache, key);
                             ui.add_space(4.0);
-                            if sidebar_button(ui, label, icon, self.dash_page == page) {
-                                self.dash_page = page;
+                            if sidebar_button(ui, label, tex.as_ref(), icon, dash_page == page) {
+                                nav_pick = Some(page);
                             }
                         }
                     });
-                if sidebar_button(ui, "Restart Palisades", NavIcon::Reboot, false) {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).spawn();
-                    }
-                    self.quit_requested = true;
-                }
+                let reboot_tex = Self::nav_icon_tex(ui.ctx(), cache, "RebootBtn");
                 ui.add_space(4.0);
-                if sidebar_button(ui, "App Settings", NavIcon::AppSettings, self.dash_page == DashPage::AppSettings) {
-                    self.dash_page = DashPage::AppSettings;
+                if sidebar_button(ui, "Restart Palisades", reboot_tex.as_ref(), NavIcon::Reboot, false) {
+                    do_reboot = true;
+                }
+                let app_tex = Self::nav_icon_tex(ui.ctx(), cache, "AppBtn");
+                ui.add_space(4.0);
+                if sidebar_button(ui, "App Settings", app_tex.as_ref(), NavIcon::AppSettings, dash_page == DashPage::AppSettings) {
+                    nav_pick = Some(DashPage::AppSettings);
                 }
                 ui.add_space(16.0);
                 // Bordure droite 1 px de la sidebar (BorderThickness=0,0,1,0).
                 let r = ui.max_rect();
                 ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, GUI_BORDER));
             });
+        if let Some(p) = nav_pick {
+            self.dash_page = p;
+        }
+        if do_reboot {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--restart").spawn();
+            }
+            self.quit_requested = true;
+        }
 
         let has_selection = self.dash_page != DashPage::Dashboard
             && (self.selected_container.map(|i| i < self.config.containers.len()).unwrap_or(false)
@@ -505,7 +577,11 @@ impl PalisadesApp {
         }
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(GUI_BG))
+            .frame(
+                Frame::new()
+                    .fill(GUI_BG)
+                    .inner_margin(egui::Margin::symmetric(20, 16)),
+            )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
                     match self.dash_page {
@@ -646,35 +722,44 @@ impl PalisadesApp {
     }
 
     /// Barre de titre 48 px maison (le XAML n'a pas de chrome Windows :
-    /// logo + "Palisades Suite" à gauche, — et ✕ de 46x34 à droite, draggable).
+    /// logo 16x16 + "Palisades Desktop Suite" à gauche, − et × dessinés en 46x34
+    /// à droite, zone centrale draggable).
     fn dashboard_titlebar(&mut self, ui: &mut Ui) {
+        let logo_tex = self.dash_logo_tex(ui.ctx());
         let mut minimize = false;
         let mut close = false;
         egui::Panel::top("dash_title")
             .exact_size(48.0)
-            .frame(Frame::new().fill(GUI_CARD))
+            .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                 ui.horizontal_centered(|ui| {
                     ui.add_space(16.0);
                     let (mark, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
-                    ui.painter().rect_stroke(
-                        mark,
-                        CornerRadius::same(2),
-                        Stroke::new(1.0, ACCENT),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        mark.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "P",
-                        egui::FontId::proportional(11.0),
-                        ACCENT,
-                    );
+                    if let Some(t) = &logo_tex {
+                        ui.painter().image(
+                            t.id(),
+                            mark,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().rect_stroke(
+                            mark,
+                            CornerRadius::same(2),
+                            Stroke::new(1.0, ACCENT),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Palisades Suite").size(12.0).strong().color(GUI_TEXT));
+                    ui.label(
+                        egui::RichText::new("Palisades Desktop Suite")
+                            .font(semibold(12.0))
+                            .color(GUI_TEXT),
+                    );
 
-                    let drag_w = (ui.available_width() - 96.0).max(10.0);
-                    let (_, dresp) = ui.allocate_exact_size(Vec2::new(drag_w, 34.0), Sense::click_and_drag());
+                    let drag_w = (ui.available_width() - 92.0).max(10.0);
+                    let (_, dresp) = ui.allocate_exact_size(Vec2::new(drag_w, 48.0), Sense::click_and_drag());
                     if dresp.drag_started() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
@@ -682,26 +767,34 @@ impl PalisadesApp {
                         let maxed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new("—").size(14.0).color(GUI_TEXT))
-                                .frame(false)
-                                .min_size(Vec2::new(46.0, 34.0)),
-                        )
-                        .on_hover_text("Réduire")
-                        .clicked()
-                    {
+                    let (min_rect, min_resp) =
+                        ui.allocate_exact_size(Vec2::new(46.0, 34.0), Sense::click());
+                    if min_resp.hovered() {
+                        ui.painter().rect_filled(min_rect, CornerRadius::ZERO, ACCENT);
+                    }
+                    paint_minus(
+                        ui.painter(),
+                        min_rect.center(),
+                        5.0,
+                        if min_resp.hovered() { GUI_BG } else { GUI_TEXT },
+                        1.4,
+                    );
+                    if min_resp.clicked() {
                         minimize = true;
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new("✕").size(13.0).color(GUI_TEXT))
-                                .frame(false)
-                                .min_size(Vec2::new(46.0, 34.0)),
-                        )
-                        .on_hover_text("Fermer")
-                        .clicked()
-                    {
+                    let (cl_rect, cl_resp) =
+                        ui.allocate_exact_size(Vec2::new(46.0, 34.0), Sense::click());
+                    if cl_resp.hovered() {
+                        ui.painter().rect_filled(cl_rect, CornerRadius::ZERO, ACCENT);
+                    }
+                    paint_x(
+                        ui.painter(),
+                        cl_rect.center(),
+                        4.5,
+                        if cl_resp.hovered() { GUI_BG } else { GUI_TEXT },
+                        1.4,
+                    );
+                    if cl_resp.clicked() {
                         close = true;
                     }
                 });
@@ -747,7 +840,6 @@ impl PalisadesApp {
     }
 
     fn page_dashboard(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>, remove_g: &std::cell::Cell<Option<usize>>) {
-        const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
         let gap = 16.0;
         let right_w = 340.0;
         let total_w = ui.available_width();
@@ -760,15 +852,23 @@ impl PalisadesApp {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left_w);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                         ui.vertical(|ui| {
-                            ui.label(egui::RichText::new("Dashboard").size(28.0).strong().color(GUI_TEXT));
-                            ui.add_space(2.0);
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                            ui.label(
+                                egui::RichText::new("Dashboard")
+                                    .font(semibold(28.0))
+                                    .color(GUI_TEXT),
+                            );
+                            ui.add_space(12.0);
                             self.theme_combo(ui);
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
                             let btn = egui::Button::new(
-                                egui::RichText::new("New +").size(13.0).strong().color(Color32::WHITE),
+                                egui::RichText::new("New +")
+                                    .font(semibold(13.0))
+                                    .color(Color32::WHITE),
                             )
                             .fill(Color32::from_rgb(0x3B, 0x82, 0xF6))
                             .stroke(Stroke::NONE)
@@ -783,8 +883,14 @@ impl PalisadesApp {
                     ui.add_space(16.0);
 
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Active Shortcut Containers").size(16.0).strong().color(ACCENT));
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new("Active Shortcut Containers")
+                                .font(semibold(16.0))
+                                .color(ACCENT),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(10.0);
                             egui::ComboBox::from_id_salt("dash_cont_view")
                                 .width(140.0)
                                 .selected_text(egui::RichText::new(if self.dash_container_list { "Simple list" } else { "Cards" }).color(ACCENT))
@@ -798,20 +904,23 @@ impl PalisadesApp {
                                 });
                         });
                     });
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
 
                     if self.dash_container_list {
                         for i in 0..self.config.containers.len() {
                             let c = self.config.containers[i].clone();
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(left_w, 38.0), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(left_w, 42.0), Sense::click());
                             let r = rect.shrink2(Vec2::new(10.0, 3.0));
                             let p = ui.painter().clone();
                             p.rect_filled(r, CornerRadius::same(8), Color32::from_rgba_unmultiplied(255, 255, 255, 0x12));
-                            p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, Color32::from_rgb(0x1C, 0x26, 0x30)), egui::StrokeKind::Inside);
-                            p.text(Pos2::new(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, truncate_name(&c.name, 30), egui::FontId::proportional(13.0), GUI_TEXT);
+                            p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, if resp.hovered() { ACCENT } else { Color32::from_rgb(0x1C, 0x26, 0x30) }), egui::StrokeKind::Inside);
+                            p.text(Pos2::new(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, truncate_name(&c.name, 30), semibold(13.0), GUI_TEXT);
                             p.text(Pos2::new(r.right() - 40.0, r.center().y), egui::Align2::RIGHT_CENTER, c.shortcuts.len().to_string(), egui::FontId::proportional(11.0), SMALL);
                             let x_rect = Rect::from_center_size(Pos2::new(r.right() - 16.0, r.center().y), Vec2::new(22.0, 22.0));
-                            p.text(x_rect.center(), egui::Align2::CENTER_CENTER, "✕", egui::FontId::proportional(10.0), SMALL);
+                            paint_x(&p, x_rect.center(), 3.0, SMALL, 1.1);
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
                             if resp.clicked() {
                                 if let Some(pp) = resp.interact_pointer_pos() {
                                     if x_rect.contains(pp) {
@@ -825,75 +934,131 @@ impl PalisadesApp {
                             }
                         }
                     } else {
-                        let card_w = ((left_w / 2.0) - 20.0).max(150.0);
-                        let card_h = 136.0;
+                        // Cartes XAML : Border Margin=10 Width=HalfWidth (floor(w/2)-22),
+                        // CornerRadius=12, Padding=14, fond PreviewBackgroundBrush (body/gradient),
+                        // bord = HeaderColor à 50%, survol = accent.
+                        let card_w = ((left_w / 2.0).floor() - 22.0).max(140.0);
+                        let card_h = 212.0f32;
                         let mut row_start = 0usize;
                         while row_start < self.config.containers.len() {
                             let row_end = (row_start + 2).min(self.config.containers.len());
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                                 for i in row_start..row_end {
                                     let c = self.config.containers[i].clone();
                                     ui.add_space(10.0);
-                                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
-                                    let card = rect.shrink2(Vec2::new(0.0, 4.0));
+                                    // Border Margin=10 : la carte est en retrait de 10 px dans sa case.
+                                    let (outer, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h + 20.0), Sense::click());
+                                    let card = outer.shrink2(Vec2::new(0.0, 10.0));
                                     let p = ui.painter().clone();
-                                    // Aperçu du container : fond = ses couleurs header/body.
-                                    let top = theme::parse_color(&c.header_color, 0.92);
-                                    let bottom = theme::parse_color(&c.body_color, 0.92);
-                                    p.rect_filled(card, CornerRadius::same(12), bottom);
-                                    let hr = Rect::from_min_size(card.left_top(), Vec2::new(card.width(), 36.0));
-                                    p.rect_filled(hr, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, top);
-                                    let brd = if self.selected_container == Some(i) { ACCENT } else { Color32::from_rgba_unmultiplied(0, 0, 0, 0) };
-                                    p.rect_stroke(card, CornerRadius::same(12), Stroke::new(1.0, if brd.a() > 0 { brd } else { {
-                                        let hc = theme::parse_color(&c.header_color, 1.0);
-                                        Color32::from_rgba_unmultiplied(hc.r(), hc.g(), hc.b(), 128)
-                                    } }), egui::StrokeKind::Inside);
-                                    // En-tête : nom 15 SemiBold, compteur, ✕
-                                    p.text(Pos2::new(card.left() + 14.0, card.top() + 14.0), egui::Align2::LEFT_CENTER, truncate_name(&c.name, 20), egui::FontId::proportional(15.0), GUI_TEXT);
-                                    p.text(Pos2::new(card.right() - 30.0, card.top() + 14.0), egui::Align2::RIGHT_CENTER, c.shortcuts.len().to_string(), egui::FontId::proportional(11.0), SMALL);
-                                    let x_rect = Rect::from_center_size(Pos2::new(card.right() - 14.0, card.top() + 14.0), Vec2::new(20.0, 20.0));
-                                    p.text(x_rect.center(), egui::Align2::CENTER_CENTER, "✕", egui::FontId::proportional(10.0), SMALL);
+                                    let body_c = theme::parse_color(&c.body_color, 1.0);
+                                    if c.body_gradient_enabled {
+                                        if let Some(g) = &c.gradient_end_color {
+                                            let end_c = theme::parse_color(g, 1.0);
+                                            gradient_rounded_rect(&p, card, CornerRadius::same(12), body_c, end_c, c.gradient_angle);
+                                        } else {
+                                            p.rect_filled(card, CornerRadius::same(12), body_c);
+                                        }
+                                    } else {
+                                        p.rect_filled(card, CornerRadius::same(12), body_c);
+                                    }
+                                    let brd = if self.selected_container == Some(i) || resp.hovered() {
+                                        ACCENT
+                                    } else {
+                                        theme::parse_color(&c.header_color, 0.5)
+                                    };
+                                    p.rect_stroke(card, CornerRadius::same(12), Stroke::new(1.0, brd), egui::StrokeKind::Inside);
+                                    // En-tête : nom 15 SemiBold, compteur 11, bouton × 10.
+                                    let hdr_y = card.top() + 14.0 + 10.0;
+                                    p.text(
+                                        Pos2::new(card.left() + 14.0, hdr_y),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_name(&c.name, 20),
+                                        semibold(15.0),
+                                        GUI_TEXT,
+                                    );
+                                    let x_rect = Rect::from_center_size(Pos2::new(card.right() - 21.0, hdr_y), Vec2::new(18.0, 18.0));
+                                    p.text(
+                                        Pos2::new(x_rect.left() - 8.0, hdr_y),
+                                        egui::Align2::RIGHT_CENTER,
+                                        c.shortcuts.len().to_string(),
+                                        egui::FontId::proportional(11.0),
+                                        SMALL,
+                                    );
+                                    paint_x(&p, x_rect.center(), 3.2, if x_rect.contains(ui.ctx().input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO)) { ACCENT } else { SMALL }, 1.1);
                                     if c.is_android_folder {
-                                        // Aperçu réel Android Folder : tuile 96x96, grille 3 colonnes.
-                                        let tile = Rect::from_center_size(Pos2::new(card.center().x, card.top() + 36.0 + 52.0), Vec2::new(86.0, 86.0));
+                                        // Aperçu Android Folder : tuile 96x96, grille 3 colonnes (padding 10).
+                                        let tile_size = 96.0f32;
+                                        let content_top = card.top() + 46.0;
+                                        let content_h = (card.height() - 46.0 - 14.0).max(tile_size);
+                                        let tile_top = content_top
+                                            + if c.android_show_label {
+                                                ((content_h - tile_size - 18.0) / 2.0).max(0.0)
+                                            } else {
+                                                (content_h - tile_size) / 2.0
+                                            };
+                                        let tile = Rect::from_min_size(
+                                            Pos2::new(card.center().x - tile_size / 2.0, tile_top),
+                                            Vec2::new(tile_size, tile_size),
+                                        );
                                         let bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
-                                        p.rect_filled(tile, CornerRadius::same(c.android_panel_corner_radius.clamp(0.0, 43.0) as u8), bgc);
-                                        let mut k = 0;
-                                        for row in 0..3 {
-                                            for col in 0..3 {
-                                                if let Some(item) = c.shortcuts.get(k) {
-                                                    let ic = Rect::from_min_size(
-                                                        Pos2::new(tile.left() + 12.0 + col as f32 * 22.0, tile.top() + 12.0 + row as f32 * 22.0),
-                                                        Vec2::new(18.0, 18.0),
-                                                    );
-                                                    if let Some(t) = self.icons.get(ui.ctx(), &item.icon_source()) {
-                                                        p.image(t.id, ic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                                                    }
+                                        let rr = CornerRadius::same(c.android_panel_corner_radius.clamp(0.0, 43.0) as u8);
+                                        p.rect_filled(tile, rr, bgc);
+                                        if c.android_tile_show_border {
+                                            p.rect_stroke(tile, rr, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x40)), egui::StrokeKind::Inside);
+                                        }
+                                        let inner = tile.shrink(10.0);
+                                        let cell = inner.width() / 3.0;
+                                        for k in 0..9usize {
+                                            if let Some(item) = c.shortcuts.get(k) {
+                                                let r = k / 3;
+                                                let col = k % 3;
+                                                let ic = Rect::from_center_size(
+                                                    Pos2::new(inner.left() + cell * (col as f32 + 0.5), inner.top() + cell * (r as f32 + 0.5)),
+                                                    Vec2::new(20.0, 20.0),
+                                                );
+                                                if let Some(t) = self.icons.get(ui.ctx(), &item.icon_source()) {
+                                                    p.image(t.id, ic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                                                 }
-                                                k += 1;
                                             }
                                         }
                                         if c.android_show_label {
-                                            p.text(Pos2::new(card.center().x, card.bottom() - 12.0), egui::Align2::CENTER_CENTER, truncate_name(&c.name, 16), egui::FontId::proportional(10.0), GUI_TEXT);
+                                            p.text(
+                                                Pos2::new(card.center().x, tile.bottom() + 4.0),
+                                                egui::Align2::CENTER_TOP,
+                                                truncate_name(&c.name, 18),
+                                                egui::FontId::proportional(10.0),
+                                                GUI_TEXT,
+                                            );
                                         }
                                     } else {
-                                        let max_icons = (((card_w - 20.0) / 52.0) as usize).clamp(1, 4);
-                                        let total_icons = c.shortcuts.len();
-                                        let shown = total_icons.min(max_icons);
-                                        let row_w = shown as f32 * 52.0;
-                                        let mut px = card.center().x - row_w / 2.0;
-                                        for item in c.shortcuts.iter().take(shown) {
-                                            let ib = Rect::from_min_size(Pos2::new(px + 4.0, card.top() + 52.0), Vec2::new(44.0, 44.0));
-                                            p.rect_filled(ib, CornerRadius::same(6), Color32::from_rgb(0x0C, 0x11, 0x16));
-                                            p.rect_stroke(ib, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgb(0x1C, 0x26, 0x30)), egui::StrokeKind::Inside);
+                                        // TopFourShortcuts : WrapPanel, cellules Grid Margin=6,4
+                                        // (icône 44x44 radius 8 + libellé 10 px largeur 60).
+                                        let shown = c.shortcuts.len().min(4);
+                                        let inner_w = (card_w - 28.0).max(60.0);
+                                        let cols = ((inner_w / 72.0).floor() as usize).clamp(1, 4);
+                                        let first_row = card.top() + 14.0 + 20.0 + 12.0 + 4.0;
+                                        for (k, item) in c.shortcuts.iter().take(shown).enumerate() {
+                                            let col = k % cols;
+                                            let row = k / cols;
+                                            let center_x = card.left() + 14.0 + col as f32 * 72.0 + 6.0 + 30.0;
+                                            let box_top = first_row + row as f32 * 69.0;
+                                            let ib = Rect::from_min_size(Pos2::new(center_x - 22.0, box_top), Vec2::new(44.0, 44.0));
+                                            p.rect_filled(ib, CornerRadius::same(8), Color32::from_rgb(0x0C, 0x11, 0x16));
+                                            p.rect_stroke(ib, CornerRadius::same(8), Stroke::new(1.0, Color32::from_rgb(0x1C, 0x26, 0x30)), egui::StrokeKind::Inside);
                                             if let Some(t) = self.icons.get(ui.ctx(), &item.icon_source()) {
                                                 p.image(t.id, Rect::from_center_size(ib.center(), Vec2::new(32.0, 32.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                            } else {
+                                                let initials: String = item.display_name().chars().take(2).collect::<String>().to_uppercase();
+                                                p.text(ib.center(), egui::Align2::CENTER_CENTER, initials, semibold(13.0), Color32::WHITE);
                                             }
-                                            p.text(Pos2::new(ib.center().x, card.bottom() - 16.0), egui::Align2::CENTER_CENTER, truncate_name(&item.display_name(), 7), egui::FontId::proportional(10.0), GUI_TEXT);
-                                            px += 52.0;
-                                        }
-                                        if total_icons > shown {
-                                            p.text(Pos2::new(card.right() - 14.0, card.bottom() - 16.0), egui::Align2::RIGHT_CENTER, format!("+{}", total_icons - shown), egui::FontId::proportional(10.0), SMALL);
+                                            p.text(
+                                                Pos2::new(center_x, ib.bottom() + 4.0),
+                                                egui::Align2::CENTER_TOP,
+                                                truncate_name(&item.display_name(), 11),
+                                                egui::FontId::proportional(10.0),
+                                                GUI_TEXT,
+                                            );
                                         }
                                     }
                                     if resp.hovered() {
@@ -916,55 +1081,68 @@ impl PalisadesApp {
                         }
                     }
 
-                    ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Active Desktop Widgets").size(16.0).strong().color(ACCENT));
-                    ui.add_space(2.0);
-                    Frame::new()
-                        .fill(GUI_CARD)
-                        .stroke(Stroke::new(1.0, GUI_BORDER))
-                        .inner_margin(egui::Margin::same(4))
-                        .show(ui, |ui| {
-                            ui.set_min_width((left_w - 10.0).max(120.0));
-                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
-                            egui::ScrollArea::vertical()
-                                .id_salt("dash_widgets_list")
-                                .max_height(250.0)
-                                .show(ui, |ui| {
-                                    for gi in 0..self.config.gadgets.len() {
-                                        let g = self.config.gadgets[gi].clone();
-                                        let type_name = match g.kind {
-                                            GadgetKind::Clock => "Clock",
-                                            GadgetKind::Sysmon => "SystemMonitor",
-                                            GadgetKind::PostIt => "PostIt",
-                                            GadgetKind::NowPlaying => "NowPlaying",
-                                            GadgetKind::Radio => "Radio",
-                                            GadgetKind::Football => "Football",
-                                        };
-                                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
-                                        let r = rect.shrink2(Vec2::new(2.0, 1.0));
-                                        let sel = self.selected_gadget == Some(gi) && self.selected_container.is_none();
-                                        let p = ui.painter().clone();
-                                        p.rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgb(0x20, 0x2A, 0x36) } else { Color32::from_rgb(0x1C, 0x24, 0x2E) });
-                                        p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, if sel { ACCENT } else { Color32::from_rgb(0x2A, 0x35, 0x42) }), egui::StrokeKind::Inside);
-                                        p.text(Pos2::new(r.left() + 12.0, r.top() + 12.0), egui::Align2::LEFT_CENTER, truncate_name(&g.title, 26), egui::FontId::proportional(13.0), GUI_TEXT);
-                                        p.text(Pos2::new(r.left() + 12.0, r.top() + 30.0), egui::Align2::LEFT_CENTER, type_name, egui::FontId::proportional(10.0), SMALL);
-                                        let coord = format!("{:.0}, {:.0}", g.x, g.y);
-                                        p.text(Pos2::new(r.right() - 34.0, r.center().y), egui::Align2::RIGHT_CENTER, coord, egui::FontId::proportional(11.0), SMALL);
-                                        let x_rect = Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::new(20.0, 20.0));
-                                        p.text(x_rect.center(), egui::Align2::CENTER_CENTER, "✕", egui::FontId::proportional(11.0), Color32::from_rgb(0xFF, 0x5F, 0x56));
-                                        if resp.clicked() {
-                                            if let Some(pp) = resp.interact_pointer_pos() {
-                                                if x_rect.contains(pp) {
-                                                    remove_g.set(Some(gi));
-                                                } else {
-                                                    self.selected_gadget = Some(gi);
-                                                    self.selected_container = None;
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new("Active Desktop Widgets")
+                                .font(semibold(16.0))
+                                .color(ACCENT),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        Frame::new()
+                            .fill(GUI_CARD)
+                            .stroke(Stroke::new(1.0, GUI_BORDER))
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                ui.set_min_width((left_w - 28.0).max(120.0));
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("dash_widgets_list")
+                                    .max_height(250.0)
+                                    .show(ui, |ui| {
+                                        for gi in 0..self.config.gadgets.len() {
+                                            let g = self.config.gadgets[gi].clone();
+                                            let type_name = match g.kind {
+                                                GadgetKind::Clock => "Clock",
+                                                GadgetKind::Sysmon => "SystemMonitor",
+                                                GadgetKind::PostIt => "PostIt",
+                                                GadgetKind::NowPlaying => "NowPlaying",
+                                                GadgetKind::Radio => "Radio",
+                                                GadgetKind::Football => "Football",
+                                            };
+                                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
+                                            let r = rect.shrink2(Vec2::new(2.0, 1.0));
+                                            let sel = self.selected_gadget == Some(gi) && self.selected_container.is_none();
+                                            let p = ui.painter().clone();
+                                            p.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0x1C, 0x24, 0x2E));
+                                            p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, if sel { ACCENT } else { Color32::from_rgb(0x2A, 0x35, 0x42) }), egui::StrokeKind::Inside);
+                                            p.text(Pos2::new(r.left() + 12.0, r.top() + 13.0), egui::Align2::LEFT_CENTER, truncate_name(&g.title, 26), semibold(13.0), GUI_TEXT);
+                                            p.text(Pos2::new(r.left() + 12.0, r.top() + 31.0), egui::Align2::LEFT_CENTER, type_name, egui::FontId::proportional(10.0), SMALL);
+                                            let coord = format!("{:.0}, {:.0}", g.x, g.y);
+                                            p.text(Pos2::new(r.right() - 34.0, r.center().y), egui::Align2::RIGHT_CENTER, coord, egui::FontId::proportional(11.0), SMALL);
+                                            let x_rect = Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::new(20.0, 20.0));
+                                            paint_x(&p, x_rect.center(), 3.6, Color32::from_rgb(0xFF, 0x5F, 0x56), 1.4);
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
+                                            if resp.clicked() {
+                                                if let Some(pp) = resp.interact_pointer_pos() {
+                                                    if x_rect.contains(pp) {
+                                                        remove_g.set(Some(gi));
+                                                    } else {
+                                                        self.selected_gadget = Some(gi);
+                                                        self.selected_container = None;
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                });
-                        });
+                                    });
+                            });
+                    });
                 },
             );
             ui.add_space(gap);
@@ -980,8 +1158,9 @@ impl PalisadesApp {
                         .stroke(Stroke::new(1.0, GUI_BORDER))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(16))
+                        .outer_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
                         .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(right_w - 32.0, panel_h - 32.0));
+                            ui.set_min_size(Vec2::new(right_w - 48.0, panel_h - 32.0));
                             let widget_sel = self.selected_container.is_none()
                                 && self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false);
                             if widget_sel {

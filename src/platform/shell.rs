@@ -47,9 +47,59 @@ pub fn launch(path: &str) {
         if std::process::Command::new(path).spawn().is_err() {
             shell_execute("open", path, "");
         }
+    } else if std::path::Path::new(path).is_dir() {
+        // Dossier : lancer explorer.exe directement (plus fiable que "open" selon
+        // l'association/le shell appelant), fallback ShellExecuteW.
+        if std::process::Command::new("explorer.exe").arg(path).spawn().is_err() {
+            shell_execute("open", path, "");
+        }
     } else {
         shell_execute("open", path, "");
     }
+}
+
+/// Crée un élément "Nouveau" (folder / txt / zip) dans `dir` avec un nom unique
+/// à la Windows : "Nouveau dossier", "Nouveau dossier (2)", etc.
+/// Retourne le chemin créé.
+pub fn create_new_item(dir: &str, kind: &str) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    let base = std::path::Path::new(dir);
+    if !base.is_dir() {
+        return None;
+    }
+    let (stem, ext) = match kind {
+        "folder" => ("Nouveau dossier", ""),
+        "zip" => ("Nouveau dossier compressé", ".zip"),
+        _ => ("Nouveau document texte", ".txt"),
+    };
+    for n in 0..500u32 {
+        let name = if n == 0 {
+            format!("{}{}", stem, ext)
+        } else {
+            format!("{} ({}){}", stem, n + 1, ext)
+        };
+        let path = base.join(&name);
+        if path.exists() {
+            continue;
+        }
+        let ok = match kind {
+            "folder" => std::fs::create_dir(&path).is_ok(),
+            "zip" => {
+                // Archive ZIP vide valide (End of Central Directory).
+                let mut eocd = vec![0x50u8, 0x4B, 0x05, 0x06];
+                eocd.extend_from_slice(&[0u8; 18]);
+                std::fs::write(&path, eocd).is_ok()
+            }
+            _ => std::fs::write(&path, b"").is_ok(),
+        };
+        if ok {
+            return Some(path.to_string_lossy().to_string());
+        }
+        return None;
+    }
+    None
 }
 
 pub fn launch_admin(path: &str) {
