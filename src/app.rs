@@ -916,8 +916,9 @@ impl PalisadesApp {
         self.mark_dirty();
     }
 
-    /// Crée un nouvel élément (dossier/fichier) sur le bureau puis lance le renommage inline.
-    fn create_desktop_new(&mut self, kind: &str, sw: f32, sh: f32) {
+    /// Crée un nouvel élément (dossier/fichier) sur le bureau, place son icône
+    /// à la case libre la plus proche du clic droit puis lance le renommage inline.
+    fn create_desktop_new(&mut self, kind: &str, origin: Pos2, sw: f32, sh: f32) {
         let Some(dir) = Self::desktop_dirs()
             .into_iter()
             .next()
@@ -925,10 +926,33 @@ impl PalisadesApp {
         else {
             return;
         };
-        if let Some(path) = shell::create_new_item(&dir, kind) {
-            self.refresh_desktop_icons(sw, sh);
-            self.start_desktop_rename(&path);
+        let Some(path) = shell::create_new_item(&dir, kind) else {
+            return;
+        };
+        self.refresh_desktop_icons(sw, sh);
+        // L'icône doit apparaître là où le clic droit a été fait (case libre la plus proche).
+        let blocked = self.desktop_blocked_rects(sw, sh);
+        let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
+        let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
+        let occupied: HashSet<(i32, i32)> = self
+            .desktop_icons
+            .iter()
+            .filter(|i| i.path != path)
+            .map(|i| desktop_pos_cell(i.pos))
+            .collect();
+        let desired = desktop_pos_cell(origin);
+        let cell = if desktop_cell_free(desired, &occupied, &blocked, sw, sh, cols, rows) {
+            desired
+        } else {
+            nearest_free_cell(desired, &occupied, &blocked, sw, sh, cols, rows)
+        };
+        let pos = desktop_cell_pos(cell.0, cell.1);
+        if let Some(ic) = self.desktop_icons.iter_mut().find(|i| i.path == path) {
+            ic.pos = pos;
         }
+        self.config.desktop_icon_positions.insert(path.clone(), [pos.x, pos.y]);
+        self.mark_dirty();
+        self.start_desktop_rename(&path);
     }
 
     /// Crée un nouvel élément dans le dossier source d'un container Folder Portal.
@@ -987,6 +1011,12 @@ impl PalisadesApp {
 
     fn apply_desktop_icon_menu(&mut self, id: &str, path: &str, ctx: &egui::Context, mpos: Pos2) {
         let targets = self.desktop_menu_targets(path);
+        if let Some(kind) = id.strip_prefix("newinfolder:") {
+            if shell::create_new_item(path, kind).is_some() {
+                self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            }
+            return;
+        }
         match id {
             "open" => {
                 if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
@@ -1067,6 +1097,14 @@ impl PalisadesApp {
     }
 
     fn apply_item_menu(&mut self, id: &str, im: &ItemMenuState, ctx: &egui::Context) {
+        if let Some(kind) = id.strip_prefix("newinfolder:") {
+            let dir = im.item.launch_path();
+            if shell::create_new_item(&dir, kind).is_some() {
+                self.portal_cache.clear();
+                self.mark_dirty();
+            }
+            return;
+        }
         let item = &im.item;
         match id {
             "open" => shell::launch(&item.launch_path()),
@@ -4381,6 +4419,7 @@ impl PalisadesApp {
             let path = im.item.launch_path();
             let is_exe = path.to_lowercase().ends_with(".exe");
             let is_existing_file = !path.is_empty() && std::path::Path::new(&path).is_file();
+            let is_dir = !path.is_empty() && std::path::Path::new(&path).is_dir();
             let is_shortcut_file = {
                 let l = path.to_lowercase();
                 l.ends_with(".lnk") || l.ends_with(".url")
@@ -4403,6 +4442,19 @@ impl PalisadesApp {
                 }
                 if is_existing_file || is_exe {
                     entries.push(menu::Entry::item("admin", "Run as administrator"));
+                }
+                if is_dir {
+                    entries.push(
+                        menu::Entry::sub(
+                            "Nouveau",
+                            vec![
+                                menu::Entry::item("newinfolder:folder", "Dossier").with_icon("folder"),
+                                menu::Entry::item("newinfolder:txt", "Document texte (.txt)"),
+                                menu::Entry::item("newinfolder:zip", "Dossier compressé (.zip)"),
+                            ],
+                        )
+                        .with_icon("folder"),
+                    );
                 }
                 entries.push(menu::Entry::sep());
                 entries.push(menu::Entry::item("copypath", "Copy path"));
@@ -4649,6 +4701,18 @@ impl PalisadesApp {
                         )
                         .with_icon("openwith"),
                     );
+                } else {
+                    entries.push(
+                        menu::Entry::sub(
+                            "Nouveau",
+                            vec![
+                                menu::Entry::item("newinfolder:folder", "Dossier").with_icon("folder"),
+                                menu::Entry::item("newinfolder:txt", "Document texte (.txt)"),
+                                menu::Entry::item("newinfolder:zip", "Dossier compressé (.zip)"),
+                            ],
+                        )
+                        .with_icon("folder"),
+                    );
                 }
             }
             entries.push(menu::Entry::sep());
@@ -4756,9 +4820,9 @@ impl PalisadesApp {
             if let Some(id) = clicked {
                 match id.as_str() {
                     "palisades" => self.dashboard_open = true,
-                    "new:folder" => self.create_desktop_new("folder", sw, sh),
-                    "new:txt" => self.create_desktop_new("txt", sw, sh),
-                    "new:zip" => self.create_desktop_new("zip", sw, sh),
+                    "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
+                    "new:txt" => self.create_desktop_new("txt", mpos, sw, sh),
+                    "new:zip" => self.create_desktop_new("zip", mpos, sw, sh),
                     "desk_display" => shell::launch("ms-settings:display"),
                     "desk_personalize" => shell::launch("ms-settings:personalization"),
                     "desk_shell" => {

@@ -566,13 +566,35 @@ impl PalisadesApp {
             && (self.selected_container.map(|i| i < self.config.containers.len()).unwrap_or(false)
                 || self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false));
         if has_selection {
+            // Panneau latéral : marges 12/20/16 comme une carte du contenu,
+            // largeur fixe bornée pour que les sliders/valeurs ne débordent plus.
             egui::Panel::right("dash_custom")
-                .exact_size(300.0)
-                .frame(Frame::new().fill(GUI_CARD).stroke(Stroke::new(1.0, GUI_BORDER)))
+                .exact_size(320.0)
+                .frame(
+                    Frame::new()
+                        .fill(GUI_BG)
+                        .inner_margin(egui::Margin { left: 12, right: 20, top: 16, bottom: 16 }),
+                )
                 .show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt("dash_custom_scroll").show(ui, |ui| {
-                        self.draw_customization(ui);
-                    });
+                    let outer_w = ui.available_width();
+                    Frame::new()
+                        .fill(GUI_CARD)
+                        .stroke(Stroke::new(1.0, GUI_BORDER))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(16))
+                        .show(ui, |ui| {
+                            let content_w = (outer_w - 32.0).max(120.0);
+                            ui.set_width(content_w);
+                            ui.set_max_width(content_w);
+                            egui::ScrollArea::vertical()
+                                .id_salt("dash_custom_scroll")
+                                .max_width(content_w)
+                                .show(ui, |ui| {
+                                    ui.set_width(content_w);
+                                    ui.set_max_width(content_w);
+                                    self.draw_customization(ui);
+                                });
+                        });
                 });
         }
 
@@ -852,34 +874,40 @@ impl PalisadesApp {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left_w);
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                            ui.label(
-                                egui::RichText::new("Dashboard")
-                                    .font(semibold(28.0))
-                                    .color(GUI_TEXT),
-                            );
-                            ui.add_space(12.0);
-                            self.theme_combo(ui);
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                            let btn = egui::Button::new(
-                                egui::RichText::new("New +")
-                                    .font(semibold(13.0))
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(Color32::from_rgb(0x3B, 0x82, 0xF6))
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(72.0, 30.0));
-                            let resp = ui.add(btn);
-                            if resp.clicked() {
-                                self.new_menu = Some(Pos2::new(resp.rect.left(), resp.rect.bottom() + 4.0));
-                            }
-                        });
-                    });
+                    // En-tête cadré en hauteur (titre + combo = ~72 px) : un
+                    // right_to_left sans hauteur bornée étirait la ligne sur tout
+                    // le viewport et poussait la suite du dashboard hors écran.
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(left_w, 78.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                ui.label(
+                                    egui::RichText::new("Dashboard")
+                                        .font(semibold(28.0))
+                                        .color(GUI_TEXT),
+                                );
+                                ui.add_space(12.0);
+                                self.theme_combo(ui);
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                                let btn = egui::Button::new(
+                                    egui::RichText::new("New +")
+                                        .font(semibold(13.0))
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(0x3B, 0x82, 0xF6))
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(Vec2::new(72.0, 30.0));
+                                let resp = ui.add(btn);
+                                if resp.clicked() {
+                                    self.new_menu = Some(Pos2::new(resp.rect.left(), resp.rect.bottom() + 4.0));
+                                }
+                            });
+                        },
+                    );
                     ui.add_space(16.0);
 
                     ui.horizontal(|ui| {
@@ -2662,7 +2690,11 @@ impl PalisadesApp {
                 self.selected_container = None;
                 return;
             }
-            ui.label(egui::RichText::new("Container Properties").size(16.0).strong().color(ACCENT));
+            ui.label(
+                egui::RichText::new("Style & Theme Customization")
+                    .font(semibold(16.0))
+                    .color(ACCENT),
+            );
             ui.add_space(8.0);
             let mut changed = false;
             {

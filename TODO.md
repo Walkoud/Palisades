@@ -15,6 +15,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Partie 26 — Tests headless egui (`cargo test --offline` : overlay, dashboard 9 pages, Island, barre Now Playing, animations collapse/Android, géométrie du viewport Island ; sans fenêtre ni worker ; ne couvre pas `update_impl` ni les vrais viewports)
 - [x] Partie 27 - Menus .NET complets portés dans Rust (inventaire docs/MENUS_DOTNET_RUST.md, widgets/barre Now Playing/Island/multi-sélection bureau, tests verts)
 - [x] Partie 28 - Ouverture des dossiers (explorer.exe, lignes Détails cliquables), menu Nouveau (Dossier/Texte/ZIP) bureau + Folder Portal, dashboard Arctic Shelter fidèle (logo/icônes XAML réels, titre, boutons, cartes), tests verts
+- [x] Partie 29 - Correctifs dashboard (marges panneau latéral, en-tête sans étirement) + création nouveau à la position du clic droit et dans les dossiers, tests verts
 
 ### À faire (ordre indicatif)
 - [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)
