@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicUsize, Ordering};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -309,6 +309,15 @@ pub fn send_to_bottom(title: &str) {
 
 static MINIMIZE_EVENT: AtomicBool = AtomicBool::new(false);
 static MOUSE_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+static HOTKEY_EVENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Identifiants des hotkeys globaux reçus (WM_HOTKEY) depuis le dernier appel.
+pub fn take_hotkey_events() -> Vec<u32> {
+    match HOTKEY_EVENTS.lock() {
+        Ok(mut v) => std::mem::take(&mut *v),
+        Err(_) => Vec::new(),
+    }
+}
 
 /// Vrai si Win+D/Win+M a minimisé une de nos fenêtres (consommé par la boucle UI).
 pub fn take_minimize_event() -> bool {
@@ -344,6 +353,7 @@ unsafe extern "system" fn minimize_watch_proc(
         SWP_HIDEWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS,
     };
     const WM_NCHITTEST: u32 = 0x0084;
+    const WM_HOTKEY: u32 = 0x0312;
     const WM_SYSCOMMAND: u32 = 0x0112;
     const WM_SIZE: u32 = 0x0005;
     const WM_WINDOWPOSCHANGING: u32 = 0x0046;
@@ -355,6 +365,15 @@ unsafe extern "system" fn minimize_watch_proc(
         && hwnd.0 as isize == OVERLAY_HWND.load(Ordering::Relaxed)
     {
         return LRESULT(-1);
+    }
+    if msg == WM_HOTKEY {
+        if let Ok(mut v) = HOTKEY_EVENTS.lock() {
+            v.push(wp.0 as u32);
+        }
+        if let Some(ctx) = MOUSE_WAKE_CTX.get() {
+            ctx.request_repaint();
+        }
+        return LRESULT(0);
     }
     if msg == WM_SYSCOMMAND && (wp.0 & 0xFFF0) == SC_MINIMIZE {
         MINIMIZE_EVENT.store(true, Ordering::Relaxed);
@@ -460,6 +479,91 @@ pub fn install_no_minimize(title: &str) {
             OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         }
         let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, minimize_watch_proc as *const () as isize);
+    }
+}
+
+// ---------- Reveil evenementiel sur survol des zones interactives ----------
+// Remplace le polling 100 ms en passthrough : un hook souris bas niveau (execute
+// sur le thread UI pendant la pompe a messages, cout nul au repos) compare le
+// curseur aux rectangles interactifs publies par l'overlay et ne demande un
+// repaint que lorsque le mode clic-traversant doit basculer (entree/sortie d'un
+// container, gadget, onglet curtain ou menu).
+
+const MAX_HIT_RECTS: usize = 64;
+static HIT_RECTS: [[AtomicI32; 4]; MAX_HIT_RECTS] =
+    [const { [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)] }; MAX_HIT_RECTS];
+static HIT_COUNT: AtomicUsize = AtomicUsize::new(0);
+static MOUSE_WAKE_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Publie les rectangles interactifs ecran (pixels physiques, x1/y1/x2/y2)
+/// pour le hook souris. Appele a chaque frame overlay (quelques stores atomiques).
+pub fn set_interactive_rects(rects: &[(i32, i32, i32, i32)]) {
+    let n = rects.len().min(MAX_HIT_RECTS);
+    for (i, r) in rects.iter().take(n).enumerate() {
+        HIT_RECTS[i][0].store(r.0, Ordering::Relaxed);
+        HIT_RECTS[i][1].store(r.1, Ordering::Relaxed);
+        HIT_RECTS[i][2].store(r.2, Ordering::Relaxed);
+        HIT_RECTS[i][3].store(r.3, Ordering::Relaxed);
+    }
+    HIT_COUNT.store(n, Ordering::Release);
+}
+
+fn point_in_interactive(x: i32, y: i32) -> bool {
+    let n = HIT_COUNT.load(Ordering::Acquire).min(MAX_HIT_RECTS);
+    for i in 0..n {
+        let x1 = HIT_RECTS[i][0].load(Ordering::Relaxed);
+        let y1 = HIT_RECTS[i][1].load(Ordering::Relaxed);
+        let x2 = HIT_RECTS[i][2].load(Ordering::Relaxed);
+        let y2 = HIT_RECTS[i][3].load(Ordering::Relaxed);
+        if x >= x1 && x <= x2 && y >= y1 && y <= y2 {
+            return true;
+        }
+    }
+    false
+}
+
+unsafe extern "system" fn mouse_ll_proc(
+    code: i32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MSLLHOOKSTRUCT};
+    const WM_MOUSEMOVE: usize = 0x0200;
+    if code >= 0 && wp.0 == WM_MOUSEMOVE && lp.0 != 0 {
+        let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
+        let inside = point_in_interactive(info.pt.x, info.pt.y);
+        let passthrough = MOUSE_PASSTHROUGH.load(Ordering::Relaxed);
+        // Transition a venir : on entre dans une zone alors qu'on est en
+        // passthrough, ou on en sort alors qu'on est interactif. Jamais de
+        // reveil quand une app plein ecran (jeu) a le focus : l'overlay est
+        // derriere elle et n'a rien a reevaluer.
+        if inside == passthrough && !foreground_is_fullscreen() {
+            if let Some(ctx) = MOUSE_WAKE_CTX.get() {
+                ctx.request_repaint();
+            }
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+pub fn install_mouse_hook(ctx: egui::Context) {
+    use windows::Win32::Foundation::HINSTANCE;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_MOUSE_LL};
+    let _ = MOUSE_WAKE_CTX.set(ctx);
+    static MOUSE_HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+    if MOUSE_HOOK_HANDLE.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    unsafe {
+        let hmod = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
+        match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
+            Ok(h) => {
+                MOUSE_HOOK_HANDLE.store(h.0 as isize, Ordering::Relaxed);
+                log_line("mouse wake hook installed");
+            }
+            Err(_) => log_line("mouse wake hook FAILED"),
+        }
     }
 }
 

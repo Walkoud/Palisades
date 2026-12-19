@@ -32,9 +32,82 @@ pub struct Settings {
     pub plugins_enabled: HashMap<String, bool>,
     #[serde(default)]
     pub football_favorites: Vec<String>,
+    #[serde(default = "dtrue2")]
+    pub snap_enabled: bool,
+    #[serde(default = "d300u32")]
+    pub private_box_auto_lock_seconds: u32,
+    #[serde(default = "dtrue2")]
+    pub auto_snapshot_enabled: bool,
+    #[serde(default = "d10")]
+    pub max_snapshots: usize,
+    #[serde(default = "d08")]
+    pub radio_volume: f32,
+    // ---- Dynamic Island (partie 17) ----
+    #[serde(default = "d_topcenter")]
+    pub island_placement: String,
+    #[serde(default)]
+    pub island_offset_x: f32,
+    #[serde(default)]
+    pub island_offset_y: f32,
+    #[serde(default = "d96")]
+    pub island_opacity: f32,
+    #[serde(default = "d28f")]
+    pub island_corner_radius: f32,
+    #[serde(default = "d_island_widgets")]
+    pub island_widgets: Vec<String>,
+    #[serde(default)]
+    pub island_widget_heights: HashMap<String, f32>,
+    // ---- Now Playing (partie 18) ----
+    #[serde(default = "d_np_layout")]
+    pub nowplaying_layout: String,
+    #[serde(default = "d_np_bg")]
+    pub nowplaying_bg_color: String,
+    #[serde(default = "d_np_fg")]
+    pub nowplaying_text_color: String,
+    #[serde(default = "d_np_accent")]
+    pub nowplaying_accent_color: String,
+    #[serde(default)]
+    pub nowplaying_pinned_source: String,
+    // ---- Football (partie 22) ----
+    #[serde(default)]
+    pub football_favorite_leagues: Vec<String>,
+    #[serde(default = "d_fb_refresh")]
+    pub football_refresh_minutes: u32,
+    #[serde(default = "dtrue2")]
+    pub football_show_crests: bool,
+    #[serde(default = "d_fb_card")]
+    pub football_card_style: String,
+    // ---- Dashboard / apparence (partie 23-24) ----
+    #[serde(default)]
+    pub language: String,
+    #[serde(default = "d_gui_accent")]
+    pub gui_accent: String,
+    #[serde(default = "d_gui_bg")]
+    pub gui_bg: String,
+    #[serde(default = "d_gui_text")]
+    pub gui_text: String,
 }
 
+fn d08() -> f32 { 0.8 }
+fn d_topcenter() -> String { "TopCenter".to_string() }
+fn d96() -> f32 { 96.0 }
+fn d28f() -> f32 { 28.0 }
+fn d_island_widgets() -> Vec<String> {
+    ["NowPlaying", "Clock", "System", "Radio", "Football"].into_iter().map(|s| s.to_string()).collect()
+}
+fn d_np_layout() -> String { "Default".to_string() }
+fn d_np_bg() -> String { "#101418".to_string() }
+fn d_np_fg() -> String { "#FFFFFF".to_string() }
+fn d_np_accent() -> String { "#7DD3FC".to_string() }
+fn d_fb_refresh() -> u32 { 10 }
+fn d_fb_card() -> String { "Default".to_string() }
+fn d_gui_accent() -> String { "#7DD3FC".to_string() }
+fn d_gui_bg() -> String { "#11161B".to_string() }
+fn d_gui_text() -> String { "#E2F1FF".to_string() }
+
 fn dtrue2() -> bool { true }
+fn d300u32() -> u32 { 300 }
+fn d10() -> usize { 10 }
 fn deng1() -> String { "eng.1".to_string() }
 fn d100f() -> f32 { 100.0 }
 fn disland() -> String { "AMOLED".to_string() }
@@ -58,6 +131,31 @@ impl Default for Settings {
             island_expand_duration_ms: 380,
             plugins_enabled: HashMap::new(),
             football_favorites: Vec::new(),
+            snap_enabled: true,
+            private_box_auto_lock_seconds: 300,
+            auto_snapshot_enabled: true,
+            max_snapshots: 10,
+            radio_volume: 0.8,
+            island_placement: d_topcenter(),
+            island_offset_x: 0.0,
+            island_offset_y: 0.0,
+            island_opacity: 96.0,
+            island_corner_radius: 28.0,
+            island_widgets: d_island_widgets(),
+            island_widget_heights: HashMap::new(),
+            nowplaying_layout: d_np_layout(),
+            nowplaying_bg_color: d_np_bg(),
+            nowplaying_text_color: d_np_fg(),
+            nowplaying_accent_color: d_np_accent(),
+            nowplaying_pinned_source: String::new(),
+            football_favorite_leagues: Vec::new(),
+            football_refresh_minutes: 10,
+            football_show_crests: true,
+            football_card_style: d_fb_card(),
+            language: String::new(),
+            gui_accent: d_gui_accent(),
+            gui_bg: d_gui_bg(),
+            gui_text: d_gui_text(),
         }
     }
 }
@@ -74,6 +172,20 @@ pub struct DiscordSettings {
     pub show_when_idle: bool,
     #[serde(default = "dtrue2")]
     pub show_when_paused: bool,
+    #[serde(default)]
+    pub buttons_enabled: bool,
+    #[serde(default)]
+    pub button1_label: String,
+    #[serde(default)]
+    pub button1_url: String,
+    #[serde(default)]
+    pub button2_label: String,
+    #[serde(default)]
+    pub button2_url: String,
+    #[serde(default = "dtrue2")]
+    pub show_elapsed: bool,
+    #[serde(default = "dtrue2")]
+    pub show_app: bool,
 }
 
 impl Default for DiscordSettings {
@@ -84,6 +196,13 @@ impl Default for DiscordSettings {
             private_mode: false,
             show_when_idle: false,
             show_when_paused: true,
+            buttons_enabled: false,
+            button1_label: String::new(),
+            button1_url: String::new(),
+            button2_label: String::new(),
+            button2_url: String::new(),
+            show_elapsed: true,
+            show_app: true,
         }
     }
 }
@@ -91,9 +210,18 @@ impl Default for DiscordSettings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub name: String,
+    #[serde(default)]
     pub created_at: String,
     pub containers: Vec<Container>,
     pub gadgets: Vec<GadgetInstance>,
+    /// "Manual" ou "Auto" (snapshot pris sur changement de résolution).
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub theme_name: String,
+    /// 0.0 = ancien snapshot sans opacité globale enregistrée.
+    #[serde(default)]
+    pub global_opacity: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,5 +298,91 @@ impl AppConfig {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    /// Dossier des sauvegardes automatiques, à côté de la config courante.
+    pub fn backups_dir(config_path: &std::path::Path) -> PathBuf {
+        config_path
+            .parent()
+            .map(|p| p.join("backups"))
+            .unwrap_or_else(|| PathBuf::from("backups"))
+    }
+
+    /// Copie tous les `*.json` du dossier de config dans `backups/` et ne garde
+    /// que les `keep` fichiers les plus récents (auto-backup toutes les 5 min).
+    pub fn backup_configs(config_path: &std::path::Path, keep: usize) -> Result<usize, String> {
+        let Some(dir) = config_path.parent() else {
+            return Ok(0);
+        };
+        let backups = Self::backups_dir(config_path);
+        std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut copied = 0usize;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let is_json = p
+                    .extension()
+                    .map(|e| e.eq_ignore_ascii_case("json"))
+                    .unwrap_or(false);
+                if !is_json || !p.is_file() {
+                    continue;
+                }
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "config".to_string());
+                let dest = backups.join(format!("{}_{}.json", stem, stamp));
+                if std::fs::copy(&p, &dest).is_ok() {
+                    copied += 1;
+                }
+            }
+        }
+        // Purge : plus anciens fichiers supprimés au-delà de `keep`.
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&backups) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let t = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    files.push((t, p));
+                }
+            }
+        }
+        files.sort_by_key(|(t, _)| *t);
+        let keep = keep.max(1);
+        if files.len() > keep {
+            let remove = files.len() - keep;
+            for (_, p) in files.into_iter().take(remove) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(copied)
+    }
+
+    /// Exporte la config au format Rust (JSON indenté) vers un fichier choisi.
+    pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
+        self.save(path)
+    }
+
+    /// Importe une config Rust exportée. Retourne un avertissement si la version
+    /// du fichier est plus récente que celle du binaire.
+    pub fn import_from(path: &std::path::Path) -> Result<(Self, Option<String>), String> {
+        let cfg = Self::load(path)?;
+        let warn = if cfg.version > 1 {
+            Some(format!(
+                "Warning: this config was created by a newer version (v{}, app supports v1). Unsupported settings may be ignored.",
+                cfg.version
+            ))
+        } else {
+            None
+        };
+        Ok((cfg, warn))
     }
 }

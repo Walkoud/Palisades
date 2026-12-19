@@ -2,6 +2,40 @@
 
 Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est finie quand sa définition de "fait" est vérifiée (build + test manuel), pas avant.
 
+## Suivi par parties — cocher une case à chaque partie livrée
+
+Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
+
+### Fait
+- [x] Partie 1 — Doc : matrice exhaustive .NET → Rust (100 fichiers, `docs/COVERAGE_DOTNET_RUST.md`) + écart consolidé (`docs/MISSING_VS_DOTNET.md`)
+- [x] Partie 2 — Overlay transparent AMD : viewport enfant + hôte 1x1 + `WS_EX_LAYERED` précoce (ADR-016)
+- [x] Partie 3 — Moteur d'animation temporel `src/core/anim.rs` (`Tween`, `HeightAnimator`, tests)
+- [x] Partie 4 — Animation repli/dépli des containers (smoothstep, clip sans re-layout, repaint pendant l'animation)
+- [x] Partie 5 — Instrumentation frame time `PALISADES_FRAMESTATS=1` (rafales actives, une ligne par animation dans `%TEMP%\palisades_frames.log`)
+- [x] Partie 26 — Tests headless egui (`cargo test --offline` : overlay, dashboard 9 pages, Island, barre Now Playing, animations collapse/Android, géométrie du viewport Island ; sans fenêtre ni worker ; ne couvre pas `update_impl` ni les vrais viewports)
+
+### À faire (ordre indicatif)
+- [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)
+- [ ] Partie 7 — Mesurer 240 Hz un repli/dépli (`PALISADES_FRAMESTATS=1`) et consigner dans docs/PERF.md
+- [x] Partie 8 — Expand/collapse animé de l'Island (ease-out-cubic, `island_expand_duration_ms`, resize du viewport)
+- [x] Partie 9 — Panneau Android animé (ouverture/fermeture) et transitions hover
+- [ ] Partie 10 — Supprimer le polling 100 ms passthrough (repaint sur événement) et réduire le tick 500 ms (codé : hook souris `WH_MOUSE_LL` + tick 2 s ; build/test reportés)
+- [ ] Partie 11 — Auto-hide réel : repli après `auto_hide_delay_ms`, restauration au survol, animé — codé (non buildé/testé)
+- [ ] Partie 12 — Private Box : auto-lock après N s, bouton Lock dashboard, CSPRNG + comparaison constante — codé (non buildé/testé)
+- [ ] Partie 13 — Snap/anti-collision + clamp du drag (marge 40 px) + resize sur multiples d'icônes — codé (non buildé/testé)
+- [ ] Partie 14 — Hotkeys globaux par raccourci et bouton SVG (`RegisterHotKey`) — codé (non buildé/testé)
+- [ ] Partie 15 — Auto-backup 5 min (20 backups) + instance unique + `crash.log` — codé (non buildé/testé)
+- [ ] Partie 16 — Export/Import config JSON + auto-snapshot/max snapshots — codé (non buildé/testé)
+- [ ] Partie 17 — Dynamic Island : placements, offsets, hauteurs par widget, opacité/rayon (pin/barre taskbar : voir ADR-008) — codé (non buildé/testé)
+- [ ] Partie 18 — Now Playing : 5 layouts, couleurs (12/13), progression + libellés, source persistée — codé (non buildé/testé)
+- [ ] Partie 19 — Post-it : corriger l'effacement des couleurs/marges, B/I/U, titre, `notes.json` — partiel : bug custom couleurs/marges + titre (reste B/I/U, notes.json)
+- [ ] Partie 20 — Radio : pause/reprise, prev/next favori, tag search, volume persisté, artwork — partiel : pause/reprise, prev/next favori, tag search, volume persisté (reste artwork)
+- [ ] Partie 21 — Discord : boutons/URLs, priorité, artwork (Piped + Apple Search/iTunes), retry — partiel : boutons/URLs, show elapsed/app, limite 2 boutons (reste priorité, artwork, retry)
+- [ ] Partie 22 — Football : ligues/favoris, sections, styles de cartes, détails match — partiel : ligues favorites, sections Favoris/Autres, styles de cartes, refresh auto, toggle crests (reste détails match)
+- [ ] Partie 23 — Thèmes/snapshots/live preview/copier propriétés/reset database — partiel : création/suppression thème XAML, ouverture dossier, reset database (reste live preview, copier propriétés)
+- [ ] Partie 24 — Langue EN/FR, update checker, tray notifications, GUI theme/Contributors — partiel : langue persistée, tooltip tray suspendu (reste dictionnaire, update checker, notifications, GUI theme, contributors)
+- [ ] Partie 25 — Multi-écrans + DPI, RAM < 50 Mo
+
 ## Phase 0 — Squelette docs + code
 
 - [x] Arborescence créée (src/, docs/, .md racine)

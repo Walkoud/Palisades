@@ -22,7 +22,7 @@ Ce projet est développé exclusivement par des agents IA, en plusieurs sessions
 
 1. cargo build (réparer avant de continuer).
 2. Test manuel ciblé selon la définition de "fait" de la phase dans TODO.md.
-3. Cocher la tâche dans TODO.md.
+3. Cocher la tâche dans TODO.md et la partie livrée dans la section « Suivi par parties » de TODO.md (une case par partie livrée : codé + check/tests verts ; validation runtime dans la partie dédiée).
 4. Mettre à jour CHANGELOG.md si comportement visible.
 5. Si une décision change : nouvel ADR dans docs/DECISIONS.md (numéro suivant, jamais réécrire un ADR passé, le superseder).
 6. Échec rencontré : consigner immédiatement dans ATTEMPTS.md (format dans le fichier), puis changer d'approche.
@@ -34,5 +34,5 @@ ATTEMPTS.md est la mémoire partagée des échecs. Règle héritée du projet .N
 ## Style
 
 - Code et commits en anglais ou français sobre, commentaires courts.
-- Réponses à l'utilisateur courtes et factuelles : fait / vérifié / reste.
+- Réponses à l'utilisateur courtes et factuelles : fait / vérifié / reste. Commencer par la case de la partie livrée (ex. `- [x] Partie N — ...`).
 - Pas d'emoji, pas de promesse sur ce qui n'a pas été build ni testé.

@@ -180,6 +180,75 @@ fn parse_xaml_theme(text: &str, stem: &str) -> Option<XamlTheme> {
     Some(t)
 }
 
+/// Dossier utilisateur des thèmes XAML (`%APPDATA%\Palisades\Themes`).
+pub fn themes_dir() -> std::path::PathBuf {
+    let dir = std::env::var("APPDATA")
+        .map(|a| std::path::PathBuf::from(a).join("Palisades").join("Themes"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("Themes"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Crée un fichier `.xaml` de thème à partir des couleurs d'un container.
+pub fn create_xaml_theme(
+    name: &str,
+    header: &str,
+    body: &str,
+    title: &str,
+    labels: &str,
+    corner: f32,
+) -> Result<std::path::PathBuf, String> {
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let clean = if clean.is_empty() { "CustomTheme".to_string() } else { clean };
+    let dir = themes_dir();
+    let mut path = dir.join(format!("{}.xaml", clean));
+    if path.exists() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        path = dir.join(format!("{}_{}.xaml", clean, stamp));
+    }
+    let xml = format!(
+        "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:sys=\"clr-namespace:System;assembly=mscorlib\">\n  <sys:String x:Key=\"ThemeName\">{}</sys:String>\n  <SolidColorBrush x:Key=\"ContainerHeaderBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBackgroundBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerTitleForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerLabelsForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBorderBrush\" Color=\"#25FFFFFF\"/>\n  <sys:Double x:Key=\"ContainerCornerRadius\">{}</sys:Double>\n</ResourceDictionary>\n",
+        name.trim(),
+        header,
+        body,
+        title,
+        labels,
+        corner
+    );
+    std::fs::write(&path, xml).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Supprime un thème XAML personnalisé (par son nom affiché) du dossier utilisateur.
+pub fn delete_custom_theme(name: &str) -> Result<(), String> {
+    let dir = themes_dir();
+    let rd = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let is_xaml = p.extension().map(|e| e.eq_ignore_ascii_case("xaml")).unwrap_or(false);
+        if !is_xaml {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if let Some(t) = parse_xaml_theme(&text, &stem) {
+                if t.name == name {
+                    std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("Theme file not found".to_string())
+}
+
 /// Charge les thèmes XAML de %APPDATA%\Palisades\Themes et <exe>\Themes.
 pub fn custom_themes() -> Vec<XamlTheme> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();

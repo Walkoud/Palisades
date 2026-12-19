@@ -17,21 +17,42 @@ fn derive_key(password: &str, salt: &[u8]) -> [u8; KEY_SIZE] {
 }
 
 fn random_bytes(n: usize) -> Vec<u8> {
-    let mut seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E3779B97F4A7C15)
-        ^ ((std::process::id() as u64) << 32)
-        ^ 0xA0761D6478BD642F;
-    let mut out = Vec::with_capacity(n);
-    while out.len() < n {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        out.extend_from_slice(&seed.to_le_bytes());
+    use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+    let mut out = vec![0u8; n];
+    if n > 0 {
+        let status = unsafe {
+            BCryptGenRandom(None, &mut out, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        };
+        if status.0 != 0 {
+            // Repli improbable (BCrypt indisponible) : jamais de secret en clair,
+            // on garde un mélange dépendant du temps/pid plutôt que des zéros.
+            let mut seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0x9E3779B97F4A7C15)
+                ^ ((std::process::id() as u64) << 32)
+                ^ 0xA0761D6478BD642F;
+            for b in out.iter_mut() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *b = seed as u8;
+            }
+        }
     }
-    out.truncate(n);
     out
+}
+
+/// Comparaison à temps constant (pas de sortie anticipée sur le premier octet différent).
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
 }
 
 pub fn hash_password(password: &str) -> String {
@@ -50,7 +71,7 @@ pub fn verify_password(password: &str, stored_b64: &str) -> bool {
     }
     let (salt, expected) = stored.split_at(SALT_SIZE);
     let actual = derive_key(password, salt);
-    actual == expected
+    constant_time_eq(&actual, expected)
 }
 
 pub fn encrypt_string(plaintext: &str, password: &str) -> String {

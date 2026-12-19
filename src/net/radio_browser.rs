@@ -10,6 +10,7 @@ pub enum RadioCmd {
     Play { url: String, name: String },
     Stop,
     Volume(f32),
+    TogglePause,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +60,15 @@ pub fn spawn_worker(cmd_rx: Receiver<RadioCmd>, ev_tx: Sender<RadioEvent>) {
                     volume = v.clamp(0.0, 1.0);
                     if let Some(s) = &sink {
                         s.set_volume(volume);
+                    }
+                }
+                Ok(RadioCmd::TogglePause) => {
+                    if let Some(s) = &sink {
+                        if s.is_paused() {
+                            s.play();
+                        } else {
+                            s.pause();
+                        }
                     }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -114,17 +124,8 @@ fn start_playback(
     Ok(())
 }
 
-pub fn search(query: &str) -> Result<Vec<Station>, String> {
-    let encoded = percent_encode(query);
-    let url = if encoded.is_empty() {
-        "https://de1.api.radio-browser.info/json/stations/topvote/40?hidebroken=true".to_string()
-    } else {
-        format!(
-            "https://de1.api.radio-browser.info/json/stations/search?name={}&limit=40&hidebroken=true&order=clickcount&reverse=true",
-            encoded
-        )
-    };
-    let body = ureq::get(&url)
+fn fetch_stations(url: &str) -> Result<Vec<Station>, String> {
+    let body = ureq::get(url)
         .set("User-Agent", "PalisadesRust/0.1")
         .timeout(Duration::from_secs(15))
         .call()
@@ -149,6 +150,27 @@ pub fn search(query: &str) -> Result<Vec<Station>, String> {
         })
         .filter(|s| !s.url.is_empty())
         .collect())
+}
+
+pub fn search(query: &str) -> Result<Vec<Station>, String> {
+    let encoded = percent_encode(query.trim());
+    if encoded.is_empty() {
+        return fetch_stations(
+            "https://de1.api.radio-browser.info/json/stations/topvote/40?hidebroken=true",
+        );
+    }
+    // Recherche fusionnée nom + tag : le nom d'abord, puis fallback tag si vide.
+    let by_name = fetch_stations(&format!(
+        "https://de1.api.radio-browser.info/json/stations/search?name={}&limit=40&hidebroken=true&order=clickcount&reverse=true",
+        encoded
+    ))?;
+    if !by_name.is_empty() {
+        return Ok(by_name);
+    }
+    fetch_stations(&format!(
+        "https://de1.api.radio-browser.info/json/stations/search?tag={}&limit=40&hidebroken=true&order=clickcount&reverse=true",
+        encoded
+    ))
 }
 
 fn percent_encode(s: &str) -> String {

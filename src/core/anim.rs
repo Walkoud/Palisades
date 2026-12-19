@@ -1,0 +1,318 @@
+//! Animations basées sur le temps (équivalent WPF CompositionTarget.Rendering).
+//! Chaque animation est un Tween `{ from, to, start, duration, easing }` : la valeur
+//! ne dépend que du temps écoulé, jamais du nombre de frames (docs/MISSING_VS_DOTNET.md §1.3).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Easing {
+    Linear,
+    /// Courbe du .NET : t*t*(3-2t)
+    Smoothstep,
+    /// Sortie douce pour les expand (Island, panneaux).
+    EaseOutCubic,
+}
+
+impl Easing {
+    pub fn apply(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Easing::Linear => t,
+            Easing::Smoothstep => t * t * (3.0 - 2.0 * t),
+            Easing::EaseOutCubic => 1.0 - (1.0 - t).powi(3),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+    easing: Easing,
+}
+
+impl Tween {
+    pub fn new(from: f32, to: f32, start: Instant, duration: Duration, easing: Easing) -> Self {
+        Tween { from, to, start, duration, easing }
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    /// Change la cible sans saut : la nouvelle animation repart de la valeur courante.
+    pub fn retarget(&mut self, now: Instant, to: f32, duration: Duration, easing: Easing) {
+        let cur = self.sample(now);
+        if (cur - to).abs() < 0.01 {
+            self.from = to;
+            self.to = to;
+            self.start = now;
+            self.duration = Duration::ZERO;
+            self.easing = easing;
+            return;
+        }
+        self.from = cur;
+        self.to = to;
+        self.start = now;
+        self.duration = duration;
+        self.easing = easing;
+    }
+
+    pub fn sample(&self, now: Instant) -> f32 {
+        if self.duration.is_zero() {
+            return self.to;
+        }
+        let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
+        let total = self.duration.as_secs_f32();
+        let t = (elapsed / total).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * self.easing.apply(t)
+    }
+
+    pub fn is_done(&self, now: Instant) -> bool {
+        (self.to - self.from).abs() < 0.01 || now.saturating_duration_since(self.start) >= self.duration
+    }
+}
+
+/// Hauteurs animées des containers (collapse/expand), clé = id de container.
+/// Gère l'état précédent, le démarrage sur bascule et le retarget sans saut.
+#[derive(Default)]
+pub struct HeightAnimator {
+    anims: HashMap<String, Tween>,
+    heights: HashMap<String, f32>,
+    expanded: HashMap<String, bool>,
+}
+
+impl HeightAnimator {
+    /// Retourne `(hauteur visible, animating)`. Ne démarre rien au premier rendu ;
+    /// démarre un tween quand l'état replié/déplié change ; retarge sans saut si la
+    /// cible change en vol ; supprime le tween à la fin exacte.
+    pub fn height(
+        &mut self,
+        id: &str,
+        expanded: bool,
+        target: f32,
+        duration_ms: f32,
+        now: Instant,
+    ) -> (f32, bool) {
+        let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
+        if let Some(tw) = self.anims.get_mut(id) {
+            if (tw.target() - target).abs() > 0.5 {
+                tw.retarget(now, target, dur, Easing::Smoothstep);
+            }
+        } else if self.expanded.get(id).map(|pe| *pe != expanded).unwrap_or(false) {
+            let from = self.heights.get(id).copied().unwrap_or(target);
+            self.anims
+                .insert(id.to_string(), Tween::new(from, target, now, dur, Easing::Smoothstep));
+        }
+        self.expanded.insert(id.to_string(), expanded);
+        let (h, animating) = match self.anims.get(id) {
+            Some(tw) if tw.is_done(now) => {
+                self.anims.remove(id);
+                (target, false)
+            }
+            Some(tw) => (tw.sample(now), true),
+            None => (target, false),
+        };
+        self.heights.insert(id.to_string(), h);
+        (h, animating)
+    }
+
+    #[cfg(test)]
+    pub fn is_animating(&self, id: &str) -> bool {
+        self.anims.contains_key(id)
+    }
+
+    /// Purge les entrées des containers supprimés.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.anims.retain(|k, _| keep(k));
+        self.heights.retain(|k, _| keep(k));
+        self.expanded.retain(|k, _| keep(k));
+    }
+}
+
+/// Progression 0→1 (replié → étendu) pour l'expand/collapse de l'Island.
+/// Ease-out-cubic ; retarget sans saut si l'état change en vol.
+#[derive(Debug, Default)]
+pub struct ExpandAnimator {
+    tween: Option<Tween>,
+    target: f32,
+    value: f32,
+}
+
+impl ExpandAnimator {
+    /// Retourne `(progression 0..1, animating)`. Ne démarre rien tant que
+    /// `expanded` ne change pas ; retargete depuis la valeur courante sinon.
+    pub fn update(&mut self, expanded: bool, now: Instant, duration_ms: f32) -> (f32, bool) {
+        let to = if expanded { 1.0 } else { 0.0 };
+        let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
+        if (to - self.target).abs() > 0.001 {
+            if let Some(old) = self.tween.as_ref() {
+                self.value = old.sample(now);
+            }
+            let tw = Tween::new(self.value, to, now, dur, Easing::EaseOutCubic);
+            self.value = tw.sample(now);
+            self.tween = Some(tw);
+            self.target = to;
+        }
+        let (v, animating) = match &self.tween {
+            Some(tw) if tw.is_done(now) => {
+                self.tween = None;
+                (to, false)
+            }
+            Some(tw) => (tw.sample(now), true),
+            None => (to, false),
+        };
+        self.value = v;
+        (v, animating)
+    }
+
+    /// Dernière progression calculée (0 = replié, 1 = étendu).
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.tween.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easing_endpoints_and_midpoints() {
+        assert_eq!(Easing::Smoothstep.apply(0.0), 0.0);
+        assert_eq!(Easing::Smoothstep.apply(1.0), 1.0);
+        assert!((Easing::Smoothstep.apply(0.5) - 0.5).abs() < 1e-6);
+        assert!((Easing::Smoothstep.apply(0.25) - 0.15625).abs() < 1e-6);
+        assert_eq!(Easing::EaseOutCubic.apply(0.0), 0.0);
+        assert_eq!(Easing::EaseOutCubic.apply(1.0), 1.0);
+        assert!((Easing::EaseOutCubic.apply(0.5) - 0.875).abs() < 1e-6);
+        // Hors bornes clampé
+        assert_eq!(Easing::Linear.apply(-1.0), 0.0);
+        assert_eq!(Easing::Linear.apply(2.0), 1.0);
+    }
+
+    #[test]
+    fn tween_is_time_based() {
+        let start = Instant::now();
+        let tw = Tween::new(100.0, 300.0, start, Duration::from_millis(400), Easing::Smoothstep);
+        assert_eq!(tw.sample(start), 100.0);
+        assert!((tw.sample(start + Duration::from_millis(200)) - 200.0).abs() < 0.01);
+        assert_eq!(tw.sample(start + Duration::from_millis(400)), 300.0);
+        assert_eq!(tw.sample(start + Duration::from_millis(900)), 300.0);
+        assert!(!tw.is_done(start + Duration::from_millis(399)));
+        assert!(tw.is_done(start + Duration::from_millis(400)));
+    }
+
+    #[test]
+    fn retarget_starts_from_current_value() {
+        let start = Instant::now();
+        let mut tw = Tween::new(0.0, 100.0, start, Duration::from_millis(1000), Easing::Linear);
+        let mid = start + Duration::from_millis(500);
+        assert!((tw.sample(mid) - 50.0).abs() < 0.01);
+        tw.retarget(mid, 200.0, Duration::from_millis(500), Easing::Linear);
+        assert_eq!(tw.target(), 200.0);
+        assert!((tw.sample(mid) - 50.0).abs() < 0.01);
+        assert!((tw.sample(mid + Duration::from_millis(250)) - 125.0).abs() < 0.01);
+        assert!(tw.is_done(mid + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn retarget_to_current_value_finishes_immediately() {
+        let start = Instant::now();
+        let mut tw = Tween::new(0.0, 100.0, start, Duration::from_millis(1000), Easing::Linear);
+        tw.retarget(start, 0.0, Duration::from_millis(500), Easing::Smoothstep);
+        assert!(tw.is_done(start));
+        assert_eq!(tw.sample(start), 0.0);
+    }
+
+    #[test]
+    fn height_animator_starts_on_toggle_and_retargets_midflight() {
+        let t0 = Instant::now();
+        let mut a = HeightAnimator::default();
+        // Premier rendu : pas d'animation, hauteur finale directe.
+        assert_eq!(a.height("c1", true, 300.0, 400.0, t0), (300.0, false));
+        assert_eq!(a.height("c1", true, 300.0, 400.0, t0 + Duration::from_millis(10)), (300.0, false));
+
+        // Repli : part de 300 vers 50.
+        let (h, anim) = a.height("c1", false, 50.0, 400.0, t0 + Duration::from_millis(20));
+        assert!(anim);
+        assert!((h - 300.0).abs() < 0.01);
+        let mid = t0 + Duration::from_millis(220);
+        let (h, anim) = a.height("c1", false, 50.0, 400.0, mid);
+        assert!(anim);
+        assert!((h - 175.0).abs() < 0.01);
+
+        // Dépli en vol : retarget sans saut depuis la valeur courante.
+        let (h_turn, anim) = a.height("c1", true, 300.0, 400.0, mid);
+        assert!(anim);
+        assert!((h_turn - 175.0).abs() < 0.01);
+        let (h, anim) = a.height("c1", true, 300.0, 400.0, mid + Duration::from_millis(100));
+        assert!(anim);
+        assert!(h > h_turn && h < 300.0);
+
+        // Fin exacte : hauteur cible, plus d'animation.
+        let end = mid + Duration::from_millis(400);
+        assert_eq!(a.height("c1", true, 300.0, 400.0, end), (300.0, false));
+        assert_eq!(a.height("c1", true, 300.0, 400.0, end + Duration::from_millis(50)), (300.0, false));
+    }
+
+    #[test]
+    fn expand_animator_eases_and_retargets() {
+        let t0 = Instant::now();
+        let mut a = ExpandAnimator::default();
+        assert_eq!(a.update(false, t0, 380.0), (0.0, false));
+        assert!(!a.is_animating());
+
+        // Expand : démarre à 0, ease-out-cubic (0,875 à mi-durée).
+        let start = t0 + Duration::from_millis(10);
+        let (v, anim) = a.update(true, start, 380.0);
+        assert!(anim && v.abs() < 1e-6);
+        let (v, anim) = a.update(true, start + Duration::from_millis(190), 380.0);
+        assert!(anim);
+        assert!((v - 0.875).abs() < 1e-4);
+        assert_eq!(a.update(true, start + Duration::from_millis(380), 380.0), (1.0, false));
+        assert!(!a.is_animating());
+        assert_eq!(a.value(), 1.0);
+
+        // Repli en vol : repart de la valeur courante, sans saut.
+        let rev = start + Duration::from_millis(400);
+        let (v, anim) = a.update(false, rev, 380.0);
+        assert!(anim);
+        assert!((v - 1.0).abs() < 1e-4);
+        let (v, anim) = a.update(false, rev + Duration::from_millis(190), 380.0);
+        assert!(anim);
+        assert!((v - 0.125).abs() < 1e-4);
+        // Retarget vers expand au milieu du repli : pas de saut.
+        let turn = rev + Duration::from_millis(200);
+        let (v, anim) = a.update(true, turn, 380.0);
+        assert!(anim);
+        assert!(v > 0.0 && v < 0.2);
+        assert_eq!(a.update(true, turn + Duration::from_millis(380), 380.0), (1.0, false));
+        // Durée plancher 50 ms.
+        assert_eq!(a.update(false, turn + Duration::from_millis(381), 5.0).1, true);
+        assert_eq!(a.update(false, turn + Duration::from_millis(381 + 50), 5.0), (0.0, false));
+    }
+
+    #[test]
+    fn height_animator_retain_purges_deleted_containers() {
+        let t0 = Instant::now();
+        let mut a = HeightAnimator::default();
+        let _ = a.height("gone", true, 300.0, 400.0, t0);
+        let _ = a.height("gone", false, 50.0, 400.0, t0 + Duration::from_millis(1));
+        let _ = a.height("kept", true, 300.0, 400.0, t0);
+        a.retain(|id| id == "kept");
+        assert!(!a.anims.contains_key("gone"));
+        assert!(!a.heights.contains_key("gone"));
+        assert!(!a.expanded.contains_key("gone"));
+        assert!(a.expanded.contains_key("kept"));
+    }
+}

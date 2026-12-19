@@ -19,6 +19,18 @@ Procedure : build release, lancer l'exe, attendre 10 s au repos, relever la mém
 - Multisampling glow 0 : aucun effet mesuré sur la RAM (184 Mo avant/après, 181 Mo en dernière mesure release).
 - Causes probables du reste : buffers plein écran egui/glow + atlas de polices + une texture GPU par icône. Piste < 50 Mo : rendu natif Direct2D/Win32 (ADR séparé requis), ou fenêtre non plein écran. Ne pas déclarer le budget atteint tant qu'une mesure release < 50 Mo n'existe pas.
 
+## Instrumentation frame time (P0.1)
+
+Activer avec la variable d'environnement `PALISADES_FRAMESTATS=1` (désactivée par défaut, coût nul au repos). `src/core/framestats.rs` ne mesure que les frames d'une animation (rafale active : repli/dépli container, curtain, backdrop Android, etc.) ; le repos et le polling ne sont jamais comptés. À la fin de chaque animation, une ligne est ajoutée à `%TEMP%\palisades_frames.log` :
+
+    [frames] n=96 fps=240.0 avg=4.17ms p50=4.16 p95=4.18 p99=4.20 max=4.25 slow8=0 drop16=0
+
+`n` = intervalles mesurés dans l'animation, `slow8` = frames > 8 ms, `drop16` = frames > 16 ms. Un trou > 250 ms à l'intérieur d'une rafale est ignoré. Les rafales couvrent aussi l'expand/collapse de l'Island (compté via `island_anim.is_animating()`), l'ouverture/fermeture du panneau Android et les fondus hover de 180 ms. Utiliser pendant : repli/dépli container, expand Island, ouverture Android, curtain, survol d'un autre container pendant une animation. Confirmer les FPS réellement présentés avec PresentMon/ETW DXGI. Cible à 240 Hz : p99 < 4,17 ms (toléré < 6 ms), 0 frame > 16 ms.
+
+## Réveil événementiel (2026-12-19, non buildé)
+
+Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` installe un hook `WH_MOUSE_LL` qui compare la position du curseur aux rectangles interactifs publiés par l'overlay (`dwm::set_interactive_rects`) et appelle `ctx.request_repaint()` uniquement quand le mode clic-traversant doit basculer (entrée/sortie d'un container, gadget, onglet curtain, ou drag/menu ouvert). Aucun réveil si une app plein écran (jeu) a le focus. Le tick de secours z-order/restauration/résolution passe de 500 ms à 2 s ; le repaint de repos reste à 1 Hz (horloge/sysmon/workers/tray).
+
 ## Règles (non négociables)
 
 1. Repaint à la demande uniquement : evento, drag, animation explicite avec fin prévue. Interdit : boucle de repaint à 60 fps au repos.

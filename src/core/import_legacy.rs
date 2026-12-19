@@ -170,6 +170,9 @@ pub fn import_file(path: &Path) -> Result<AppConfig, String> {
             created_at: s.created_at.clone(),
             containers: s.containers.iter().map(|c| map_container(c, &defaults)).collect(),
             gadgets: s.gadgets.iter().map(map_gadget).collect(),
+            kind: "Manual".to_string(),
+            theme_name: String::new(),
+            global_opacity: 0.0,
         })
         .collect();
     // Notes legacy -> gadget PostIt unique si présent

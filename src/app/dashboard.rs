@@ -1412,13 +1412,28 @@ impl PalisadesApp {
                     }
                 } else {
                     ui.label("Password active (shortcuts are encrypted).");
-                    if ui.button("Delete password").clicked() {
-                        let c = &mut self.config.containers[i];
-                        c.password_hash.clear();
-                        c.is_password_locked = false;
-                        c.encrypted_shortcuts = None;
-                        changed = true;
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Lock now").clicked() {
+                            let id = self.config.containers[i].id.clone();
+                            self.unlocked.remove(&id);
+                            self.unlocked_at.remove(&id);
+                            self.lock_inputs.remove(&id);
+                            self.lock_failed = None;
+                        }
+                        if ui.button("Delete password").clicked() {
+                            let c = &mut self.config.containers[i];
+                            c.password_hash.clear();
+                            c.is_password_locked = false;
+                            c.encrypted_shortcuts = None;
+                            changed = true;
+                        }
+                    });
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut self.config.settings.private_box_auto_lock_seconds, 0..=3600)
+                                .text("Auto-lock after (seconds, 0 = off)"),
+                        )
+                        .changed();
                 }
             });
 
@@ -1588,6 +1603,72 @@ impl PalisadesApp {
             });
             ui.label("Detailed island settings are on the Dynamic Island page.");
         });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Now Playing");
+            ui.horizontal(|ui| {
+                ui.label("Layout");
+                let cur_l = self.config.settings.nowplaying_layout.clone();
+                egui::ComboBox::from_id_salt("np_layout_combo")
+                    .width(160.0)
+                    .selected_text(cur_l.clone())
+                    .show_ui(ui, |ui| {
+                        for l in crate::gadgets::nowplaying::LAYOUTS {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.nowplaying_layout, l.to_string(), l)
+                                .changed();
+                        }
+                    });
+            });
+            changed |= hex_field(ui, "Background", &mut self.config.settings.nowplaying_bg_color);
+            changed |= hex_field(ui, "Text", &mut self.config.settings.nowplaying_text_color);
+            changed |= hex_field(ui, "Accent", &mut self.config.settings.nowplaying_accent_color);
+            let pinned = self.config.settings.nowplaying_pinned_source.clone();
+            ui.label(egui::RichText::new(format!(
+                "Pinned source: {}",
+                if pinned.is_empty() || pinned == "none" { "(automatic)" } else { pinned.as_str() }
+            )).size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            if pinned != "none" && !pinned.is_empty() && ui.button("Unpin source").clicked() {
+                self.config.settings.nowplaying_pinned_source = "none".to_string();
+                let _ = self.media_cmd.send(nowplaying::MediaCmd::PinSource(None));
+                changed = true;
+            }
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Snap / Grid");
+            changed |= arctic_switch(ui, &mut self.config.settings.snap_enabled, "Snap to screen edges and other containers (Alt disables)");
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Football");
+            ui.horizontal(|ui| {
+                ui.label("Card style");
+                let cur = self.config.settings.football_card_style.clone();
+                egui::ComboBox::from_id_salt("fb_style_combo")
+                    .width(140.0)
+                    .selected_text(cur.clone())
+                    .show_ui(ui, |ui| {
+                        for s in ["Default", "Cards", "Compact"] {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.football_card_style, s.to_string(), s)
+                                .changed();
+                        }
+                    });
+            });
+            changed |= arctic_switch(ui, &mut self.config.settings.football_show_crests, "Show crests");
+            let mut mins = self.config.settings.football_refresh_minutes as f32;
+            if arctic_slider(ui, &mut mins, 0.0, 60.0, "Auto-refresh (min, 0 = off)") {
+                self.config.settings.football_refresh_minutes = mins.round() as u32;
+                changed = true;
+            }
+            let mut leagues = self.config.settings.football_favorite_leagues.join(", ");
+            if arctic_text_edit(ui, &mut leagues, 240.0, "eng.1, fra.1 (empty = all)") {
+                self.config.settings.football_favorite_leagues = leagues
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                changed = true;
+            }
+        });
         if changed {
             self.mark_dirty();
         }
@@ -1617,7 +1698,14 @@ impl PalisadesApp {
                             created_at: stamp,
                             containers: self.config.containers.clone(),
                             gadgets: self.config.gadgets.clone(),
+                            kind: "Manual".to_string(),
+                            theme_name: self.config.settings.theme_name.clone(),
+                            global_opacity: self.config.settings.global_opacity,
                         });
+                        let max = self.config.settings.max_snapshots.max(1);
+                        while self.config.snapshots.len() > max {
+                            self.config.snapshots.remove(0);
+                        }
                         self.snap_name.clear();
                         changed = true;
                     }
@@ -1646,7 +1734,11 @@ impl PalisadesApp {
                                 ui.label(egui::RichText::new(&s.name).size(13.0).strong().color(GUI_TEXT));
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(&s.created_at).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                                    ui.label(egui::RichText::new("Manual").size(10.0).color(ACCENT));
+                                    let kind = if s.kind.is_empty() { "Manual" } else { s.kind.as_str() };
+                                    ui.label(egui::RichText::new(kind).size(10.0).color(ACCENT));
+                                    if !s.theme_name.is_empty() {
+                                        ui.label(egui::RichText::new(&s.theme_name).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                                    }
                                 });
                                 ui.label(format!("{} containers, {} widgets", s.containers.len(), s.gadgets.len()));
                             });
@@ -1693,6 +1785,12 @@ impl PalisadesApp {
             let snap = self.config.snapshots[i].clone();
             self.config.containers = snap.containers;
             self.config.gadgets = snap.gadgets;
+            if !snap.theme_name.is_empty() {
+                self.config.settings.theme_name = snap.theme_name;
+            }
+            if snap.global_opacity > 0.0 {
+                self.config.settings.global_opacity = snap.global_opacity;
+            }
             changed = true;
         }
         if let Some((i, buf)) = new_rename {
@@ -1833,6 +1931,15 @@ impl PalisadesApp {
                     }
                     changed = true;
                 }
+                let del = egui::Button::new(egui::RichText::new("✕").size(10.0).color(Color32::from_rgb(0xFC, 0xA5, 0xA5)))
+                    .fill(Color32::from_rgb(0x2C, 0x1A, 0x1A))
+                    .min_size(Vec2::new(24.0, 24.0));
+                if ui.add(del).on_hover_text("Delete theme file").clicked() {
+                    match theme::delete_custom_theme(&t.name) {
+                        Ok(()) => { self.theme_status = format!("Deleted theme '{}'", t.name); changed = true; }
+                        Err(e) => self.theme_status = format!("Delete failed: {}", e),
+                    }
+                }
             }
         });
         arctic_card(ui, |ui| {
@@ -1873,8 +1980,50 @@ impl PalisadesApp {
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Create theme from container");
-            ui.label("Pick a container to save its colors as a reusable theme.");
-            ui.label(egui::RichText::new("Theme presets are built-in in V1 (XAML custom themes not imported).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.label("Pick a container to save its colors as a reusable .xaml theme in the Themes folder.");
+            ui.horizontal(|ui| {
+                ui.label("Container");
+                let sel_i = self.selected_container.filter(|i| *i < self.config.containers.len());
+                let cur_name = sel_i.map(|i| self.config.containers[i].name.clone()).unwrap_or_else(|| "Select container".to_string());
+                egui::ComboBox::from_id_salt("theme_create_container")
+                    .width(200.0)
+                    .selected_text(cur_name)
+                    .show_ui(ui, |ui| {
+                        for i in 0..self.config.containers.len() {
+                            let nm = self.config.containers[i].name.clone();
+                            changed |= ui.selectable_value(&mut self.selected_container, Some(i), nm).changed();
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Theme name");
+                arctic_text_edit(ui, &mut self.new_theme_name, 180.0, "My Theme");
+                if ui.button("Create theme from container").clicked() {
+                    if let Some(i) = self.selected_container.filter(|i| *i < self.config.containers.len()) {
+                        let c = self.config.containers[i].clone();
+                        let name = if self.new_theme_name.trim().is_empty() {
+                            format!("{} Theme", c.name)
+                        } else {
+                            self.new_theme_name.trim().to_string()
+                        };
+                        match theme::create_xaml_theme(&name, &c.header_color, &c.body_color, &c.title_color, &c.labels_color, c.corner_radius) {
+                            Ok(p) => {
+                                self.theme_status = format!("Theme '{}' saved to {}", name, p.display());
+                                self.new_theme_name.clear();
+                                changed = true;
+                            }
+                            Err(e) => self.theme_status = format!("Failed: {}", e),
+                        }
+                    }
+                }
+                if ui.button("Open Themes folder").clicked() {
+                    let dir = theme::themes_dir();
+                    shell::launch(&dir.to_string_lossy());
+                }
+            });
+            if !self.theme_status.is_empty() {
+                ui.label(egui::RichText::new(&self.theme_status).size(11.0).color(ACCENT));
+            }
         });
         if changed {
             self.mark_dirty();
@@ -2020,7 +2169,24 @@ impl PalisadesApp {
                         }
                     });
             });
-            ui.label(egui::RichText::new("Tip: drag the island background to place it anywhere (top center in V1).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.horizontal(|ui| {
+                ui.label("Placement");
+                let cur_p = self.config.settings.island_placement.clone();
+                egui::ComboBox::from_id_salt("island_placement_combo")
+                    .width(180.0)
+                    .selected_text(cur_p.clone())
+                    .show_ui(ui, |ui| {
+                        for p in ["TopCenter", "TopLeft", "TopRight", "BottomCenter", "BottomLeft", "BottomRight", "Custom"] {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.island_placement, p.to_string(), p)
+                                .changed();
+                        }
+                    });
+            });
+            changed |= arctic_slider(ui, &mut self.config.settings.island_offset_x, -400.0, 400.0, "Offset X");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_offset_y, -400.0, 400.0, "Offset Y");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_opacity, 10.0, 100.0, "Opacity (%)");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_corner_radius, 0.0, 64.0, "Corner radius");
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Animations");
@@ -2042,8 +2208,33 @@ impl PalisadesApp {
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Widgets in the island");
-            ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-            for name in ["Clock", "System Monitor", "Now Playing", "Radio", "Football"] {
+            ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows). Each widget has its own expanded height.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            for (key, name) in [
+                ("NowPlaying", "Now Playing"),
+                ("Clock", "Clock"),
+                ("System", "System Monitor"),
+                ("Radio", "Radio"),
+                ("Football", "Football"),
+                ("PostIt", "Post-it"),
+                ("Portal", "Container Portal"),
+            ] {
+                let mut enabled = self.config.settings.island_widgets.iter().any(|k| k == key);
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut enabled, name).changed() {
+                        if enabled {
+                            if !self.config.settings.island_widgets.iter().any(|k| k == key) {
+                                self.config.settings.island_widgets.push(key.to_string());
+                            }
+                        } else {
+                            self.config.settings.island_widgets.retain(|k| k != key);
+                        }
+                        changed = true;
+                    }
+                });
+            }
+            ui.separator();
+            let order = self.config.settings.island_widgets.clone();
+            for (i, key) in order.iter().enumerate() {
                 Frame::new()
                     .fill(GUI_BG)
                     .stroke(Stroke::new(1.0, GUI_BORDER))
@@ -2052,11 +2243,33 @@ impl PalisadesApp {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(name).size(13.0).strong().color(GUI_TEXT));
+                            ui.label(egui::RichText::new(key).size(13.0).strong().color(GUI_TEXT));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new("Widget").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                                if ui.small_button("✕").clicked() {
+                                    self.config.settings.island_widgets.retain(|k| k != key);
+                                    changed = true;
+                                }
+                                if i + 1 < order.len() && ui.small_button("↓").clicked() {
+                                    self.config.settings.island_widgets.swap(i, i + 1);
+                                    changed = true;
+                                }
+                                if i > 0 && ui.small_button("↑").clicked() {
+                                    self.config.settings.island_widgets.swap(i, i - 1);
+                                    changed = true;
+                                }
                             });
                         });
+                        let mut h = self
+                            .config
+                            .settings
+                            .island_widget_heights
+                            .get(key)
+                            .copied()
+                            .unwrap_or(300.0);
+                        if arctic_slider(ui, &mut h, 120.0, 600.0, "Expanded height") {
+                            self.config.settings.island_widget_heights.insert(key.clone(), h);
+                            changed = true;
+                        }
                     });
                 ui.add_space(4.0);
             }
@@ -2074,13 +2287,16 @@ impl PalisadesApp {
             card_title(ui, "Application Settings");
             ui.horizontal(|ui| {
                 ui.label("Language");
+                let cur_lang = if self.config.settings.language == "fr" { "fr" } else { "en" };
                 egui::ComboBox::from_id_salt("app_lang")
                     .width(200.0)
-                    .selected_text("English")
+                    .selected_text(if cur_lang == "fr" { "Français" } else { "English" })
                     .show_ui(ui, |ui| {
-                        let _ = ui.selectable_label(true, "English");
+                        changed |= ui.selectable_value(&mut self.config.settings.language, "en".to_string(), "English").changed();
+                        changed |= ui.selectable_value(&mut self.config.settings.language, "fr".to_string(), "Français").changed();
                     });
             });
+            ui.label(egui::RichText::new("Language preference is saved (dictionary EN/FR partially applied).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
             let mut autostart = self.config.settings.autostart;
             if arctic_switch(ui, &mut autostart, "Start with Windows") {
                 self.config.settings.autostart = autostart;
@@ -2145,6 +2361,25 @@ impl PalisadesApp {
                 ui.label("Client ID");
                 changed |= arctic_text_edit(ui, &mut d.client_id, 170.0, "Client ID");
             });
+            changed |= arctic_switch(ui, &mut d.show_elapsed, "Show elapsed time");
+            changed |= arctic_switch(ui, &mut d.show_app, "Show app name in state");
+            changed |= arctic_switch(ui, &mut d.buttons_enabled, "Show link buttons (max 2)");
+            ui.horizontal(|ui| {
+                ui.label("Button 1");
+                changed |= arctic_text_edit(ui, &mut d.button1_label, 110.0, "Label");
+                changed |= arctic_text_edit(ui, &mut d.button1_url, 200.0, "https://...");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Button 2");
+                changed |= arctic_text_edit(ui, &mut d.button2_label, 110.0, "Label");
+                changed |= arctic_text_edit(ui, &mut d.button2_url, 200.0, "https://...");
+            });
+        });
+        arctic_card(ui, |ui| {
+            card_title(ui, "Snapshots & Auto-backup");
+            changed |= arctic_switch(ui, &mut self.config.settings.auto_snapshot_enabled, "Auto snapshot on resolution change");
+            ui.add(egui::Slider::new(&mut self.config.settings.max_snapshots, 1..=50).text("Max snapshots"));
+            ui.label(egui::RichText::new("Auto-backup: every 5 min, last 20 files kept in backups/ next to the config.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Backup & Administration");
@@ -2153,13 +2388,52 @@ impl PalisadesApp {
                     if let Some(p) = import_legacy::find_legacy_config() {
                         if let Ok(cfg) = import_legacy::import_file(&p) {
                             self.config = cfg;
+                            self.unlocked.clear();
+                            self.unlocked_at.clear();
+                            for c in &self.config.containers {
+                                if !c.is_password_locked {
+                                    self.unlocked.insert(c.id.clone());
+                                }
+                            }
                             changed = true;
                         }
                     }
                 }
+                if ui.button("Export config JSON").clicked() {
+                    let path = std::path::PathBuf::from(self.config_io_path.trim());
+                    match self.config.export_to(&path) {
+                        Ok(()) => self.config_io_msg = format!("Exported to {}", path.display()),
+                        Err(e) => self.config_io_msg = format!("Export failed: {}", e),
+                    }
+                }
+                if ui.button("Import config JSON").clicked() {
+                    let path = std::path::PathBuf::from(self.config_io_path.trim());
+                    match AppConfig::import_from(&path) {
+                        Ok((cfg, warn)) => {
+                            self.config = cfg;
+                            self.unlocked.clear();
+                            self.unlocked_at.clear();
+                            for c in &self.config.containers {
+                                if !c.is_password_locked {
+                                    self.unlocked.insert(c.id.clone());
+                                }
+                            }
+                            self.config_io_msg = warn.unwrap_or_else(|| format!("Imported from {}", path.display()));
+                            changed = true;
+                        }
+                        Err(e) => self.config_io_msg = format!("Import failed: {}", e),
+                    }
+                }
+                if ui.button("Reset database").clicked() {
+                    self.config = AppConfig::default_config();
+                    self.unlocked.clear();
+                    self.unlocked_at.clear();
+                    self.config_io_msg = "Database reset to default configuration".to_string();
+                    changed = true;
+                }
                 if ui.button("Restart Palisades").clicked() {
                     if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).spawn();
+                        let _ = std::process::Command::new(exe).arg("--restart").spawn();
                     }
                     self.quit_requested = true;
                 }
@@ -2168,6 +2442,13 @@ impl PalisadesApp {
                 }
             });
             ui.label(egui::RichText::new(format!("Config: {}", self.path.display())).size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.horizontal(|ui| {
+                ui.label("Export/Import file:");
+                arctic_text_edit(ui, &mut self.config_io_path, 320.0, "config_export.json");
+            });
+            if !self.config_io_msg.is_empty() {
+                ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
+            }
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Updates");
@@ -2296,13 +2577,22 @@ impl PalisadesApp {
                 }
             } else {
                 ui.label("Password active (shortcuts are encrypted).");
-                if ui.button("Delete password").clicked() {
-                    let c = &mut self.config.containers[i];
-                    c.password_hash.clear();
-                    c.is_password_locked = false;
-                    c.encrypted_shortcuts = None;
-                    self.mark_dirty();
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Lock now").clicked() {
+                        let id = self.config.containers[i].id.clone();
+                        self.unlocked.remove(&id);
+                        self.unlocked_at.remove(&id);
+                        self.lock_inputs.remove(&id);
+                        self.lock_failed = None;
+                    }
+                    if ui.button("Delete password").clicked() {
+                        let c = &mut self.config.containers[i];
+                        c.password_hash.clear();
+                        c.is_password_locked = false;
+                        c.encrypted_shortcuts = None;
+                        self.mark_dirty();
+                    }
+                });
             }
             if changed {
                 self.mark_dirty();
@@ -2532,28 +2822,51 @@ impl PalisadesApp {
 
     pub(super) fn draw_island(&mut self, ui: &mut Ui) {
         let th = theme::island_by_name(&self.config.settings.island_theme);
-        let bg = theme::parse_color(th.bg, 0.96);
+        let island_opacity = (self.config.settings.island_opacity.clamp(0.0, 100.0) / 100.0).max(0.05);
+        let bg = theme::parse_color(th.bg, island_opacity);
         let border = theme::parse_color(th.border, 1.0);
         let fg = theme::parse_color(th.fg, 1.0);
         let muted = theme::parse_color(th.muted, 1.0);
         let accent = theme::parse_color(th.accent, 1.0);
-        let expanded = self.island.expanded;
-        let idx = self.island.current(5);
-        let labels = ["Horloge", "Système", "Now Playing", "Radio", "Football"];
+        // Le contenu bascule quand la fenêtre est presque à sa taille finale
+        // (pilule repliée <-> panneau étendu) ; progression mise à jour dans update_impl.
+        let anim_t = self.island.anim_t().clamp(0.0, 1.0);
+        let expanded = island::layout_is_expanded(anim_t);
+        let widgets: Vec<String> = self.config.settings.island_widgets.clone();
+        let n_widgets = widgets.len();
+        let idx = if n_widgets > 0 { self.island.current(n_widgets) } else { 0 };
+        let active_key = if n_widgets > 0 { widgets[idx].clone() } else { String::new() };
+        let label_for = |k: &str| -> &'static str {
+            match k {
+                "Clock" => "Horloge",
+                "System" => "Système",
+                "NowPlaying" => "Now Playing",
+                "Radio" => "Radio",
+                "Football" => "Football",
+                "PostIt" => "Post-it",
+                "Portal" => "Portail",
+                _ => "Widget",
+            }
+        };
+        let np_layout = self.config.settings.nowplaying_layout.clone();
+        let np_bg_c = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
+        let np_fg_c = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
+        let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+        let radius_i = (self.config.settings.island_corner_radius.clamp(0.0, 64.0) - 10.0 * anim_t).max(0.0);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
                 Frame::new()
                     .fill(bg)
                     .stroke(Stroke::new(1.0, border))
-                    .corner_radius(CornerRadius::same(if expanded { 18 } else { 28 }))
+                    .corner_radius(CornerRadius::same(radius_i.round() as u8))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         if expanded {
-                            ui.horizontal(|ui| {
-                                for (i, label) in labels.iter().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                for (i, key) in widgets.iter().enumerate() {
                                     let sel = i == idx;
-                                    let btn = egui::Button::new(egui::RichText::new(*label).color(if sel { accent } else { muted }))
+                                    let btn = egui::Button::new(egui::RichText::new(label_for(key)).color(if sel { accent } else { muted }))
                                         .fill(if sel { Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 45) } else { Color32::TRANSPARENT });
                                     if ui.add(btn).clicked() {
                                         self.island.index = i;
@@ -2561,43 +2874,80 @@ impl PalisadesApp {
                                 }
                             });
                             ui.separator();
-                            match idx {
-                                0 => clock::draw(ui, true, true, 30.0, accent),
-                                1 => self.sysmon.draw(ui, true, true),
-                                2 => {
+                            match active_key.as_str() {
+                                "Clock" => clock::draw(ui, true, true, 30.0, accent),
+                                "System" => self.sysmon.draw(ui, true, true),
+                                "NowPlaying" => {
                                     let mc = self.media_cmd.clone();
                                     let thumb = self.media_tex.clone();
                                     let mut bar = self.config.settings.now_playing_bar;
                                     let media_clone = self.media.clone();
-                                    nowplaying::draw(ui, &media_clone, &mc, thumb.as_ref(), &mut bar);
+                                    nowplaying::draw_styled(
+                                        ui,
+                                        &media_clone,
+                                        &mc,
+                                        thumb.as_ref(),
+                                        &mut bar,
+                                        &np_layout,
+                                        np_bg_c,
+                                        np_fg_c,
+                                        np_accent_c,
+                                    );
                                     if bar != self.config.settings.now_playing_bar {
                                         self.config.settings.now_playing_bar = bar;
                                         self.mark_dirty();
                                     }
                                 }
-                                3 => {
+                                "Radio" => {
                                     ui.label(egui::RichText::new("Radio").color(fg).strong());
                                     ui.label(egui::RichText::new(&self.radio.now_playing).color(fg));
                                     ui.small(&self.radio.status);
                                 }
-                                _ => {
+                                "Football" => {
                                     ui.label(egui::RichText::new("Football").color(fg).strong());
                                     match self.football.matches.first() {
                                         Some(m) => { ui.label(egui::RichText::new(format!("{} {}-{} {}", m.home, m.home_score, m.away_score, m.away)).color(fg)); }
                                         None => { ui.label(egui::RichText::new(&self.football.status).color(muted)); }
                                     }
                                 }
+                                "PostIt" => {
+                                    if let Some(g) = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt) {
+                                        ui.label(egui::RichText::new(if g.title.is_empty() { "Post-it" } else { g.title.as_str() }).color(fg).strong());
+                                        let text = g.custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                                        ui.label(egui::RichText::new(text).color(fg));
+                                    } else {
+                                        ui.label(egui::RichText::new("Aucun widget Post-it").color(muted));
+                                    }
+                                }
+                                "Portal" => {
+                                    if let Some(c) = self.config.containers.iter().find(|c| c.is_visible).cloned() {
+                                        ui.label(egui::RichText::new(format!("{} ({} items)", c.name, c.filtered_items().len())).color(fg).strong());
+                                        let items: Vec<Item> = c.filtered_items().into_iter().take(8).cloned().collect();
+                                        ui.horizontal_wrapped(|ui| {
+                                            for it in &items {
+                                                if ui.small_button(truncate_name(&it.display_name(), 14)).clicked() {
+                                                    shell::launch(&it.launch_path());
+                                                }
+                                            }
+                                        });
+                                    } else {
+                                        ui.label(egui::RichText::new("Aucun container visible").color(muted));
+                                    }
+                                }
+                                _ => {
+                                    ui.label(egui::RichText::new("Aucun widget dans l'île (Dashboard > Dynamic Island).").color(muted));
+                                }
                             }
                             ui.label(egui::RichText::new("Molette: changer de widget • v: épingler").small().color(muted));
                         } else {
                             ui.horizontal(|ui| {
-                                if ui.small_button("<").clicked() {
-                                    self.island.prev(5);
+                                if ui.small_button("<").clicked() && n_widgets > 0 {
+                                    self.island.prev(n_widgets);
                                 }
-                                match idx {
-                                    0 => clock::draw(ui, true, true, 20.0, accent),
-                                    1 => { ui.label(egui::RichText::new(format!("CPU {:.0}%  RAM {:.0}%", self.sysmon.cpu_percent, self.sysmon.mem_percent)).color(fg)); }
-                                    2 => {
+                                match active_key.as_str() {
+                                    "Clock" => clock::draw(ui, true, true, 20.0, accent),
+                                    "System" => { ui.label(egui::RichText::new(format!("CPU {:.0}%  RAM {:.0}%", self.sysmon.cpu_percent, self.sysmon.mem_percent)).color(fg)); }
+                                    "NowPlaying" => {
                                         if self.media.is_empty() {
                                             ui.label(egui::RichText::new("Aucun média").color(muted));
                                         } else {
@@ -2609,14 +2959,26 @@ impl PalisadesApp {
                                             }
                                         }
                                     }
-                                    3 => { ui.label(egui::RichText::new(if self.radio.now_playing.is_empty() { self.radio.status.clone() } else { self.radio.now_playing.clone() }).color(fg)); }
-                                    _ => match self.football.matches.first() {
+                                    "Radio" => { ui.label(egui::RichText::new(if self.radio.now_playing.is_empty() { self.radio.status.clone() } else { self.radio.now_playing.clone() }).color(fg)); }
+                                    "Football" => match self.football.matches.first() {
                                         Some(m) => { ui.label(egui::RichText::new(format!("{} {}-{} {}", m.home, m.home_score, m.away_score, m.away)).color(fg)); }
                                         None => { ui.label(egui::RichText::new("Football").color(muted)); }
                                     },
+                                    "PostIt" => {
+                                        let text = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt)
+                                            .and_then(|g| g.custom.get("text")).and_then(|v| v.as_str()).unwrap_or("Post-it");
+                                        ui.label(egui::RichText::new(truncate_name(text, 30)).color(fg));
+                                    }
+                                    "Portal" => {
+                                        let label = self.config.containers.iter().find(|c| c.is_visible)
+                                            .map(|c| format!("{} ({})", c.name, c.filtered_items().len()))
+                                            .unwrap_or_else(|| "Portail".to_string());
+                                        ui.label(egui::RichText::new(label).color(fg));
+                                    }
+                                    _ => { ui.label(egui::RichText::new("Palisades").color(muted)); }
                                 }
-                                if ui.small_button(">").clicked() {
-                                    self.island.next(5);
+                                if ui.small_button(">").clicked() && n_widgets > 0 {
+                                    self.island.next(n_widgets);
                                 }
                                 if ui.small_button("v").clicked() {
                                     self.island.expanded = true;
@@ -2635,12 +2997,12 @@ impl PalisadesApp {
             }
             y
         });
-        if self.island_last_switch.elapsed() >= Duration::from_millis(250) {
+        if self.island_last_switch.elapsed() >= Duration::from_millis(250) && n_widgets > 0 {
             if scroll > 1.0 {
-                self.island.prev(5);
+                self.island.prev(n_widgets);
                 self.island_last_switch = Instant::now();
             } else if scroll < -1.0 {
-                self.island.next(5);
+                self.island.next(n_widgets);
                 self.island_last_switch = Instant::now();
             }
         }
@@ -2653,8 +3015,13 @@ impl PalisadesApp {
             }
             if !self.island.expanded {
                 if let Some(since) = self.island_hover_since {
-                    if since.elapsed() >= Duration::from_millis(self.config.settings.island_open_delay_ms) {
+                    let wait = Duration::from_millis(self.config.settings.island_open_delay_ms);
+                    if since.elapsed() >= wait {
                         self.island.expanded = true;
+                        ui.ctx().request_repaint();
+                    } else {
+                        // Réveille le viewport juste à la fin du délai (souris immobile).
+                        ui.ctx().request_repaint_after(wait.saturating_sub(since.elapsed()));
                     }
                 }
             }
@@ -2663,14 +3030,19 @@ impl PalisadesApp {
             if self.island.expanded && !self.island.pinned {
                 if self.island_leave_since.is_none() {
                     self.island_leave_since = Some(now);
-                } else if let Some(ls) = self.island_leave_since {
-                    if ls.elapsed() >= Duration::from_millis(self.config.settings.island_close_delay_ms) {
+                }
+                if let Some(ls) = self.island_leave_since {
+                    let wait = Duration::from_millis(self.config.settings.island_close_delay_ms);
+                    if ls.elapsed() >= wait {
                         self.island.expanded = false;
+                        ui.ctx().request_repaint();
+                    } else {
+                        ui.ctx().request_repaint_after(wait.saturating_sub(ls.elapsed()));
                     }
                 }
             }
         }
-        let repaint = if idx == 0 {
+        let repaint = if active_key == "Clock" || active_key == "System" {
             1000
         } else if self.media.playing {
             500
@@ -2684,9 +3056,12 @@ impl PalisadesApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
+                let bar_bg = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
+                let bar_fg = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
+                let bar_accent = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
                 Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(16, 20, 24, 242))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(42, 51, 64)))
+                    .fill(bar_bg)
+                    .stroke(Stroke::new(1.0, bar_accent))
                     .corner_radius(CornerRadius::same(26))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
@@ -2705,7 +3080,7 @@ impl PalisadesApp {
                                 if self.media.is_empty() {
                                     ui.label(egui::RichText::new("Aucun média").color(Color32::from_rgb(180, 195, 210)));
                                 } else {
-                                    ui.label(egui::RichText::new(truncate_name(&self.media.title, 30)).strong().color(Color32::WHITE));
+                                    ui.label(egui::RichText::new(truncate_name(&self.media.title, 30)).strong().color(bar_fg));
                                     ui.label(egui::RichText::new(truncate_name(&self.media.artist, 30)).small().color(Color32::from_rgb(160, 175, 190)));
                                 }
                             });

@@ -91,6 +91,7 @@ pub fn init() -> Option<Tray> {
 impl Tray {
     pub fn set_suspended(&self, v: bool) {
         self.suspend_item.set_checked(v);
+        let _ = self._icon.set_tooltip(Some(if v { "Palisades (suspended)" } else { "Palisades" }));
     }
     pub fn set_presence_disabled(&self, v: bool) {
         self.presence_item.set_checked(v);

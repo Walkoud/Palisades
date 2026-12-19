@@ -27,6 +27,8 @@ pub struct FootballState {
     pub favorites: Vec<String>,
     /// Fenêtre « Favorites… » ouverte (menu clic droit du widget).
     pub show_favorites: bool,
+    /// Ligues favorites (slugs ESPN) ; vide = toutes les ligues.
+    pub favorite_leagues: Vec<String>,
 }
 
 impl Default for FootballState {
@@ -37,6 +39,7 @@ impl Default for FootballState {
             status: "Click Refresh to load matches (ESPN)".to_string(),
             favorites: Vec::new(),
             show_favorites: false,
+            favorite_leagues: Vec::new(),
         }
     }
 }
@@ -88,6 +91,19 @@ impl FootballState {
         cmd: &Sender<FootballCmd>,
         crest_cache: &mut HashMap<String, egui::TextureHandle>,
     ) {
+        self.draw_styled(ui, cmd, crest_cache, "Default", true);
+    }
+
+    /// Styles de cartes : Default, Cards (cadres arrondis), Compact (une ligne
+    /// sans crests) + sections Favoris / Autres + filtre ligues favorites.
+    pub fn draw_styled(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &Sender<FootballCmd>,
+        crest_cache: &mut HashMap<String, egui::TextureHandle>,
+        card_style: &str,
+        show_crests: bool,
+    ) {
         ui.horizontal(|ui| {
             ui.label("League:");
             ui.add(egui::TextEdit::singleline(&mut self.league).desired_width(80.0));
@@ -103,7 +119,13 @@ impl FootballState {
             format!("Favorites: {}", self.favorites.join(", "))
         });
         // Les matchs des équipes favorites passent en tête (ordre stable).
-        let mut order: Vec<usize> = (0..self.matches.len()).collect();
+        let mut order: Vec<usize> = (0..self.matches.len())
+            .filter(|&i| {
+                self.favorite_leagues.is_empty()
+                    || self.matches[i].league.is_empty()
+                    || self.favorite_leagues.iter().any(|l| l.eq_ignore_ascii_case(&self.matches[i].league))
+            })
+            .collect();
         {
             let favorites = &self.favorites;
             let matches = &self.matches;
@@ -120,31 +142,61 @@ impl FootballState {
                 .id_salt("football_matches")
                 .max_height(220.0)
                 .show(ui, |ui| {
+                    let mut last_section: Option<bool> = None;
                     for &i in order.iter().take(30) {
                         let m = &matches[i];
                         let home_fav = is_fav(favorites, &m.home);
                         let away_fav = is_fav(favorites, &m.away);
-                        ui.horizontal(|ui| {
-                            crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
-                            let hcol = if home_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
-                            ui.label(egui::RichText::new(truncate(&m.home, 16)).color(hcol));
-                            if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
-                                toggles.push(m.home.clone());
-                            }
-                            ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
-                            if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
-                                toggles.push(m.away.clone());
-                            }
-                            let acol = if away_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
-                            ui.label(egui::RichText::new(truncate(&m.away, 16)).color(acol));
-                            crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
-                            let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
-                            if !st.is_empty() {
-                                let live = st.contains('\'') || st.to_lowercase().contains("live");
-                                let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
-                                ui.label(egui::RichText::new(st).small().color(color));
-                            }
-                        });
+                        let is_favorite_match = home_fav || away_fav;
+                        if !favorites.is_empty() && last_section != Some(is_favorite_match) {
+                            last_section = Some(is_favorite_match);
+                            ui.label(egui::RichText::new(if is_favorite_match { "★ Favorites" } else { "Other matches" }).small().strong());
+                        }
+                        let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
+                        if card_style == "Compact" {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(format!("{} {} - {} {}", truncate(&m.home, 14), m.home_score, m.away_score, truncate(&m.away, 14))).small());
+                                if !st.is_empty() {
+                                    ui.small(st);
+                                }
+                            });
+                            continue;
+                        }
+                        let mut draw_row = |ui: &mut egui::Ui, toggles: &mut Vec<String>| {
+                            ui.horizontal(|ui| {
+                                if show_crests {
+                                    crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
+                                }
+                                let hcol = if home_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
+                                ui.label(egui::RichText::new(truncate(&m.home, 16)).color(hcol));
+                                if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                    toggles.push(m.home.clone());
+                                }
+                                ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
+                                if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                    toggles.push(m.away.clone());
+                                }
+                                let acol = if away_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
+                                ui.label(egui::RichText::new(truncate(&m.away, 16)).color(acol));
+                                if show_crests {
+                                    crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
+                                }
+                                if !st.is_empty() {
+                                    let live = st.contains('\'') || st.to_lowercase().contains("live");
+                                    let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
+                                    ui.label(egui::RichText::new(&st).small().color(color));
+                                }
+                            });
+                        };
+                        if card_style == "Cards" {
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(6, 4))
+                                .show(ui, |ui| draw_row(ui, &mut toggles));
+                        } else {
+                            draw_row(ui, &mut toggles);
+                        }
                     }
                 });
         }

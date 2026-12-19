@@ -21,6 +21,8 @@ pub struct RadioState {
     pub volume: f32,
     pub status: String,
     pub playing: bool,
+    pub paused: bool,
+    pub current_url: String,
 }
 
 impl Default for RadioState {
@@ -33,6 +35,8 @@ impl Default for RadioState {
             volume: 0.8,
             status: "Recherchez une station".to_string(),
             playing: false,
+            paused: false,
+            current_url: String::new(),
         }
     }
 }
@@ -46,12 +50,15 @@ impl RadioState {
             }
             RadioEvent::Playing(name) => {
                 self.playing = true;
+                self.paused = false;
                 self.now_playing = name;
                 self.status = "En lecture".to_string();
             }
             RadioEvent::Stopped => {
                 self.playing = false;
+                self.paused = false;
                 self.now_playing.clear();
+                self.current_url.clear();
                 self.status = "Arrêté".to_string();
             }
             RadioEvent::Error(e) => {
@@ -70,11 +77,25 @@ impl RadioState {
         });
         if self.playing {
             ui.horizontal(|ui| {
-                ui.label(format!("En lecture : {}", self.now_playing));
+                ui.label(format!("{} : {}", if self.paused { "En pause" } else { "En lecture" }, self.now_playing));
+                if ui.button(if self.paused { "Reprendre" } else { "Pause" }).clicked() {
+                    self.paused = !self.paused;
+                    let _ = cmd.send(RadioCmd::TogglePause);
+                }
                 if ui.button("Stop").clicked() {
                     let _ = cmd.send(RadioCmd::Stop);
                 }
             });
+            if !self.favorites.is_empty() {
+                ui.horizontal(|ui| {
+                    if ui.button("|<").on_hover_text("Favori précédent").clicked() {
+                        self.step_favorite(-1, cmd);
+                    }
+                    if ui.button(">|").on_hover_text("Favori suivant").clicked() {
+                        self.step_favorite(1, cmd);
+                    }
+                });
+            }
         }
         let vol = ui.add(egui::Slider::new(&mut self.volume, 0.0..=1.0).text("Volume"));
         if vol.changed() {
@@ -127,7 +148,31 @@ impl RadioState {
             }
         }
         if let Some(st) = to_play {
+            self.current_url = st.url.clone();
             let _ = cmd.send(RadioCmd::Play { url: st.url.clone(), name: st.name.clone() });
         }
+    }
+
+    /// Passe au favori précédent/suivant (boucle) ; si la station en cours
+    /// n'est pas un favori, part du premier/dernier.
+    fn step_favorite(&mut self, delta: i32, cmd: &Sender<RadioCmd>) {
+        let n = self.favorites.len();
+        if n == 0 {
+            return;
+        }
+        let cur = self.favorites.iter().position(|f| f.url == self.current_url);
+        let idx = match cur {
+            Some(i) => ((i as i32 + delta).rem_euclid(n as i32)) as usize,
+            None => {
+                if delta < 0 {
+                    n - 1
+                } else {
+                    0
+                }
+            }
+        };
+        let st = self.favorites[idx].clone();
+        self.current_url = st.url.clone();
+        let _ = cmd.send(RadioCmd::Play { url: st.url.clone(), name: st.name.clone() });
     }
 }

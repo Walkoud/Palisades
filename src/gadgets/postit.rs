@@ -1,12 +1,19 @@
-pub fn draw(ui: &mut egui::Ui, text: &mut String, font_size: &mut f32) {
+pub fn draw(
+    ui: &mut egui::Ui,
+    title: &str,
+    text: &mut String,
+    font_size: &mut f32,
+    text_color: egui::Color32,
+) {
+    let display_title = if title.trim().is_empty() { "Post-it Note" } else { title.trim() };
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Post-it Note").size(11.0).color(egui::Color32::from_rgb(43, 108, 176)).strong());
+        ui.label(egui::RichText::new(display_title).size(11.0).color(egui::Color32::from_rgb(43, 108, 176)).strong());
     });
     ui.add(
         egui::TextEdit::multiline(text)
             .frame(egui::Frame::NONE)
             .font(egui::FontId::proportional(*font_size))
-            .text_color(egui::Color32::from_rgb(26, 26, 26))
+            .text_color(text_color)
             .desired_rows(5)
             .desired_width(f32::INFINITY),
     );

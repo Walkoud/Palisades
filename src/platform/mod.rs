@@ -6,3 +6,5 @@ pub mod discord;
 pub mod smtc;
 pub mod desktop;
 pub mod shellmenu;
+pub mod hotkeys;
+pub mod instance;

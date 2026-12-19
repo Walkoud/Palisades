@@ -3,12 +3,12 @@ mod menu;
 
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
-use crate::core::{autosort, import_legacy, theme};
+use crate::core::{anim, autosort, framestats, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
 use crate::icons::cache::{texture_from_bytes, IconCache};
 use crate::net::{football_api, radio_browser};
-use crate::platform::{crypto, desktop, discord as discord_pf, dwm, shell, shellmenu, smtc};
-use crate::window::{island::IslandState, overlay, tray};
+use crate::platform::{crypto, desktop, discord as discord_pf, dwm, hotkeys, shell, shellmenu, smtc};
+use crate::window::{island::{self, IslandState}, overlay, tray};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -92,6 +92,23 @@ fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))
 }
 
+/// Durée du fondu des transitions hover (opacité, bordure, boutons du header).
+const HOVER_FADE_S: f32 = 0.18;
+
+/// Tick de secours (z-order, restauration Win+D, changement de résolution).
+/// Les événements réels (hook souris/clavier, tray, workers) réveillent l'UI
+/// immédiatement ; ce tick n'est qu'un filet de sécurité, gardé large pour le CPU.
+const HOUSEKEEPING_MS: u64 = 2000;
+
+/// Fondu hover (180 ms) ; marque la frame active tant que le fondu court.
+fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32 {
+    let t = ctx.animate_bool_with_time(id, on, HOVER_FADE_S);
+    if t > 0.001 && t < 0.999 {
+        *any_anim = true;
+    }
+    t
+}
+
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -163,6 +180,34 @@ struct PalisadesApp {
     restore_phase: u8,
     lock_new_pw: String,
     lock_confirm_pw: String,
+    /// Animations de hauteur (collapse/expand) des containers.
+    container_anims: anim::HeightAnimator,
+    /// Progression 0..1 d'ouverture/fermeture du panneau Android.
+    android_anim: anim::ExpandAnimator,
+    /// Vrai pendant le repli animé du panneau Android (`open_android` reste Some).
+    android_closing: bool,
+    frame_stats: framestats::FrameStats,
+    /// Minuteries de repli auto-hide par container (id -> départ du délai).
+    auto_hide_leave: HashMap<String, Instant>,
+    /// Dernière activité de chaque container Private Box déverrouillé.
+    unlocked_at: HashMap<String, Instant>,
+    /// Container en cours de drag et guides d'aimantation (snap).
+    drag_idx: Option<usize>,
+    snap_guides: Option<(Option<f32>, Option<f32>)>,
+    /// Auto-backup config (5 min) + export/import config JSON.
+    last_backup: Instant,
+    config_io_path: String,
+    config_io_msg: String,
+    /// Hotkeys globaux enregistrés sur la fenêtre overlay.
+    hotkey_sig: String,
+    hotkey_hwnd: isize,
+    hotkey_targets: HashMap<u32, String>,
+    hotkey_ids: Vec<i32>,
+    /// Dernier rafraîchissement automatique des scores ESPN.
+    last_football_refresh: Instant,
+    /// Création/suppression de thèmes XAML depuis le dashboard.
+    new_theme_name: String,
+    theme_status: String,
 }
 
 fn hash_bytes(b: &[u8]) -> u64 {
@@ -465,34 +510,61 @@ impl PalisadesApp {
         } else {
             AppConfig::default_config()
         };
+        Self::build(config, path, true)
+    }
+
+    /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
+    /// thread worker ni icône de tray n'est créé ; rien ne touche au bureau.
+    fn build(config: AppConfig, path: PathBuf, runtime: bool) -> Self {
         let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
         let (autosort_tx, autosort_rx) = channel::<String>();
-        autosort::spawn_watcher(autosort_tx);
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
         let (media_ev_tx, media_rx) = channel::<nowplaying::MediaState>();
-        smtc::spawn_worker(media_cmd_rx, media_ev_tx);
         let (discord_tx, discord_rx) = channel::<discord_pf::DiscordUpdate>();
-        discord_pf::spawn_worker(discord_rx);
         let (radio_cmd, radio_cmd_rx) = channel::<radio_browser::RadioCmd>();
         let (radio_ev_tx, radio_rx) = channel::<radio_browser::RadioEvent>();
-        radio_browser::spawn_worker(radio_cmd_rx, radio_ev_tx);
         let (foot_cmd, foot_cmd_rx) = channel::<football_api::FootballCmd>();
         let (foot_ev_tx, foot_rx) = channel::<Result<Vec<football_g::MatchInfo>, String>>();
-        football_api::spawn_worker(foot_cmd_rx, foot_ev_tx);
+        if runtime {
+            autosort::spawn_watcher(autosort_tx);
+            smtc::spawn_worker(media_cmd_rx, media_ev_tx);
+            discord_pf::spawn_worker(discord_rx);
+            radio_browser::spawn_worker(radio_cmd_rx, radio_ev_tx);
+            football_api::spawn_worker(foot_cmd_rx, foot_ev_tx);
+        }
         let autostart = std::env::args().any(|a| a == "--autostart");
         let mut football = football_g::FootballState::default();
         if !config.settings.football_league.is_empty() {
             football.league = config.settings.football_league.clone();
         }
         football.favorites = config.settings.football_favorites.clone();
+        football.favorite_leagues = config.settings.football_favorite_leagues.clone();
         let mut radio = radio_g::RadioState::default();
         radio.favorites = config.settings.radio_favorites.clone();
+        radio.volume = config.settings.radio_volume.clamp(0.0, 1.0);
+        let _ = radio_cmd.send(radio_browser::RadioCmd::Volume(radio.volume));
+        if !config.settings.nowplaying_pinned_source.is_empty()
+            && config.settings.nowplaying_pinned_source != "none"
+        {
+            let _ = media_cmd.send(nowplaying::MediaCmd::PinSource(Some(
+                config.settings.nowplaying_pinned_source.clone(),
+            )));
+        }
         let mut unlocked = HashSet::new();
         for c in &config.containers {
             if !c.is_password_locked {
                 unlocked.insert(c.id.clone());
             }
         }
+        if runtime {
+            let _ = AppConfig::backup_configs(&path, 20);
+        }
+        let config_io_path = path
+            .parent()
+            .map(|p| p.join("config_export.json"))
+            .unwrap_or_else(|| PathBuf::from("config_export.json"))
+            .to_string_lossy()
+            .to_string();
         PalisadesApp {
             config,
             path,
@@ -505,7 +577,7 @@ impl PalisadesApp {
             fonts_ready: false,
             embedded: false,
             last_bottom: Instant::now() - Duration::from_secs(2),
-            tray: tray::init(),
+            tray: if runtime { tray::init() } else { None },
             media: nowplaying::MediaState::default(),
             media_rx,
             media_cmd,
@@ -563,7 +635,36 @@ impl PalisadesApp {
             restore_phase: 0,
             lock_new_pw: String::new(),
             lock_confirm_pw: String::new(),
+            container_anims: anim::HeightAnimator::default(),
+            android_anim: anim::ExpandAnimator::default(),
+            android_closing: false,
+            frame_stats: framestats::FrameStats::from_env(),
+            auto_hide_leave: HashMap::new(),
+            unlocked_at: HashMap::new(),
+            drag_idx: None,
+            snap_guides: None,
+            last_backup: Instant::now(),
+            config_io_path,
+            config_io_msg: String::new(),
+            hotkey_sig: String::new(),
+            hotkey_hwnd: 0,
+            hotkey_targets: HashMap::new(),
+            hotkey_ids: Vec::new(),
+            last_football_refresh: Instant::now(),
+            new_theme_name: String::new(),
+            theme_status: String::new(),
         }
+    }
+
+    /// Instance sans workers ni tray pour les tests headless (aucune fenêtre).
+    #[cfg(test)]
+    fn for_test(config: AppConfig) -> Self {
+        let path = std::env::temp_dir().join("palisades_test_config.json");
+        let mut app = Self::build(config, path, false);
+        app.dashboard_open = false;
+        // Aucun log de framestats même si PALISADES_FRAMESTATS est défini.
+        app.frame_stats = framestats::FrameStats::disabled();
+        app
     }
 
     fn mark_dirty(&mut self) {
@@ -679,7 +780,12 @@ impl PalisadesApp {
                     set_custom(g, "font_size", serde_json::json!(v));
                     self.mark_dirty();
                 } else if let Some(src) = other.strip_prefix("np_src:") {
-                    let target = if src.is_empty() { None } else { Some(src.to_string()) };
+                    let target = if src.is_empty() || src == "none" { None } else { Some(src.to_string()) };
+                    self.config.settings.nowplaying_pinned_source = match &target {
+                        Some(s) => s.clone(),
+                        None => "none".to_string(),
+                    };
+                    self.mark_dirty();
                     let _ = self.media_cmd.send(nowplaying::MediaCmd::PinSource(target));
                 } else if other == "sys_cpu" || other == "sys_mem" {
                     let g = &mut self.config.gadgets[gi];
@@ -709,6 +815,10 @@ impl PalisadesApp {
         if sig == self.screen_sig {
             return;
         }
+        if self.config.settings.auto_snapshot_enabled {
+            let name = format!("Auto - {}", sig);
+            self.push_snapshot("Auto", Some(name));
+        }
         let old = std::mem::replace(&mut self.screen_sig, sig.clone());
         crate::core::container::switch_screen_profile(&mut self.config.containers, &old, &sig);
         if !dwm::is_minimized("Palisades Overlay") {
@@ -716,6 +826,178 @@ impl PalisadesApp {
             dwm::resize_window("Palisades Overlay", sw, sh);
         }
         self.mark_dirty();
+    }
+
+    /// Capture un snapshot (layout + thème + opacité globale) puis applique la
+    /// limite `max_snapshots` (les plus anciens sont supprimés en premier).
+    fn push_snapshot(&mut self, kind: &str, name: Option<String>) {
+        let (y, mo, d, h, mi, s, _) = clock::now_parts();
+        let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
+        let _ = s;
+        let default_name = format!("Snapshot {}", self.config.snapshots.len() + 1);
+        let snap = crate::core::config::Snapshot {
+            name: name.unwrap_or(default_name),
+            created_at: stamp,
+            containers: self.config.containers.clone(),
+            gadgets: self.config.gadgets.clone(),
+            kind: kind.to_string(),
+            theme_name: self.config.settings.theme_name.clone(),
+            global_opacity: self.config.settings.global_opacity,
+        };
+        self.config.snapshots.push(snap);
+        self.trim_snapshots();
+    }
+
+    fn trim_snapshots(&mut self) {
+        let max = self.config.settings.max_snapshots.max(1);
+        while self.config.snapshots.len() > max {
+            self.config.snapshots.remove(0);
+        }
+    }
+
+    /// Auto-hide réel : un container `auto_hide` se replie après son délai
+    /// d'inactivité et se rouvre au survol (animation de hauteur existante).
+    fn update_auto_hide(&mut self, pointer: Pos2, ctx: &egui::Context) {
+        let now = Instant::now();
+        let mut changed = false;
+        for idx in 0..self.config.containers.len() {
+            let (id, auto, visible, curtain, android, expanded, delay_ms) = {
+                let c = &self.config.containers[idx];
+                (
+                    c.id.clone(),
+                    c.auto_hide,
+                    c.is_visible,
+                    c.is_curtain_mode,
+                    c.is_android_folder,
+                    c.is_expanded,
+                    c.auto_hide_delay_ms,
+                )
+            };
+            if !auto || !visible || curtain || android {
+                self.auto_hide_leave.remove(&id);
+                continue;
+            }
+            let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0);
+            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect);
+            if hovered {
+                self.auto_hide_leave.remove(&id);
+                if !expanded {
+                    self.config.containers[idx].is_expanded = true;
+                    changed = true;
+                }
+            } else if expanded {
+                let delay = Duration::from_secs_f32(
+                    (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
+                );
+                let since = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
+                let elapsed = now.saturating_duration_since(since);
+                if elapsed >= delay {
+                    self.config.containers[idx].is_expanded = false;
+                    self.auto_hide_leave.remove(&id);
+                    changed = true;
+                } else {
+                    ctx.request_repaint_after(delay - elapsed);
+                }
+            }
+        }
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Private Box auto-lock : re-verrouille un container déverrouillé après
+    /// `private_box_auto_lock_seconds` d'inactivité (le survol du container
+    /// remet le compteur à zéro ; 0 = désactivé).
+    fn update_auto_lock(&mut self, pointer: Pos2, ctx: &egui::Context) {
+        let secs = self.config.settings.private_box_auto_lock_seconds;
+        if secs == 0 {
+            return;
+        }
+        let dur = Duration::from_secs(secs as u64);
+        let now = Instant::now();
+        let mut watched: Vec<(String, bool)> = Vec::new();
+        for c in &self.config.containers {
+            if !c.is_password_locked || !self.unlocked.contains(&c.id) {
+                continue;
+            }
+            let rect = overlay::container_rect(c, false, 1.0, 1.0);
+            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect);
+            watched.push((c.id.clone(), hovered));
+        }
+        let mut relock: Vec<String> = Vec::new();
+        let mut next_check: Option<Duration> = None;
+        for (id, hovered) in watched {
+            if hovered {
+                self.unlocked_at.insert(id.clone(), now);
+            }
+            let since = *self.unlocked_at.entry(id.clone()).or_insert(now);
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed >= dur {
+                relock.push(id);
+            } else {
+                let rem = dur - elapsed;
+                next_check = Some(next_check.map(|d: Duration| d.min(rem)).unwrap_or(rem));
+            }
+        }
+        for id in relock {
+            self.unlocked.remove(&id);
+            self.unlocked_at.remove(&id);
+            self.lock_inputs.remove(&id);
+            self.lock_failed = None;
+        }
+        if let Some(rem) = next_check {
+            ctx.request_repaint_after(rem);
+        }
+    }
+
+    /// Synchronise les hotkeys globaux (RegisterHotKey sur l'overlay) avec les
+    /// raccourcis configurés, et lance l'élément dont l'id WM_HOTKEY est reçu.
+    fn sync_hotkeys(&mut self, ctx: &egui::Context) {
+        for id in dwm::take_hotkey_events() {
+            if let Some(path) = self.hotkey_targets.get(&id) {
+                shell::launch(path);
+            }
+        }
+        let hwnd_raw = hotkeys::overlay_hwnd_raw().unwrap_or(0);
+        if hwnd_raw == 0 {
+            return;
+        }
+        let mut bindings: Vec<(u32, u32, String, String)> = Vec::new();
+        for c in &self.config.containers {
+            for it in &c.shortcuts {
+                let text = it.hotkey.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some((mods, vk)) = hotkeys::parse_hotkey(text) {
+                    bindings.push((mods, vk, it.launch_path(), format!("{}:{}:{}", text.to_lowercase(), mods, vk)));
+                }
+            }
+        }
+        let sig = format!(
+            "{}|{}",
+            hwnd_raw,
+            bindings.iter().map(|b| b.3.clone()).collect::<Vec<_>>().join(",")
+        );
+        if sig == self.hotkey_sig {
+            return;
+        }
+        if self.hotkey_hwnd != 0 {
+            for id in self.hotkey_ids.drain(..) {
+                hotkeys::unregister(self.hotkey_hwnd, id);
+            }
+        }
+        self.hotkey_targets.clear();
+        self.hotkey_sig = sig;
+        self.hotkey_hwnd = hwnd_raw;
+        for (i, (mods, vk, path, _)) in bindings.into_iter().enumerate() {
+            let id = i as i32 + 1;
+            if hotkeys::register(hwnd_raw, id, mods, vk) {
+                self.hotkey_ids.push(id);
+                self.hotkey_targets.insert(id as u32, path);
+            }
+        }
+        ctx.request_repaint();
     }
 
     fn poll_channels(&mut self, ctx: &egui::Context) {
@@ -818,7 +1100,7 @@ impl PalisadesApp {
                 tray::TrayAction::Restart => {
                     if let Ok(exe) = std::env::current_exe() {
                         let args: Vec<String> = std::env::args().skip(1).collect();
-                        let _ = std::process::Command::new(exe).args(args).spawn();
+                        let _ = std::process::Command::new(exe).arg("--restart").args(args).spawn();
                     }
                     self.quit_requested = true;
                 }
@@ -832,8 +1114,9 @@ impl PalisadesApp {
                 || (d.show_when_paused && !self.media.title.is_empty())
                 || self.media.title.is_empty();
             let key = format!(
-                "{}|{}|{}|{}",
-                self.media.title, self.media.artist, self.media.playing, d.private_mode
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                self.media.title, self.media.artist, self.media.app, self.media.playing, d.private_mode,
+                d.buttons_enabled, d.button1_label, d.button1_url, d.button2_label, d.button2_url, d.show_elapsed
             );
             if show && key != self.last_discord_key {
                 self.last_discord_key = key;
@@ -844,12 +1127,27 @@ impl PalisadesApp {
                     app: self.media.app.clone(),
                     playing: self.media.playing,
                     private: d.private_mode,
+                    buttons_enabled: d.buttons_enabled,
+                    button1_label: d.button1_label.clone(),
+                    button1_url: d.button1_url.clone(),
+                    button2_label: d.button2_label.clone(),
+                    button2_url: d.button2_url.clone(),
+                    show_elapsed: d.show_elapsed,
+                    show_app: d.show_app,
                 });
             }
         }
         if self.last_sysmon_update.elapsed() >= Duration::from_secs(1) {
             self.sysmon.update();
             self.last_sysmon_update = Instant::now();
+        }
+        let fb_minutes = self.config.settings.football_refresh_minutes;
+        if fb_minutes > 0
+            && self.last_football_refresh.elapsed() >= Duration::from_secs(fb_minutes as u64 * 60)
+        {
+            let league = self.config.settings.football_league.clone();
+            let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh { league });
+            self.last_football_refresh = Instant::now();
         }
     }
 
@@ -973,6 +1271,10 @@ impl PalisadesApp {
             // Retour anticipe : les viewports enfants ne sont pas appeles ce frame
             // et eframe ferme leurs fenetres (overlay, island, barre, dashboard).
             self.overlay_styled = false;
+            // Aucun overlay affiche : le hook souris ne doit rien reveiller.
+            self.passthrough = true;
+            dwm::set_mouse_passthrough(true);
+            dwm::set_interactive_rects(&[]);
             return;
         }
         // Résultats du menu shell natif (thread worker COM).
@@ -1012,6 +1314,50 @@ impl PalisadesApp {
         let sw = sw_px as f32 / ppp;
         let sh = sh_px as f32 / ppp;
         let (ov_w, ov_h) = (sw, sh);
+        // Expand/collapse animé de l'Island (ease-out-cubic, IslandExpandMs) : la
+        // progression et la géométrie (taille + position centrée) sont mises à jour
+        // avant le rendu de l'overlay pour que les framestats voient l'état exact.
+        let island_geom = if self.config.settings.island_enabled {
+            let (exp_h, placement, off_x, off_y) = {
+                let widgets = &self.config.settings.island_widgets;
+                let n = widgets.len();
+                let active_key = if n > 0 {
+                    widgets[self.island.current(n)].as_str()
+                } else {
+                    ""
+                };
+                let exp_h = self
+                    .config
+                    .settings
+                    .island_widget_heights
+                    .get(active_key)
+                    .copied()
+                    .unwrap_or(300.0)
+                    .clamp(120.0, 600.0);
+                (
+                    exp_h,
+                    self.config.settings.island_placement.clone(),
+                    self.config.settings.island_offset_x,
+                    self.config.settings.island_offset_y,
+                )
+            };
+            let (size, pos, animating) = self.island.viewport_sized(
+                Instant::now(),
+                self.config.settings.island_expand_duration_ms as f32,
+                sw,
+                sh,
+                (380.0, exp_h),
+                &placement,
+                off_x,
+                off_y,
+            );
+            if animating {
+                ctx.request_repaint();
+            }
+            Some((size, pos))
+        } else {
+            None
+        };
         let app = &mut *self;
         ctx.show_viewport_immediate(
             overlay_id(),
@@ -1047,8 +1393,7 @@ impl PalisadesApp {
                 },
             );
         }
-        if self.config.settings.island_enabled {
-            let (iw, ih) = if self.island.expanded { (380.0f32, 300.0f32) } else { (340.0f32, 56.0f32) };
+        if let Some(((iw, ih), (island_x, island_y))) = island_geom {
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 island_id(),
@@ -1059,7 +1404,7 @@ impl PalisadesApp {
                     .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([iw, ih])
-                    .with_position([((sw - iw) / 2.0).max(0.0), 6.0]),
+                    .with_position([island_x, island_y]),
                 move |ctx2, _class| {
                     app.draw_island(ctx2);
                 },
@@ -1096,8 +1441,10 @@ impl PalisadesApp {
             dwm::enforce_tool_window("Palisades Now Playing");
             dwm::install_win_d_hook();
             dwm::set_mouse_passthrough(self.passthrough);
+            dwm::install_mouse_hook(ctx.clone());
         }
-        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+        self.sync_hotkeys(ctx);
+        if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
             // winit réapplique ses propres styles à chaque changement d'état :
             // on réaffirme le "vrai overlay de bureau" à chaque tick.
             dwm::enforce_desktop_window("Palisades Overlay");
@@ -1125,19 +1472,20 @@ impl PalisadesApp {
             let _ = self.config.save(&self.path);
             self.dirty = false;
         }
+        if self.last_backup.elapsed() >= Duration::from_secs(300) {
+            let _ = AppConfig::backup_configs(&self.path, 20);
+            self.last_backup = Instant::now();
+        }
         if self.quit_requested {
             let _ = self.config.save(&self.path);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
 
+        // Repos : 1 Hz de secours (horloge, sysmon, workers, tray). Le passthrough
+        // n'a plus de polling 100 ms : le hook souris (dwm::install_mouse_hook)
+        // réveille l'UI dès que le curseur entre ou sort d'une zone interactive.
         let mut repaint_ms = 1000u64;
-        if self.passthrough {
-            repaint_ms = repaint_ms.min(100);
-        }
-        if self.config.gadgets.iter().any(|g| g.kind == GadgetKind::Clock || g.kind == GadgetKind::Sysmon) {
-            repaint_ms = repaint_ms.min(250);
-        }
         if self.media.playing {
             repaint_ms = repaint_ms.min(500);
         }
@@ -1145,12 +1493,23 @@ impl PalisadesApp {
     }
 
     fn overlay_frame(&mut self, ctx: &egui::Context) {
+        // Instrumentation P0.1 : PALISADES_FRAMESTATS=1 (docs/PERF.md). Le résumé est
+        // enregistré en fin de frame, uniquement pendant les animations.
+        let frame_now = Instant::now();
+        // L'animation d'expand/collapse de l'Island est avancée dans update_impl juste
+        // avant ce rendu : on la compte dans les rafales actives.
+        let mut any_anim = self.config.settings.island_enabled && self.island.is_animating();
+        self.container_anims.retain(|id| self.config.containers.iter().any(|c| c.id == id));
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
         self.handle_keyboard(ctx, sw, sh);
         let ppp = ctx.pixels_per_point().max(0.01);
         let (cur_x, cur_y) = dwm::cursor_pos();
         let pointer = Pos2::new(cur_x / ppp, cur_y / ppp);
+        self.drag_idx = None;
+        self.snap_guides = None;
+        self.update_auto_hide(pointer, ctx);
+        self.update_auto_lock(pointer, ctx);
 
         let any_menu_open = self.menu_for.is_some()
             || self.ctx_menu_for.is_some()
@@ -1193,6 +1552,38 @@ impl PalisadesApp {
             // aussi WS_EX_TRANSPARENT sur toute la fenetre.
             dwm::set_mouse_passthrough(want_passthrough);
         }
+        // Zones interactives publiées au hook souris (pixels physiques) : le hook
+        // ne réveille l'UI que lorsque le curseur entre ou sort de ces zones,
+        // remplaçant le polling 100 ms en passthrough.
+        let phys = |(x, y, w, h): (f32, f32, f32, f32)| -> (i32, i32, i32, i32) {
+            let x1 = (x * ppp).floor() as i32;
+            let y1 = (y * ppp).floor() as i32;
+            let x2 = ((x + w) * ppp).ceil() as i32;
+            let y2 = ((y + h) * ppp).ceil() as i32;
+            (x1, y1, x2, y2)
+        };
+        let mut hit_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
+        if self.dragging || any_menu_open {
+            // Interaction en cours (drag ou menu ouvert) : tout l'écran reste
+            // interactif, le hook n'a aucune bascule à déclencher.
+            hit_rects.push((0, 0, (sw * ppp).ceil() as i32, (sh * ppp).ceil() as i32));
+        } else {
+            for c in self.config.containers.iter().filter(|c| c.is_visible) {
+                let open = self.open_curtains.contains(&c.id);
+                if c.is_curtain_mode && !c.is_curtain_pinned && !open {
+                    // Couvre aussi le panneau ouvert pour détecter le survol de
+                    // l'onglet et l'entrée dans la zone dépliée.
+                    let (ox, oy, ow, oh) = overlay::container_rect(c, true, sw, sh);
+                    hit_rects.push(phys((ox, oy, ow, oh)));
+                }
+                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
+                hit_rects.push(phys((rx, ry, rw, rh)));
+            }
+            for g in self.config.gadgets.iter() {
+                hit_rects.push(phys((g.x, g.y, g.width, g.height.max(80.0))));
+            }
+        }
+        dwm::set_interactive_rects(&hit_rects);
 
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
@@ -1213,6 +1604,21 @@ impl PalisadesApp {
             } else {
                 1.0
             };
+            // Collapse/expand : animation temporelle (smoothstep, durée AnimationSpeedMs)
+            // sur la hauteur visible ; le contenu garde sa hauteur pleine et est clippé
+            // (équivalent WPF ClipHeight : aucun re-layout pendant l'animation).
+            let target_h = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
+            let (height_now, animating) = if c.is_curtain_mode {
+                (target_h, false)
+            } else {
+                self.container_anims.height(
+                    &c.id,
+                    c.is_expanded,
+                    target_h,
+                    c.animation_speed_ms,
+                    Instant::now(),
+                )
+            };
             let (rx, ry, rw, rh) = if c.is_curtain_mode {
                 (
                     closed_rect.0 + (open_rect.0 - closed_rect.0) * anim_t,
@@ -1221,8 +1627,23 @@ impl PalisadesApp {
                     closed_rect.3 + (open_rect.3 - closed_rect.3) * anim_t,
                 )
             } else {
-                (c.x, c.y, c.width, if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) })
+                (c.x, c.y, c.width, height_now)
             };
+            // Hauteur de mise en page : pleine hauteur tant qu'une animation est active.
+            let layout_fh = if animating {
+                (c.height.max(c.collapsed_height.max(36.0)) - 14.0).max(40.0)
+            } else {
+                (rh - 14.0).max(1.0)
+            };
+            // Pendant un repli, is_expanded est déjà false : on continue d'afficher le
+            // contenu tant que le clip se referme.
+            let content_expanded = c.is_expanded || animating;
+            let curtain_animating =
+                c.is_curtain_mode && !c.is_curtain_pinned && anim_t > 0.001 && anim_t < 0.999;
+            if animating || curtain_animating {
+                any_anim = true;
+                ctx.request_repaint();
+            }
             let full_rect = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh));
             // WPF : ContainerControl = Grid Margin="7" -> la coque visible est en
             // retrait de 7 px dans les bounds du contrôle. On reproduit la même géométrie.
@@ -1230,12 +1651,31 @@ impl PalisadesApp {
             let (fx, fy, fw, fh) = (frame.left(), frame.top(), frame.width(), frame.height());
             let hovered = frame.contains(pointer);
 
-            let state_alpha = if hovered && c.active_opacity > 0.0 {
-                c.active_opacity / 100.0
-            } else if c.idle_opacity > 0.0 {
-                c.idle_opacity / 100.0
+            // Transitions hover (fondu 180 ms) : opacité idle <-> active et bordure.
+            let idle_a = if c.idle_opacity > 0.0 {
+                (c.idle_opacity / 100.0).clamp(0.0, 1.0)
             } else {
                 1.0
+            };
+            let active_a = if c.active_opacity > 0.0 {
+                (c.active_opacity / 100.0).clamp(0.0, 1.0)
+            } else {
+                idle_a
+            };
+            let hover_changes_alpha = (active_a - idle_a).abs() > 0.001;
+            let hover_t = if hover_changes_alpha || c.show_border {
+                hover_fade(ctx, Id::new(("chover_anim", idx)), hovered, &mut any_anim)
+            } else if hovered {
+                1.0
+            } else {
+                0.0
+            };
+            let state_alpha = if hover_changes_alpha {
+                idle_a + (active_a - idle_a) * hover_t
+            } else if hovered && c.active_opacity > 0.0 {
+                active_a
+            } else {
+                idle_a
             };
             let alpha = (c.body_alpha() * global_alpha * state_alpha).clamp(0.0, 1.0);
             let radius = if c.rounded_corners { c.corner_radius.clamp(0.0, 32.0) } else { 0.0 };
@@ -1325,8 +1765,12 @@ impl PalisadesApp {
                         });
                         let _ = center;
                     });
-                if clicked_open {
+                // Un panneau déjà ouvert est modal : ignorer les clics sur une autre
+                // tuile (sinon le clic hors panneau fermerait le nouveau panneau).
+                if clicked_open && self.open_android.is_none() {
                     self.open_android = Some(c.id.clone());
+                    self.android_closing = false;
+                    ctx.request_repaint();
                 }
                 continue;
             }
@@ -1371,6 +1815,9 @@ impl PalisadesApp {
                 .fixed_pos(Pos2::new(rx, ry))
                 .order(egui::Order::Background)
                 .show(ctx, |ui| {
+                    // Pendant une animation de hauteur, le contenu garde sa taille pleine
+                    // et n'est visible que dans le cadre animé (pas de re-layout).
+                    ui.set_clip_rect(full_rect.intersect(ui.clip_rect()));
                     let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::drag());
                     if drag_resp.dragged() {
                         pos_delta += drag_resp.drag_delta();
@@ -1401,17 +1848,22 @@ impl PalisadesApp {
                                 painter.rect_filled(header_rect, top_rounding, header_c);
                             }
                         }
-                        // Header survolé : WPF bascule la barre de titre en #FF303030.
-                        if c.title_hover_effect && header_rect.contains(pointer) {
-                            painter.rect_filled(header_rect, top_rounding, Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, (255.0 * alpha.min(1.0)) as u8));
+                        // Header survolé : WPF bascule la barre de titre en #FF303030 (fondu).
+                        if c.title_hover_effect {
+                            let ht = hover_fade(
+                                ctx,
+                                Id::new(("ctitle_hover_anim", idx)),
+                                header_rect.contains(pointer),
+                                &mut any_anim,
+                            );
+                            if ht > 0.001 {
+                                painter.rect_filled(header_rect, top_rounding, Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, (255.0 * ht * alpha.min(1.0)) as u8));
+                            }
                         }
                     }
                     if c.show_border {
-                        let bc = if hovered {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (69.0 * alpha) as u8)
-                        } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, (37.0 * alpha) as u8)
-                        };
+                        let ba = 37.0 + (69.0 - 37.0) * hover_t;
+                        let bc = Color32::from_rgba_unmultiplied(255, 255, 255, (ba * alpha) as u8);
                         painter.rect(frame, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
                     }
 
@@ -1420,25 +1872,38 @@ impl PalisadesApp {
                         .corner_radius(CornerRadius::same(radius_u8))
                         .inner_margin(egui::Margin::same(7))
                         .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(fw, fh));
+                            ui.set_min_size(Vec2::new(fw, layout_fh));
                             if c.show_title {
                                 // XAML : les boutons du header (hamburger/recherche/lock/chevron)
                                 // sont invisibles (opacity 0, non cliquables) tant que le
                                 // container n'est pas survolé, sauf en AutoHide/Curtain.
                                 let header_controls = hovered || c.auto_hide || c.is_curtain_mode;
+                                // Fondu des boutons du header (apparaissent au survol).
+                                let controls_t = hover_fade(
+                                    ctx,
+                                    Id::new(("chdr_anim", idx)),
+                                    header_controls,
+                                    &mut any_anim,
+                                );
+                                let ctrl_c = Color32::from_rgba_unmultiplied(
+                                    title_c.r(),
+                                    title_c.g(),
+                                    title_c.b(),
+                                    (title_c.a() as f32 * controls_t) as u8,
+                                );
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                                     ui.add_space(2.0);
                                     let icon_len = c.header_icon_size.max(6.0).clamp(8.0, 20.0);
                                     let (menu_rect, menu_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
-                                    if header_controls {
+                                    if controls_t > 0.01 {
                                         let p = ui.painter();
                                         let cx = menu_rect.center().x;
                                         for dy in [-4.5f32, 0.0, 4.5] {
                                             let y = menu_rect.center().y + dy * (icon_len / 9.0);
                                             p.line_segment(
                                                 [Pos2::new(cx - icon_len / 2.0, y), Pos2::new(cx + icon_len / 2.0, y)],
-                                                Stroke::new(1.4, title_c),
+                                                Stroke::new(1.4, ctrl_c),
                                             );
                                         }
                                     }
@@ -1447,14 +1912,14 @@ impl PalisadesApp {
                                         // marqueur: ouvre le menu hamburger via menu_for (appliqué après Area)
                                     }
                                     let (search_rect, search_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
-                                    if header_controls {
+                                    if controls_t > 0.01 {
                                         let p = ui.painter();
                                         let ctr = Pos2::new(search_rect.center().x - 2.0, search_rect.center().y - 2.0);
                                         let r = (icon_len * 0.32).max(3.0);
-                                        p.circle_stroke(ctr, r, Stroke::new(1.4, title_c));
+                                        p.circle_stroke(ctr, r, Stroke::new(1.4, ctrl_c));
                                         p.line_segment(
                                             [Pos2::new(ctr.x + r * 0.7, ctr.y + r * 0.7), Pos2::new(ctr.x + r + 2.0, ctr.y + r + 2.0)],
-                                            Stroke::new(1.4, title_c),
+                                            Stroke::new(1.4, ctrl_c),
                                         );
                                     }
                                     if header_controls && search_resp.clicked() {
@@ -1488,22 +1953,22 @@ impl PalisadesApp {
                                     }
                                     if c.is_password_locked {
                                         let (lock_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
-                                        if header_controls {
+                                        if controls_t > 0.01 {
                                             let p = ui.painter();
                                             let cx = lock_rect.center().x;
                                             let cy = lock_rect.center().y;
-                                            p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, title_c));
-                                            p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), title_c);
+                                            p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, ctrl_c));
+                                            p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), ctrl_c);
                                         }
                                     }
                                     let (chev_rect, chev_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
-                                    if header_controls {
+                                    if controls_t > 0.01 {
                                         let p = ui.painter();
                                         let cx = chev_rect.center().x;
                                         let cy = chev_rect.center().y;
                                         let (dy1, dy2) = if c.is_expanded { (-2.0, 2.5) } else { (2.0, -2.5) };
-                                        p.line_segment([Pos2::new(cx - 5.0, cy + dy1), Pos2::new(cx, cy + dy2)], Stroke::new(1.5, title_c));
-                                        p.line_segment([Pos2::new(cx, cy + dy2), Pos2::new(cx + 5.0, cy + dy1)], Stroke::new(1.5, title_c));
+                                        p.line_segment([Pos2::new(cx - 5.0, cy + dy1), Pos2::new(cx, cy + dy2)], Stroke::new(1.5, ctrl_c));
+                                        p.line_segment([Pos2::new(cx, cy + dy2), Pos2::new(cx + 5.0, cy + dy1)], Stroke::new(1.5, ctrl_c));
                                     }
                                     if header_controls && chev_resp.clicked() {
                                         collapse_toggle = true;
@@ -1524,7 +1989,7 @@ impl PalisadesApp {
                             ui.add_space(4.0);
                             if is_locked_screen {
                                 ui.vertical_centered(|ui| {
-                                    ui.add_space((rh * 0.28).max(8.0));
+                                    ui.add_space((layout_fh * 0.28).max(8.0));
                                     ui.label(egui::RichText::new("This container is locked").color(labels_c));
                                     ui.add_space(8.0);
                                     ui.add(egui::TextEdit::singleline(&mut lock_pw).password(true).desired_width(180.0));
@@ -1536,9 +2001,9 @@ impl PalisadesApp {
                                         ui.label(egui::RichText::new("Incorrect password.").color(Color32::from_rgb(248, 113, 113)));
                                     }
                                 });
-                            } else if c.is_expanded {
+                            } else if content_expanded {
                                 let icon_sz = (if c.is_curtain_mode { c.curtain_shortcut_icon_size } else { c.shortcut_icon_size }).clamp(20.0, 72.0);
-                                let avail_h = (fh - 48.0).max(60.0);
+                                let avail_h = (layout_fh - 48.0).max(60.0);
                                 if c.view_mode == "Details" {
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cdetails", idx))
@@ -1609,15 +2074,48 @@ impl PalisadesApp {
                 self.menu_for = Some(idx);
             }
             if pos_delta != Vec2::ZERO && !c.is_locked && !c.is_curtain_mode {
-                self.config.containers[idx].x = (self.config.containers[idx].x + pos_delta.x).clamp(-200.0, sw);
-                self.config.containers[idx].y = (self.config.containers[idx].y + pos_delta.y).clamp(-100.0, sh);
+                let w = self.config.containers[idx].width;
+                let h = self.config.containers[idx].height;
+                let mut nx = self.config.containers[idx].x + pos_delta.x;
+                let mut ny = self.config.containers[idx].y + pos_delta.y;
+                let alt = ctx.input(|i| i.modifiers.alt);
+                let mut guides = (None, None);
+                if self.config.settings.snap_enabled && !alt {
+                    let others: Vec<(f32, f32, f32, f32)> = self
+                        .config
+                        .containers
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
+                        .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
+                        .collect();
+                    let (sx, sy, gx, gy) = overlay::snap_position(nx, ny, w, h, &others, sw, sh, 25.0);
+                    nx = sx;
+                    ny = sy;
+                    guides = (gx, gy);
+                    let (cx, cy) = overlay::resolve_collision(nx, ny, w, h, &others, 0.0);
+                    nx = cx;
+                    ny = cy;
+                }
+                // Clamp avec marge 40 px : le container garde toujours 40 px visibles.
+                let margin = 40.0f32;
+                nx = nx.clamp(margin - w, (sw - margin).max(margin - w));
+                ny = ny.clamp(margin - h, (sh - margin).max(margin - h));
+                self.config.containers[idx].x = nx;
+                self.config.containers[idx].y = ny;
                 self.dragging = true;
+                self.drag_idx = Some(idx);
+                self.snap_guides = Some(guides);
                 self.sync_screen_profile(idx);
                 self.mark_dirty();
             }
             if size_delta != Vec2::ZERO && !c.is_locked {
-                self.config.containers[idx].width = (self.config.containers[idx].width + size_delta.x).clamp(160.0, sw);
-                self.config.containers[idx].height = (self.config.containers[idx].height + size_delta.y).clamp(120.0, sh);
+                // Resize aimanté sur les multiples de la cellule d'icônes.
+                let icon_sz = c.shortcut_icon_size;
+                let nw = overlay::snap_to_icon_grid(self.config.containers[idx].width + size_delta.x, icon_sz, 160.0, sw);
+                let nh = overlay::snap_to_icon_grid(self.config.containers[idx].height + size_delta.y, icon_sz, 120.0, sh);
+                self.config.containers[idx].width = nw;
+                self.config.containers[idx].height = nh;
                 self.dragging = true;
                 self.sync_screen_profile(idx);
                 self.mark_dirty();
@@ -1649,6 +2147,7 @@ impl PalisadesApp {
             if let Some(pw) = unlock_attempt {
                 if crypto::verify_password(&pw, &c.password_hash) {
                     self.unlocked.insert(c.id.clone());
+                    self.unlocked_at.insert(c.id.clone(), Instant::now());
                     self.lock_failed = None;
                     if let Some(enc) = c.encrypted_shortcuts.clone() {
                         if let Some(pt) = crypto::decrypt_string(&enc, &pw) {
@@ -1927,20 +2426,57 @@ impl PalisadesApp {
             }
         }
 
+        // Guides d'aimantation (snap) pendant le drag d'un container.
+        if let Some((gx, gy)) = self.snap_guides {
+            let p = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                Id::new("snap_guides"),
+            ));
+            let col = Color32::from_rgba_unmultiplied(59, 130, 246, 180);
+            if let Some(x) = gx {
+                p.line_segment([Pos2::new(x, 0.0), Pos2::new(x, sh)], Stroke::new(1.0, col));
+            }
+            if let Some(y) = gy {
+                p.line_segment([Pos2::new(0.0, y), Pos2::new(sw, y)], Stroke::new(1.0, col));
+            }
+        }
+
+        // Panneau Android : progression d'ouverture/fermeture (0..1) pilotée par
+        // android_animation_duration_ms ; le panneau reste monté pendant le repli
+        // et n'est démonté qu'une fois la fermeture terminée.
+        if let Some(android_id) = self.open_android.clone() {
+            if let Some(c) = self.config.containers.iter().find(|c| c.id == android_id) {
+                let target_open = !self.android_closing;
+                let (t, animating) = self.android_anim.update(
+                    target_open,
+                    Instant::now(),
+                    c.android_animation_duration_ms,
+                );
+                if animating {
+                    any_anim = true;
+                    ctx.request_repaint();
+                }
+                if self.android_closing && !animating && t <= 0.001 {
+                    self.open_android = None;
+                    self.android_closing = false;
+                }
+            } else {
+                self.open_android = None;
+                self.android_closing = false;
+            }
+        }
+
         // Panneau Android ouvert
         if let Some(android_id) = self.open_android.clone() {
             if let Some(pos) = self.config.containers.iter().position(|c| c.id == android_id) {
                 let c = self.config.containers[pos].clone();
+                let closing = self.android_closing;
+                let open_t = self.android_anim.value().clamp(0.0, 1.0);
                 let panel_w = c.android_panel_width.clamp(200.0, sw);
                 let panel_h = c.android_panel_height.clamp(160.0, sh);
-                // Backdrop : couleur + opacité configurées, fade selon la durée d'animation.
-                let anim = ctx.animate_bool_with_time(
-                    Id::new("android_backdrop_anim"),
-                    true,
-                    (c.android_animation_duration_ms.max(50.0) / 1000.0) as f32,
-                );
+                // Backdrop : couleur + opacité configurées, dim * progression.
                 let mut backdrop = theme::parse_color(&c.android_backdrop_color, 1.0);
-                let dim = (c.android_backdrop_dim.clamp(0.0, 1.0) * anim).clamp(0.0, 1.0);
+                let dim = (c.android_backdrop_dim.clamp(0.0, 1.0) * open_t).clamp(0.0, 1.0);
                 backdrop = Color32::from_rgba_unmultiplied(
                     backdrop.r(),
                     backdrop.g(),
@@ -1951,7 +2487,8 @@ impl PalisadesApp {
                 painter.rect_filled(ctx.content_rect(), CornerRadius::same(0), backdrop);
                 // Clic sur le backdrop hors panneau = fermer.
                 let px = c.x.clamp(0.0, (sw - panel_w).max(0.0));
-                let py = c.y.clamp(0.0, (sh - panel_h).max(0.0));
+                // Slide-up : le panneau monte de 18 px pendant l'ouverture.
+                let py = c.y.clamp(0.0, (sh - panel_h).max(0.0)) + (1.0 - open_t) * 18.0;
                 let panel_rect = Rect::from_min_size(Pos2::new(px, py), Vec2::new(panel_w, panel_h));
                 let mut launch_android: Option<Item> = None;
                 let mut close_android = false;
@@ -1961,6 +2498,7 @@ impl PalisadesApp {
                     .fixed_pos(Pos2::new(px, py))
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
+                        ui.multiply_opacity(open_t);
                         let p = ui.painter().clone();
                         let rad = c.android_panel_corner_radius.clamp(0.0, 64.0) as u8;
                         let bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
@@ -1987,7 +2525,7 @@ impl PalisadesApp {
                             let xr = Rect::from_min_size(Pos2::new(px + panel_w - 40.0, py + (header_h - 28.0) * 0.5), Vec2::new(28.0, 28.0));
                             let xresp = ui.interact(xr, Id::new("android_close"), Sense::click());
                             p.text(xr.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(14.0), Color32::from_rgba_unmultiplied(255, 255, 255, 190));
-                            if xresp.clicked() {
+                            if xresp.clicked() && !closing {
                                 close_android = true;
                             }
                         }
@@ -2036,7 +2574,7 @@ impl PalisadesApp {
                                                     theme::parse_color(&c.labels_color, 1.0),
                                                 );
                                             }
-                                            if resp.clicked() {
+                                            if resp.clicked() && !closing {
                                                 launch_android = Some(item.clone());
                                             }
                                         }
@@ -2048,12 +2586,14 @@ impl PalisadesApp {
                 let _ = resp;
                 // Fermeture si clic hors du panneau.
                 if let Some(pp) = ctx.input(|i| i.pointer.interact_pos()) {
-                    if ctx.input(|i| i.pointer.any_click()) && !panel_rect.contains(pp) {
+                    if ctx.input(|i| i.pointer.any_click()) && !panel_rect.contains(pp) && !closing {
                         close_android = true;
                     }
                 }
-                if close_android {
-                    self.open_android = None;
+                if close_android && !self.android_closing {
+                    self.android_closing = true;
+                    self.android_anim.update(false, Instant::now(), c.android_animation_duration_ms);
+                    ctx.request_repaint();
                 }
                 if let Some(item) = launch_android {
                     shell::launch(&item.launch_path());
@@ -2087,6 +2627,12 @@ impl PalisadesApp {
             let media_clone = self.media.clone();
             let media_cmd = self.media_cmd.clone();
             let thumb_clone = self.media_tex.clone();
+            let np_layout = self.config.settings.nowplaying_layout.clone();
+            let np_bg_c = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
+            let np_fg_c = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
+            let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+            let fb_style = self.config.settings.football_card_style.clone();
+            let fb_crests = self.config.settings.football_show_crests;
             let radio_cmd = self.radio_cmd.clone();
             let foot_cmd = self.foot_cmd.clone();
             let sysmon_ref = &self.sysmon;
@@ -2156,12 +2702,28 @@ impl PalisadesApp {
                                 }
                                 GadgetKind::PostIt => {
                                     if let Some(text) = postit_text.as_mut() {
-                                        postit::draw(ui, text, &mut postit_font);
+                                        let tcol = g
+                                            .custom
+                                            .get("text_color")
+                                            .and_then(|v| v.as_str())
+                                            .map(|h| theme::parse_color(h, 1.0))
+                                            .unwrap_or_else(|| Color32::from_rgb(26, 26, 26));
+                                        postit::draw(ui, &g.title, text, &mut postit_font, tcol);
                                     }
                                 }
-                                GadgetKind::NowPlaying => nowplaying::draw(ui, &media_clone, &media_cmd, thumb_clone.as_ref(), &mut bar_local),
+                                GadgetKind::NowPlaying => nowplaying::draw_styled(
+                                    ui,
+                                    &media_clone,
+                                    &media_cmd,
+                                    thumb_clone.as_ref(),
+                                    &mut bar_local,
+                                    &np_layout,
+                                    np_bg_c,
+                                    np_fg_c,
+                                    np_accent_c,
+                                ),
                                 GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd),
-                                GadgetKind::Football => foot_ref.draw(ui, &foot_cmd, crest_ref),
+                                GadgetKind::Football => foot_ref.draw_styled(ui, &foot_cmd, crest_ref, &fb_style, fb_crests),
                             }
                         });
                 });
@@ -2175,18 +2737,27 @@ impl PalisadesApp {
                 self.config.settings.now_playing_bar = bar_local;
                 self.mark_dirty();
             }
-            if g.kind == GadgetKind::Football
-                && self.football.favorites != self.config.settings.football_favorites
-            {
-                self.config.settings.football_favorites = self.football.favorites.clone();
-                self.mark_dirty();
+            if g.kind == GadgetKind::Football {
+                if self.football.favorites != self.config.settings.football_favorites {
+                    self.config.settings.football_favorites = self.football.favorites.clone();
+                    self.mark_dirty();
+                }
+                if self.football.favorite_leagues != self.config.settings.football_favorite_leagues {
+                    self.config.settings.football_favorite_leagues = self.football.favorite_leagues.clone();
+                    self.mark_dirty();
+                }
             }
             if g.kind == GadgetKind::PostIt {
                 if let Some(text) = postit_text.clone() {
                     let old_text = self.config.gadgets[gi].custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
                     let old_font = self.config.gadgets[gi].custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
                     if text != old_text || (postit_font - old_font).abs() > 0.01 {
-                        self.config.gadgets[gi].custom = serde_json::json!({ "text": text, "font_size": postit_font });
+                        // Mise à jour ciblée : conserve bg_color, text_color, marges/paddings.
+                        if !self.config.gadgets[gi].custom.is_object() {
+                            self.config.gadgets[gi].custom = serde_json::json!({});
+                        }
+                        self.config.gadgets[gi].custom["text"] = serde_json::json!(text);
+                        self.config.gadgets[gi].custom["font_size"] = serde_json::json!(postit_font);
                         self.mark_dirty();
                     }
                 }
@@ -2197,6 +2768,11 @@ impl PalisadesApp {
                 self.item_menu = None;
                 self.widget_menu = Some((gi, p));
             }
+        }
+        // Volume radio persisté dans les réglages.
+        if (self.radio.volume - self.config.settings.radio_volume).abs() > 0.001 {
+            self.config.settings.radio_volume = self.radio.volume.clamp(0.0, 1.0);
+            self.mark_dirty();
         }
         // ---------- Menus contextuels Kali : item et widget ----------
         if let Some(im) = self.item_menu.clone() {
@@ -2383,6 +2959,7 @@ impl PalisadesApp {
             }
         }
 
+        self.frame_stats.record(frame_now, any_anim);
     }
 }
 
@@ -2423,7 +3000,7 @@ impl eframe::App for PalisadesApp {
         if self.restore_phase != 0 {
             ctx.request_repaint();
         }
-        if self.last_bottom.elapsed() >= Duration::from_millis(500) {
+        if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
             self.refresh_screen_profile();
             if dwm::is_minimized("Palisades Host") {
                 dwm::restore_window("Palisades Host");
@@ -2455,7 +3032,7 @@ impl eframe::App for PalisadesApp {
             dwm::resize_window("Palisades Overlay", cx, cy);
             self.restore_phase = 0;
         }
-        ctx.request_repaint_after(Duration::from_millis(500));
+        ctx.request_repaint_after(Duration::from_millis(HOUSEKEEPING_MS));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -2542,4 +3119,323 @@ pub fn run() {
         options,
         Box::new(|_cc| Ok(Box::new(app))),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::container::GadgetInstance;
+    use crate::gadgets::nowplaying::MediaState;
+
+    fn test_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(true);
+        install_system_fonts(&ctx);
+        ctx
+    }
+
+    /// Exécute un frame egui en mémoire (aucune fenêtre, aucun échange GPU).
+    fn test_frame(
+        ctx: &egui::Context,
+        size: (f32, f32),
+        mut f: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(size.0, size.1))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| f(ui));
+        // Pas de backend graphique en test : libère les deltas de textures.
+        out.textures_delta.clear();
+        out
+    }
+
+    fn rich_config() -> AppConfig {
+        let mut cfg = AppConfig::default_config();
+        cfg.discord.enabled = false;
+        let item = |name: &str| Item {
+            name: name.to_string(),
+            ..Default::default()
+        };
+        cfg.containers[0].shortcuts = vec![item("Alpha"), item("Beta"), item("Gamma")];
+        cfg.containers[0].show_counter = true;
+        // Transitions hover : opacité idle/active, bordure, teinte du header.
+        cfg.containers[0].idle_opacity = 55.0;
+        cfg.containers[0].active_opacity = 100.0;
+        cfg.containers[0].show_border = true;
+        cfg.containers[0].title_hover_effect = true;
+
+        let mut collapsed = Container::default();
+        collapsed.name = "Replié".to_string();
+        collapsed.x = 540.0;
+        collapsed.y = 80.0;
+        collapsed.is_expanded = false;
+        collapsed.shortcuts = vec![item("Un"), item("Deux")];
+        cfg.containers.push(collapsed);
+
+        let mut locked = Container::default();
+        locked.name = "Privé".to_string();
+        locked.x = 80.0;
+        locked.y = 440.0;
+        locked.is_password_locked = true;
+        locked.password_hash = "deadbeef".to_string();
+        cfg.containers.push(locked);
+
+        let mut curtain = Container::default();
+        curtain.name = "Rideau".to_string();
+        curtain.is_curtain_mode = true;
+        curtain.x = 0.0;
+        curtain.y = 200.0;
+        cfg.containers.push(curtain);
+
+        let mut android = Container::default();
+        android.name = "Android".to_string();
+        android.is_android_folder = true;
+        android.x = 1100.0;
+        android.y = 100.0;
+        android.width = 120.0;
+        android.height = 130.0;
+        android.shortcuts = vec![item("App")];
+        cfg.containers.push(android);
+
+        for (i, kind) in [
+            GadgetKind::Clock,
+            GadgetKind::Sysmon,
+            GadgetKind::PostIt,
+            GadgetKind::NowPlaying,
+            GadgetKind::Radio,
+            GadgetKind::Football,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut g =
+                GadgetInstance::new(kind, &format!("G{}", i), 900.0, 80.0 + i as f32 * 90.0);
+            g.width = 220.0;
+            g.height = 80.0;
+            cfg.gadgets.push(g);
+        }
+        cfg
+    }
+
+    #[test]
+    fn overlay_frame_renders_all_kinds_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        // Même si PALISADES_FRAMESTATS=1 est dans l'environnement, les tests n'écrivent rien.
+        assert!(app.frame_stats.record(Instant::now(), true).is_none());
+        let _ = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty(), "l'overlay doit peindre des formes");
+    }
+
+    #[test]
+    fn collapse_animation_runs_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers[0].is_expanded = true;
+        cfg.containers[0].animation_speed_ms = 60.0;
+        cfg.containers[0].collapsed_height = 44.0;
+        let mut app = PalisadesApp::for_test(cfg);
+        let id = app.config.containers[0].id.clone();
+        let _ = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.container_anims.is_animating(&id));
+
+        // Repli : le tween démarre au frame suivant et le rendu reste valide.
+        app.config.containers[0].is_expanded = false;
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(app.container_anims.is_animating(&id));
+
+        // Après la durée, l'animation est terminée et retirée.
+        std::thread::sleep(Duration::from_millis(80));
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(!app.container_anims.is_animating(&id));
+    }
+
+    #[test]
+    fn island_expand_animates_viewport_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.settings.island_enabled = true;
+        cfg.settings.island_expand_duration_ms = 60;
+        let mut app = PalisadesApp::for_test(cfg);
+
+        // Repliée : viewport 340×56 centré en haut, rendu pilule.
+        let t0 = Instant::now();
+        let (size, pos, anim) = app.island.viewport(t0, 60.0, 1920.0);
+        assert_eq!((size, pos, anim), ((340.0, 56.0), (790.0, 6.0), false));
+        let out = test_frame(&ctx, size, |ui| app.draw_island(ui));
+        assert!(out.shapes.len() > 5);
+
+        // Expand : ease-out-cubic (0,875 à mi-durée), viewport 380×300 centré à la fin.
+        app.island.expanded = true;
+        app.island.pinned = true;
+        let (size, _, anim) = app.island.viewport(t0, 60.0, 1920.0);
+        assert!(anim);
+        assert_eq!(size, (340.0, 56.0));
+        let (size, pos, anim) = app.island.viewport(t0 + Duration::from_millis(30), 60.0, 1920.0);
+        assert!(anim);
+        assert!((app.island.anim_t() - 0.875).abs() < 0.01);
+        assert!((size.0 - 375.0).abs() < 0.01 && (size.1 - 269.5).abs() < 0.01);
+        assert!((pos.0 - 772.5).abs() < 0.01 && pos.1 == 6.0);
+        let out = test_frame(&ctx, size, |ui| app.draw_island(ui));
+        assert!(out.shapes.len() > 5);
+        assert_eq!(
+            app.island.viewport(t0 + Duration::from_millis(60), 60.0, 1920.0),
+            ((380.0, 300.0), (770.0, 6.0), false)
+        );
+        assert_eq!(app.island.anim_t(), 1.0);
+
+        // Chaque progression intermédiaire se peint sans panique avec la taille de
+        // viewport correspondante (contenu replié jusqu'à 0,9, puis contenu étendu).
+        let t_start = Instant::now();
+        for frac in [0.2f32, 0.51, 0.65, 0.8, 0.95, 1.0] {
+            let mut mid = PalisadesApp::for_test(AppConfig::default_config());
+            mid.island.expanded = true;
+            mid.island.pinned = true;
+            // ease-out-cubic : valeur = 1 - (1 - u)^3  =>  u = 1 - cbrt(1 - valeur).
+            let u = 1.0 - (1.0 - frac).cbrt();
+            let at = t_start + Duration::from_secs_f32(0.06 * u);
+            let _ = mid.island.viewport(t_start, 60.0, 1920.0);
+            let (size, _, anim) = mid.island.viewport(at, 60.0, 1920.0);
+            assert!(anim, "t={}", frac);
+            assert!((mid.island.anim_t() - frac).abs() < 0.01, "t={}", frac);
+            let out = test_frame(&ctx, size, |ui| mid.draw_island(ui));
+            assert!(out.shapes.len() > 5, "island à t={}", frac);
+        }
+
+        // Chaque widget se peint replié puis étendu sans panique.
+        app.media = MediaState {
+            title: "Titre".into(),
+            artist: "Artiste".into(),
+            playing: true,
+            position_s: 30.0,
+            duration_s: 120.0,
+            ..Default::default()
+        };
+        let mut now = t0 + Duration::from_millis(120);
+        for idx in 0..5 {
+            app.island.index = idx;
+            app.island.expanded = true;
+            app.island.pinned = true;
+            let _ = app.island.viewport(now, 50.0, 1920.0);
+            let (size, _, anim) = app.island.viewport(now + Duration::from_millis(50), 50.0, 1920.0);
+            assert_eq!((size, anim), ((380.0, 300.0), false));
+            let out = test_frame(&ctx, size, |ui| app.draw_island(ui));
+            assert!(out.shapes.len() > 5, "island étendue widget {}", idx);
+            now += Duration::from_millis(100);
+            app.island.expanded = false;
+            app.island.pinned = false;
+            let _ = app.island.viewport(now, 50.0, 1920.0);
+            let (size, _, anim) = app.island.viewport(now + Duration::from_millis(50), 50.0, 1920.0);
+            assert_eq!((size, anim), ((340.0, 56.0), false));
+            let out = test_frame(&ctx, size, |ui| app.draw_island(ui));
+            assert!(out.shapes.len() > 5, "island repliée widget {}", idx);
+            now += Duration::from_millis(100);
+        }
+    }
+
+    #[test]
+    fn android_panel_open_close_animated_headless() {
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        let android_id = cfg
+            .containers
+            .iter()
+            .find(|c| c.is_android_folder)
+            .unwrap()
+            .id
+            .clone();
+        cfg.containers
+            .iter_mut()
+            .find(|c| c.id == android_id)
+            .unwrap()
+            .android_animation_duration_ms = 60.0;
+        let mut app = PalisadesApp::for_test(cfg);
+
+        // Ouverture : le tween démarre à 0 et le panneau se peint.
+        app.open_android = Some(android_id.clone());
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(app.android_anim.is_animating());
+        assert_eq!(app.android_anim.value(), 0.0);
+
+        // Après la durée : panneau ouvert, animation terminée.
+        std::thread::sleep(Duration::from_millis(80));
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(!app.android_anim.is_animating());
+        assert!((app.android_anim.value() - 1.0).abs() < 0.001);
+        assert_eq!(app.open_android, Some(android_id.clone()));
+
+        // Fermeture : le panneau reste monté pendant le repli…
+        app.android_closing = true;
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(app.android_anim.is_animating());
+        assert!(app.open_android.is_some());
+
+        // … puis il est démonté une fois la fermeture finie.
+        std::thread::sleep(Duration::from_millis(80));
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        assert!(!app.android_anim.is_animating());
+        assert_eq!(app.open_android, None);
+        assert!(!app.android_closing);
+    }
+
+    #[test]
+    fn dashboard_pages_render_headless() {
+        let ctx = test_ctx();
+        let pages = [
+            DashPage::Dashboard,
+            DashPage::Containers,
+            DashPage::Defaults,
+            DashPage::DeskSettings,
+            DashPage::Snapshots,
+            DashPage::Themes,
+            DashPage::Plugins,
+            DashPage::Island,
+            DashPage::AppSettings,
+        ];
+        for page in pages {
+            let mut app = PalisadesApp::for_test(rich_config());
+            app.dash_page = page;
+            let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            assert!(!out.shapes.is_empty(), "page {:?} sans formes", page);
+        }
+
+        // Personnalisation : container puis chaque type de gadget.
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.selected_container = Some(0);
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        for gi in 0..app.config.gadgets.len() {
+            let mut app = PalisadesApp::for_test(rich_config());
+            app.selected_gadget = Some(gi);
+            let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
+        }
+    }
+
+    #[test]
+    fn nowplaying_bar_renders_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.media = MediaState {
+            title: "Titre".into(),
+            artist: "Artiste".into(),
+            album: "Album".into(),
+            app: "App".into(),
+            playing: true,
+            position_s: 30.0,
+            duration_s: 120.0,
+            ..Default::default()
+        };
+        let out = test_frame(&ctx, (580.0, 60.0), |ui| app.draw_nowplaying_bar(ui));
+        assert!(!out.shapes.is_empty());
+    }
 }

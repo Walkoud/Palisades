@@ -11,6 +11,13 @@ pub struct DiscordUpdate {
     pub app: String,
     pub playing: bool,
     pub private: bool,
+    pub buttons_enabled: bool,
+    pub button1_label: String,
+    pub button1_url: String,
+    pub button2_label: String,
+    pub button2_url: String,
+    pub show_elapsed: bool,
+    pub show_app: bool,
 }
 
 pub fn spawn_worker(rx: Receiver<DiscordUpdate>) {
@@ -21,7 +28,21 @@ pub fn spawn_worker(rx: Receiver<DiscordUpdate>) {
             if upd.client_id.is_empty() {
                 continue;
             }
-            let key = format!("{}|{}|{}|{}", upd.client_id, upd.title, upd.playing, upd.private);
+            let key = format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                upd.client_id,
+                upd.title,
+                upd.artist,
+                upd.app,
+                upd.playing,
+                upd.private,
+                upd.buttons_enabled,
+                upd.button1_label,
+                upd.button1_url,
+                upd.button2_label,
+                upd.button2_url,
+                upd.show_elapsed
+            );
             if key == last_key {
                 continue;
             }
@@ -73,14 +94,35 @@ fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
             "assets": { "large_image": "palisades", "large_text": "Palisades" }
         })
     } else {
+        let state_text = if upd.show_app && !upd.app.is_empty() {
+            if upd.artist.is_empty() {
+                upd.app.clone()
+            } else {
+                format!("{} • {}", upd.artist, upd.app)
+            }
+        } else {
+            upd.artist.clone()
+        };
         let mut act = serde_json::json!({
             "details": if upd.title.is_empty() { "En écoute" } else { &upd.title },
-            "state": &upd.artist,
+            "state": state_text,
             "assets": { "large_image": "palisades", "large_text": "Palisades" }
         });
-        if upd.playing {
+        if upd.playing && upd.show_elapsed {
             let start = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             act["timestamps"] = serde_json::json!({ "start": start });
+        }
+        if upd.buttons_enabled {
+            let mut buttons: Vec<serde_json::Value> = Vec::new();
+            if !upd.button1_label.trim().is_empty() && !upd.button1_url.trim().is_empty() {
+                buttons.push(serde_json::json!({ "label": upd.button1_label.trim(), "url": upd.button1_url.trim() }));
+            }
+            if !upd.button2_label.trim().is_empty() && !upd.button2_url.trim().is_empty() {
+                buttons.push(serde_json::json!({ "label": upd.button2_label.trim(), "url": upd.button2_url.trim() }));
+            }
+            if !buttons.is_empty() {
+                act["buttons"] = serde_json::json!(buttons);
+            }
         }
         act
     };
