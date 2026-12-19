@@ -90,7 +90,7 @@ fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
     let activity = if upd.private {
         serde_json::json!({
             "details": "Palisades",
-            "state": "en écoute",
+            "state": "Listening to music",
             "assets": { "large_image": "palisades", "large_text": "Palisades" }
         })
     } else {
@@ -104,7 +104,7 @@ fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
             upd.artist.clone()
         };
         let mut act = serde_json::json!({
-            "details": if upd.title.is_empty() { "En écoute" } else { &upd.title },
+            "details": if upd.title.is_empty() { "Listening to music" } else { &upd.title },
             "state": state_text,
             "assets": { "large_image": "palisades", "large_text": "Palisades" }
         });

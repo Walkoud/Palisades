@@ -1,4 +1,4 @@
-use crate::core::container::{Container, GadgetInstance};
+﻿use crate::core::container::{Container, GadgetInstance};
 use crate::gadgets::radio::Station;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
@@ -316,14 +316,14 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn default_config() -> Self {
         let mut c = Container::default();
-        c.name = "Bienvenue".to_string();
+        c.name = "Welcome".to_string();
         c.x = 80.0;
         c.y = 80.0;
         AppConfig {
             containers: vec![c],
             gadgets: vec![
-                GadgetInstance::new(crate::core::container::GadgetKind::Clock, "Horloge", 520.0, 80.0),
-                GadgetInstance::new(crate::core::container::GadgetKind::Sysmon, "Système", 520.0, 180.0),
+                GadgetInstance::new(crate::core::container::GadgetKind::Clock, "Clock", 520.0, 80.0),
+                GadgetInstance::new(crate::core::container::GadgetKind::Sysmon, "System Monitor", 520.0, 180.0),
             ],
             ..Default::default()
         }

@@ -1,4 +1,4 @@
-use crate::net::radio_browser::{RadioCmd, RadioEvent};
+﻿use crate::net::radio_browser::{RadioCmd, RadioEvent};
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -33,7 +33,7 @@ impl Default for RadioState {
             favorites: Vec::new(),
             now_playing: String::new(),
             volume: 0.8,
-            status: "Recherchez une station".to_string(),
+            status: "Search for a station".to_string(),
             playing: false,
             paused: false,
             current_url: String::new(),
@@ -52,14 +52,14 @@ impl RadioState {
                 self.playing = true;
                 self.paused = false;
                 self.now_playing = name;
-                self.status = "En lecture".to_string();
+                self.status = "Now playing".to_string();
             }
             RadioEvent::Stopped => {
                 self.playing = false;
                 self.paused = false;
                 self.now_playing.clear();
                 self.current_url.clear();
-                self.status = "Arrêté".to_string();
+                self.status = "Stopped".to_string();
             }
             RadioEvent::Error(e) => {
                 self.status = e;
@@ -69,16 +69,16 @@ impl RadioState {
 
     pub fn draw(&mut self, ui: &mut egui::Ui, cmd: &Sender<RadioCmd>) {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Rechercher (lofi, rock...)"));
-            if ui.button("Chercher").clicked() {
-                self.status = "Recherche...".to_string();
+            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search (lofi, rock...)"));
+            if ui.button("Search").clicked() {
+                self.status = "Searching...".to_string();
                 let _ = cmd.send(RadioCmd::Search(self.query.clone()));
             }
         });
         if self.playing {
             ui.horizontal(|ui| {
-                ui.label(format!("{} : {}", if self.paused { "En pause" } else { "En lecture" }, self.now_playing));
-                if ui.button(if self.paused { "Reprendre" } else { "Pause" }).clicked() {
+                ui.label(format!("{} : {}", if self.paused { "Paused" } else { "Now playing" }, self.now_playing));
+                if ui.button(if self.paused { "Resume" } else { "Pause" }).clicked() {
                     self.paused = !self.paused;
                     let _ = cmd.send(RadioCmd::TogglePause);
                 }
@@ -88,10 +88,10 @@ impl RadioState {
             });
             if !self.favorites.is_empty() {
                 ui.horizontal(|ui| {
-                    if ui.button("|<").on_hover_text("Favori précédent").clicked() {
+                    if ui.button("|<").on_hover_text("Previous favorite").clicked() {
                         self.step_favorite(-1, cmd);
                     }
-                    if ui.button(">|").on_hover_text("Favori suivant").clicked() {
+                    if ui.button(">|").on_hover_text("Next favorite").clicked() {
                         self.step_favorite(1, cmd);
                     }
                 });
@@ -125,7 +125,7 @@ impl RadioState {
             });
         if !self.favorites.is_empty() {
             ui.separator();
-            ui.label("Favoris");
+            ui.label("Favorites");
             let mut remove_idx: Option<usize> = None;
             for (i, st) in self.favorites.iter().enumerate() {
                 ui.horizontal(|ui| {

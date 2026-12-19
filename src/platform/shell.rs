@@ -1,4 +1,4 @@
-use windows::core::PCWSTR;
+﻿use windows::core::PCWSTR;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
@@ -70,9 +70,9 @@ pub fn create_new_item(dir: &str, kind: &str) -> Option<String> {
         return None;
     }
     let (stem, ext) = match kind {
-        "folder" => ("Nouveau dossier", ""),
-        "zip" => ("Nouveau dossier compressé", ".zip"),
-        _ => ("Nouveau document texte", ".txt"),
+        "folder" => ("New folder", ""),
+        "zip" => ("New compressed folder", ".zip"),
+        _ => ("New text document", ".txt"),
     };
     for n in 0..500u32 {
         let name = if n == 0 {

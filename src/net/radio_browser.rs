@@ -1,4 +1,4 @@
-use crate::gadgets::radio::Station;
+﻿use crate::gadgets::radio::Station;
 use serde_json::Value;
 use std::io::BufReader;
 use std::sync::mpsc::{Receiver, Sender};
@@ -44,7 +44,7 @@ pub fn spawn_worker(cmd_rx: Receiver<RadioCmd>, ev_tx: Sender<RadioEvent>) {
                             let _ = ev_tx.send(RadioEvent::Playing(name));
                         }
                         Err(e) => {
-                            let _ = ev_tx.send(RadioEvent::Error(format!("Lecture impossible: {}", e)));
+                            let _ = ev_tx.send(RadioEvent::Error(format!("Playback failed: {}", e)));
                         }
                     }
                 }

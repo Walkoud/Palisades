@@ -1,20 +1,18 @@
-mod dashboard;
+﻿mod dashboard;
 mod menu;
-
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use crate::core::{anim, autosort, framestats, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
 use crate::icons::cache::{texture_from_bytes, IconCache};
 use crate::net::{football_api, radio_browser};
-use crate::platform::{crypto, desktop, discord as discord_pf, dwm, hotkeys, shell, shellmenu, smtc};
+use crate::platform::{crypto, desktop, dialogs, discord as discord_pf, dwm, hotkeys, shell, shellmenu, smtc};
 use crate::window::{island::{self, IslandState}, overlay, tray};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum DashPage {
     #[default]
@@ -26,9 +24,7 @@ enum DashPage {
     Themes,
     Plugins,
     Island,
-    AppSettings,
-}
-
+    AppSettings,}
 #[derive(Clone, Copy, PartialEq)]
 enum ItemAction {
     Launch,
@@ -36,17 +32,13 @@ enum ItemAction {
     Folder,
     Remove,
     Select,
-    Context,
-}
-
+    Context,}
 #[derive(Clone)]
 struct ItemMenuState {
     container: usize,
     orig: Option<usize>,
     item: Item,
-    pos: Pos2,
-}
-
+    pos: Pos2,}
 #[derive(Clone, Copy, PartialEq)]
 enum ContainerMenuAction {
     ToggleLock,
@@ -57,9 +49,7 @@ enum ContainerMenuAction {
     Delete,
     NewFolder,
     NewTxt,
-    NewZip,
-}
-
+    NewZip,}
 #[derive(Clone, PartialEq)]
 enum HamburgerAction {
     CreateShortcut,
@@ -79,44 +69,32 @@ enum HamburgerAction {
     RenameTitle,
     EditProperties,
     SetAsDefault,
-    Delete,
-}
-
+    Delete,}
 fn overlay_id() -> egui::ViewportId {
-    egui::ViewportId(Id::new("palisades_overlay_vp"))
-}
+    egui::ViewportId(Id::new("palisades_overlay_vp"))}
 fn dashboard_id() -> egui::ViewportId {
-    egui::ViewportId(Id::new("palisades_dashboard"))
-}
+    egui::ViewportId(Id::new("palisades_dashboard"))}
 fn island_id() -> egui::ViewportId {
-    egui::ViewportId(Id::new("palisades_island"))
-}
+    egui::ViewportId(Id::new("palisades_island"))}
 fn bar_id() -> egui::ViewportId {
-    egui::ViewportId(Id::new("palisades_np_bar"))
-}
-
+    egui::ViewportId(Id::new("palisades_np_bar"))}
 /// Durée du fondu des transitions hover (opacité, bordure, boutons du header).
 const HOVER_FADE_S: f32 = 0.18;
-
 /// Tick de secours (z-order, restauration Win+D, changement de résolution).
 /// Les événements réels (hook souris/clavier, tray, workers) réveillent l'UI
 /// immédiatement ; ce tick n'est qu'un filet de sécurité, gardé large pour le CPU.
 const HOUSEKEEPING_MS: u64 = 2000;
-
 /// Fondu hover (180 ms) ; marque la frame active tant que le fondu court.
 fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32 {
     let t = ctx.animate_bool_with_time(id, on, HOVER_FADE_S);
     if t > 0.001 && t < 0.999 {
         *any_anim = true;
     }
-    t
-}
-
+    t}
 /// Taille d'une cellule d'icône du bureau sur l'overlay.
 const DESKTOP_ICON_W: f32 = 84.0;
 const DESKTOP_ICON_H: f32 = 96.0;
 const DESKTOP_GRID_ORIGIN: f32 = 12.0;
-
 /// 12 couleurs des menus contextuels Media/Radio (Widget_Ctx_Col_* du .NET).
 const NP_COLORS: [(&str, &str); 12] = [
     ("Ice Blue", "#FF7DD3FC"),
@@ -130,8 +108,7 @@ const NP_COLORS: [(&str, &str); 12] = [
     ("Gold", "#FFFACC15"),
     ("Sunset Orange", "#FFFB923C"),
     ("Rose", "#FFFB7185"),
-    ("Lime", "#FFA3E635"),
-];
+    ("Lime", "#FFA3E635"),];
 const RADIO_COLORS: [(&str, &str); 12] = [
     ("Ice Blue", "#7DD3FC"),
     ("White", "#FFFFFF"),
@@ -144,30 +121,22 @@ const RADIO_COLORS: [(&str, &str); 12] = [
     ("Gold", "#FACC15"),
     ("Sunset Orange", "#FB923C"),
     ("Rose", "#FB7185"),
-    ("Lime", "#A3E635"),
-];
-
+    ("Lime", "#A3E635"),];
 #[derive(Clone)]
 struct DesktopIcon {
     path: String,
     item: Item,
-    pos: Pos2,
-}
-
+    pos: Pos2,}
 #[derive(Clone)]
 struct DesktopDrag {
     start: Pos2,
     originals: Vec<(usize, Pos2)>,
-    moved: bool,
-}
-
+    moved: bool,}
 /// Renommage en place d'une icône du bureau (F2 ou menu contextuel).
 struct DesktopRename {
     path: String,
     name: String,
-    just_opened: bool,
-}
-
+    just_opened: bool,}
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -273,6 +242,17 @@ struct PalisadesApp {
     /// Création/suppression de thèmes XAML depuis le dashboard.
     new_theme_name: String,
     theme_status: String,
+    /// Sélections des combos Themes Manager (apply / create source).
+    theme_apply_idx: Option<usize>,
+    theme_source_idx: Option<usize>,
+    /// Plugin sélectionné dans Plugins Manager.
+    plugin_selected: Option<usize>,
+    /// Activité de la recherche inline (inactivité 3 s = fermeture .NET).
+    search_activity: HashMap<String, Instant>,
+    /// Renommage inline d'un widget (double-clic sur le titre du wrapper).
+    editing_widget_title: Option<(usize, String)>,
+    /// Popup de couleurs du Post-it : (index gadget, 0 fond / 1 texte).
+    postit_menu: Option<(usize, u8)>,
     /// Couche bureau : icônes non assignées affichées sur l'overlay.
     desktop_icons: Vec<DesktopIcon>,
     desktop_selected: HashSet<String>,
@@ -299,13 +279,14 @@ struct PalisadesApp {
     menu_outside_since: Option<Instant>,
     // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
 }
-
 fn hash_bytes(b: &[u8]) -> u64 {
     let mut h: u64 = b.len() as u64 ^ 0x9E3779B97F4A7C15;
     for &x in b.iter().take(64).chain(b.iter().rev().take(64)) {
         h = (h ^ x as u64).wrapping_mul(0x100000001B3);
     }
-    h
+    h}
+fn semibold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("semibold".into()))
 }
 
 fn truncate_name(s: &str, max: usize) -> String {
@@ -316,9 +297,7 @@ fn truncate_name(s: &str, max: usize) -> String {
         out
     } else {
         s.to_string()
-    }
-}
-
+    }}
 fn category_color(cat: &str) -> Color32 {
     match cat {
         "Applications" => Color32::from_rgb(59, 130, 246),
@@ -329,9 +308,7 @@ fn category_color(cat: &str) -> Color32 {
         "Links" => Color32::from_rgb(20, 184, 166),
         "Folders" => Color32::from_rgb(234, 179, 8),
         _ => Color32::from_rgb(107, 114, 128),
-    }
-}
-
+    }}
 /// Nom court lisible d'un AUMID d'application media (ex. "Spotify.exe").
 fn short_app_name(aumid: &str) -> String {
     aumid.rsplit(['\\', '/', '!', '_'])
@@ -339,13 +316,9 @@ fn short_app_name(aumid: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or(aumid)
         .trim_end_matches(".exe")
-        .to_string()
-}
-
+        .to_string()}
 fn is_lnk(item: &Item) -> bool {
-    !item.shortcut_path.is_empty() || item.launch_path().to_lowercase().ends_with(".lnk")
-}
-
+    !item.shortcut_path.is_empty() || item.launch_path().to_lowercase().ends_with(".lnk")}
 /// Charge Segoe UI depuis Windows. Sans ça egui utilise sa police par défaut
 /// et le rendu ne ressemble pas au WPF d'origine (qui est en Segoe UI).
 fn install_system_fonts(ctx: &egui::Context) {
@@ -372,19 +345,44 @@ fn install_system_fonts(ctx: &egui::Context) {
         .get(&egui::FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    semibold.extend(fallback);
+    semibold.extend(fallback.clone());
     fonts
         .families
         .insert(egui::FontFamily::Name("semibold".into()), semibold);
-    ctx.set_fonts(fonts);
-}
-
+    // Famille "light" (Segoe UI Light) pour l'heure du gadget Clock (.NET).
+    let mut light: Vec<String> = Vec::new();
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\segoeuil.ttf") {
+        fonts
+            .font_data
+            .insert("segoe_ui_light".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        light.push("segoe_ui_light".to_owned());
+    }
+    light.extend(fallback);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("light".into()), light);
+    ctx.set_fonts(fonts);}
+/// Logo Palisades officiel (assets/logo.png) décodé en icône de fenêtre
+/// (barre des tâches Windows) pour tous les viewports.
+fn app_icon_data() -> Option<egui::IconData> {
+    let img = image::load_from_memory(include_bytes!("../assets/logo.png")).ok()?;
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(egui::IconData {
+        rgba: rgba.into_raw(),
+        width,
+        height,
+    })}
+fn with_logo_icon(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    match app_icon_data() {
+        Some(icon) => builder.with_icon(icon),
+        None => builder,
+    }}
 fn draw_item_icon(
     ui: &mut egui::Ui,
     item: &Item,
     icons: &mut IconCache,
-    icon_size: f32,
-) -> egui::Response {
+    icon_size: f32,) -> egui::Response {
     let size = icon_size.clamp(14.0, 96.0);
     if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
         let img = egui::Image::from_texture(t)
@@ -400,9 +398,7 @@ fn draw_item_icon(
                 .corner_radius(egui::CornerRadius::same(6))
                 .min_size(egui::vec2(size, size)),
         )
-    }
-}
-
+    }}
 /// Dégradé linéaire façon LinearGradientBrush WPF (angle en degrés) sur un
 /// rectangle arrondi. Maillage en éventail depuis le centre : coins exacts,
 /// aucune bande visible (contraste avec les bandes de rects de l'ancienne version).
@@ -412,8 +408,7 @@ fn gradient_rounded_rect(
     cr: CornerRadius,
     start: Color32,
     end: Color32,
-    angle_deg: f32,
-) {
+    angle_deg: f32,) {
     use std::f32::consts::PI;
     if rect.width() <= 0.5 || rect.height() <= 0.5 {
         return;
@@ -428,7 +423,6 @@ fn gradient_rounded_rect(
             .clamp(0.0, 1.0);
         theme::lerp_color(start, end, t)
     };
-
     let max_r = rect.width().min(rect.height()) * 0.5;
     let corners: [(Pos2, f32, f32, f32); 4] = [
         (Pos2::new(rect.left(), rect.top()), cr.nw as f32, PI, 1.5 * PI),
@@ -464,9 +458,7 @@ fn gradient_rounded_rect(
     for i in 0..n {
         mesh.add_triangle(0, 1 + i, 1 + ((i + 1) % n));
     }
-    painter.add(egui::Shape::mesh(mesh));
-}
-
+    painter.add(egui::Shape::mesh(mesh));}
 /// Cellule de raccourci : géométrie reprise de ContainerControl.xaml
 /// (Border Margin=4 Padding=4,2 / CornerRadius=6 / hover #25FFFFFF,
 /// icône Grid Margin=4,2,4,4, libellé Segoe UI 10 px limité à la largeur de l'icône).
@@ -479,8 +471,7 @@ fn draw_item_cell(
     open_on_double_click: bool,
     label_color: Color32,
     selected: bool,
-    show_arrow: bool,
-) -> Option<ItemAction> {
+    show_arrow: bool,) -> Option<ItemAction> {
     let mut action = None;
     let icon_sz = icon_size.clamp(14.0, 96.0);
     let label_h = if two_line { 30.0 } else { 16.0 };
@@ -495,7 +486,6 @@ fn draw_item_cell(
     } else if resp.hovered() {
         painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
     }
-
     let icon_rect = Rect::from_min_size(
         Pos2::new(inner.left() + 4.0, inner.top() + 2.0 + 4.0 - 2.0),
         egui::vec2(icon_sz, icon_sz),
@@ -551,7 +541,6 @@ fn draw_item_cell(
             }
         });
     });
-
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -563,9 +552,7 @@ fn draw_item_cell(
     if resp.secondary_clicked() {
         action = Some(ItemAction::Context);
     }
-    action
-}
-
+    action}
 fn read_folder_items(path: &str) -> Vec<Item> {
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(path) {
@@ -579,9 +566,7 @@ fn read_folder_items(path: &str) -> Vec<Item> {
         }
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    out
-}
-
+    out}
 impl PalisadesApp {
     fn open_shell_menu(&mut self, path: String, background: bool, intercept_delete: bool) {
         let (x, y) = shellmenu::cursor_pos();
@@ -598,7 +583,6 @@ impl PalisadesApp {
             self.shell_menu_tx.clone(),
         );
     }
-
     fn new() -> Self {
         let path = AppConfig::config_path();
         let config = if path.exists() {
@@ -610,7 +594,6 @@ impl PalisadesApp {
         };
         Self::build(config, path, true)
     }
-
     /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
     /// thread worker ni icône de tray n'est créé ; rien ne touche au bureau.
     fn build(config: AppConfig, path: PathBuf, runtime: bool) -> Self {
@@ -756,6 +739,12 @@ impl PalisadesApp {
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
+            theme_apply_idx: None,
+            theme_source_idx: None,
+            plugin_selected: None,
+            search_activity: HashMap::new(),
+            editing_widget_title: None,
+            postit_menu: None,
             desktop_icons: Vec::new(),
             desktop_selected: HashSet::new(),
             desktop_drag: None,
@@ -772,7 +761,6 @@ impl PalisadesApp {
             menu_outside_since: None,
         }
     }
-
     /// Instance sans workers ni tray pour les tests headless (aucune fenêtre).
     #[cfg(test)]
     fn for_test(config: AppConfig) -> Self {
@@ -783,11 +771,9 @@ impl PalisadesApp {
         app.frame_stats = framestats::FrameStats::disabled();
         app
     }
-
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
-
     fn close_overlay_menus(&mut self) {
         self.menu_for = None;
         self.ctx_menu_for = None;
@@ -800,7 +786,6 @@ impl PalisadesApp {
         self.menu_outside_since = None;
         self.menu_rect = None;
     }
-
     /// Chemins ciblés par le menu d'une icône (sélection multiple prise en compte).
     fn desktop_menu_targets(&self, path: &str) -> Vec<String> {
         if self.desktop_selected.contains(path) && self.desktop_selected.len() > 1 {
@@ -818,7 +803,6 @@ impl PalisadesApp {
             vec![path.to_string()]
         }
     }
-
     fn start_desktop_rename(&mut self, path: &str) {
         let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) else {
             return;
@@ -838,7 +822,6 @@ impl PalisadesApp {
             just_opened: true,
         });
     }
-
     fn commit_desktop_rename(&mut self, old_path: &str, new_name: &str) {
         let new_name = new_name.trim();
         if new_name.is_empty()
@@ -895,7 +878,6 @@ impl PalisadesApp {
         self.desktop_last_click = None;
         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
     }
-
     fn delete_desktop_paths(&mut self, paths: &[String]) {
         let mut deleted: HashSet<String> = HashSet::new();
         for p in paths {
@@ -915,7 +897,6 @@ impl PalisadesApp {
         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
         self.mark_dirty();
     }
-
     /// Crée un nouvel élément (dossier/fichier) sur le bureau, place son icône
     /// à la case libre la plus proche du clic droit puis lance le renommage inline.
     fn create_desktop_new(&mut self, kind: &str, origin: Pos2, sw: f32, sh: f32) {
@@ -954,7 +935,6 @@ impl PalisadesApp {
         self.mark_dirty();
         self.start_desktop_rename(&path);
     }
-
     /// Crée un nouvel élément dans le dossier source d'un container Folder Portal.
     fn create_portal_new(&mut self, idx: usize, kind: &str) {
         let dir = self
@@ -968,12 +948,11 @@ impl PalisadesApp {
             self.mark_dirty();
         }
     }
-
     /// Crée un container autour d'une sélection d'icônes du bureau (menu multi-sélection).
     fn create_container_with_paths(&mut self, paths: &[String], origin: Pos2) {
         let mut base = self.config.defaults.clone();
         base.id = crate::core::container::new_id();
-        if base.name.is_empty() || base.name == "Nouveau container" {
+        if base.name.is_empty() || base.name == "New Container" {
             base.name = "New Container".to_string();
         }
         base.x = origin.x.clamp(0.0, 1800.0);
@@ -1008,7 +987,6 @@ impl PalisadesApp {
         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
         self.mark_dirty();
     }
-
     fn apply_desktop_icon_menu(&mut self, id: &str, path: &str, ctx: &egui::Context, mpos: Pos2) {
         let targets = self.desktop_menu_targets(path);
         if let Some(kind) = id.strip_prefix("newinfolder:") {
@@ -1095,7 +1073,6 @@ impl PalisadesApp {
             _ => {}
         }
     }
-
     fn apply_item_menu(&mut self, id: &str, im: &ItemMenuState, ctx: &egui::Context) {
         if let Some(kind) = id.strip_prefix("newinfolder:") {
             let dir = im.item.launch_path();
@@ -1144,7 +1121,6 @@ impl PalisadesApp {
             _ => {}
         }
     }
-
     fn apply_widget_menu(&mut self, id: &str, gi: usize) {
         if gi >= self.config.gadgets.len() {
             return;
@@ -1156,7 +1132,16 @@ impl PalisadesApp {
             g.custom[key] = val;
         };
         match id {
-            "rename" | "edit" => {
+            "rename" => {
+                let t = self.config.gadgets[gi].title.clone();
+                if self.config.gadgets[gi].custom.get("hide_header").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    let g = &mut self.config.gadgets[gi];
+                    set_custom(g, "hide_header", serde_json::json!(false));
+                    self.mark_dirty();
+                }
+                self.editing_widget_title = Some((gi, t));
+            }
+            "edit" => {
                 self.selected_gadget = Some(gi);
                 self.selected_container = None;
                 self.dash_page = DashPage::Dashboard;
@@ -1250,7 +1235,6 @@ impl PalisadesApp {
             }
         }
     }
-
     /// Applique une action des menus Now Playing / Radio / barre (réglages globaux).
     fn apply_np_global_menu(&mut self, id: &str) -> bool {
         let s = &mut self.config.settings;
@@ -1310,7 +1294,6 @@ impl PalisadesApp {
         self.mark_dirty();
         true
     }
-
     fn np_layout_entries(&self) -> Vec<menu::Entry> {
         let cur = self.config.settings.nowplaying_layout.to_lowercase();
         [
@@ -1330,7 +1313,6 @@ impl PalisadesApp {
         })
         .collect()
     }
-
     fn np_source_entries(&self) -> Vec<menu::Entry> {
         let mut v = vec![menu::Entry::check(
             "np_src:",
@@ -1345,7 +1327,6 @@ impl PalisadesApp {
         }
         v
     }
-
     fn np_media_settings_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
         let accent_menu: Vec<menu::Entry> = NP_COLORS
@@ -1390,7 +1371,6 @@ impl PalisadesApp {
             menu::Entry::sub("Text color", text_menu),
         ]
     }
-
     fn np_bar_menu_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
         let mut v = vec![
@@ -1419,7 +1399,6 @@ impl PalisadesApp {
         v.push(menu::Entry::item("np_edit", "Edit Properties..."));
         v
     }
-
     fn radio_settings_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
         let art_cur = s.radio_artwork_source.to_lowercase();
@@ -1449,7 +1428,6 @@ impl PalisadesApp {
             ],
         )]
     }
-
     fn sysmon_settings_entries(&self, custom: &serde_json::Value) -> Vec<menu::Entry> {
         let cpu = custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
         let mem = custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -1477,7 +1455,6 @@ impl PalisadesApp {
             menu::Entry::sub("Refresh Rate", rate_items),
         ]
     }
-
     /// Sous-menus de réglages spécifiques d'un widget (WidgetSettingsMenu.Build du .NET).
     fn widget_settings_entries(
         &self,
@@ -1607,7 +1584,6 @@ impl PalisadesApp {
         }
         v
     }
-
     /// Menu de l'Island déployée : réglages du widget actif + retrait + édition.
     fn island_widget_menu_entries(&self, key: &str) -> Vec<menu::Entry> {
         let mut v = Vec::new();
@@ -1648,7 +1624,6 @@ impl PalisadesApp {
         v.push(menu::Entry::item("island_edit", "Edit Properties..."));
         v
     }
-
     fn apply_island_menu(&mut self, id: &str, key: &str) {
         if id == "island_remove" {
             self.config.settings.island_widgets.retain(|k| k != key);
@@ -1697,7 +1672,6 @@ impl PalisadesApp {
             }
         }
     }
-
     /// Mémorise la position courante du container sous la signature écran active.
     fn sync_screen_profile(&mut self, idx: usize) {
         let sig = self.screen_sig.clone();
@@ -1706,7 +1680,6 @@ impl PalisadesApp {
                 .insert(sig, [c.x, c.y, c.width, c.height]);
         }
     }
-
     fn desktop_dirs() -> Vec<PathBuf> {
         let mut v = Vec::new();
         if let Some(up) = std::env::var_os("USERPROFILE") {
@@ -1720,11 +1693,9 @@ impl PalisadesApp {
         }
         v
     }
-
     fn desktop_icon_rect(pos: Pos2) -> Rect {
         Rect::from_min_size(pos, Vec2::new(DESKTOP_ICON_W, DESKTOP_ICON_H))
     }
-
     /// Reconstruit la liste des icônes du bureau non assignées à un container
     /// (équivalent .NET `UnassignedShortcuts` + `RebuildDesktopIcons`).
     fn refresh_desktop_icons(&mut self, sw: f32, sh: f32) {
@@ -1776,11 +1747,9 @@ impl PalisadesApp {
             }
         }
         scanned.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
-
         let blocked = self.desktop_blocked_rects(sw, sh);
         let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
         let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
-
         // Grille Windows 11 : chaque icône occupe une case, aucun chevauchement.
         // 1) on garde les icônes qui ont déjà une position (mémorisée ou en session),
         //    recalée sur la case libre la plus proche si elle est prise par un autre ;
@@ -1838,7 +1807,6 @@ impl PalisadesApp {
         self.desktop_icons = new_icons;
         self.desktop_scan_at = Instant::now();
     }
-
     /// Rectangles occupés par les containers et gadgets visibles (cases interdites).
     fn desktop_blocked_rects(&self, sw: f32, sh: f32) -> Vec<Rect> {
         let mut blocked: Vec<Rect> = Vec::new();
@@ -1859,13 +1827,11 @@ impl PalisadesApp {
         }
         blocked
     }
-
     fn desktop_icon_at(&self, p: Pos2) -> Option<usize> {
         self.desktop_icons
             .iter()
             .rposition(|i| Self::desktop_icon_rect(i.pos).contains(p))
     }
-
     /// Peint les icônes du bureau non assignées (couche sous les containers).
     fn draw_desktop_icons(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
         if self.desktop_icons.is_empty() {
@@ -1960,7 +1926,6 @@ impl PalisadesApp {
                 }
             });
     }
-
     /// Interactions souris sur le bureau : sélection / drag des icônes et tracé
     /// du rectangle de création au clic gauche maintenu sur une zone vide.
     fn desktop_pointer(
@@ -2153,7 +2118,6 @@ impl PalisadesApp {
             }
         }
     }
-
     /// Crée un container ou un widget à partir du rectangle tracé sur le bureau.
     fn create_from_rect(&mut self, id: &str, origin: Pos2, rect: Option<Rect>, sw: f32, sh: f32) {
         let (ox, oy) = match rect {
@@ -2197,7 +2161,7 @@ impl PalisadesApp {
         }
         let mut base = self.config.defaults.clone();
         base.id = crate::core::container::new_id();
-        if base.name.is_empty() || base.name == "Nouveau container" {
+        if base.name.is_empty() || base.name == "New Container" {
             base.name = "New Container".to_string();
         }
         let (w, h) = if let Some(r) = rect {
@@ -2240,7 +2204,6 @@ impl PalisadesApp {
         self.mark_dirty();
         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
     }
-
     /// Profils par résolution/écran (comme le .NET sur DisplaySettingsChanged) :
     /// si la signature change, sauve les positions sous l'ancienne et restaure
     /// celles de la nouvelle, puis redimensionne l'overlay à la nouvelle taille.
@@ -2261,7 +2224,6 @@ impl PalisadesApp {
         }
         self.mark_dirty();
     }
-
     /// Capture un snapshot (layout + thème + opacité globale) puis applique la
     /// limite `max_snapshots` (les plus anciens sont supprimés en premier).
     fn push_snapshot(&mut self, kind: &str, name: Option<String>) {
@@ -2281,14 +2243,12 @@ impl PalisadesApp {
         self.config.snapshots.push(snap);
         self.trim_snapshots();
     }
-
     fn trim_snapshots(&mut self) {
         let max = self.config.settings.max_snapshots.max(1);
         while self.config.snapshots.len() > max {
             self.config.snapshots.remove(0);
         }
     }
-
     /// Auto-hide réel : un container `auto_hide` se replie après son délai
     /// d'inactivité et se rouvre au survol (animation de hauteur existante).
     fn update_auto_hide(&mut self, pointer: Pos2, ctx: &egui::Context) {
@@ -2334,11 +2294,39 @@ impl PalisadesApp {
                 }
             }
         }
+        // Recherche de container : fermeture automatique après 3 s d'inactivité.
+        let stale: Vec<String> = self
+            .search_open
+            .iter()
+            .filter(|id| {
+                self.search_activity
+                    .get(*id)
+                    .map(|t| now.saturating_duration_since(*t) >= Duration::from_secs(3))
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect();
+        for id in stale {
+            self.search_open.remove(&id);
+            self.search_activity.remove(&id);
+            if let Some(cc) = self.config.containers.iter_mut().find(|cc| cc.id == id) {
+                cc.filter_pattern.clear();
+                cc.filter_enabled = false;
+            }
+            changed = true;
+        }
+        for id in &self.search_open {
+            if let Some(t) = self.search_activity.get(id) {
+                let el = now.saturating_duration_since(*t);
+                if el < Duration::from_secs(3) {
+                    ctx.request_repaint_after(Duration::from_secs(3) - el);
+                }
+            }
+        }
         if changed {
             self.mark_dirty();
         }
     }
-
     /// Private Box auto-lock : re-verrouille un container déverrouillé après
     /// `private_box_auto_lock_seconds` d'inactivité (le survol du container
     /// remet le compteur à zéro ; 0 = désactivé).
@@ -2383,7 +2371,6 @@ impl PalisadesApp {
             ctx.request_repaint_after(rem);
         }
     }
-
     /// Synchronise les hotkeys globaux (RegisterHotKey sur l'overlay) avec les
     /// raccourcis configurés, et lance l'élément dont l'id WM_HOTKEY est reçu.
     fn sync_hotkeys(&mut self, ctx: &egui::Context) {
@@ -2433,7 +2420,6 @@ impl PalisadesApp {
         }
         ctx.request_repaint();
     }
-
     fn poll_channels(&mut self, ctx: &egui::Context) {
         while let Ok(st) = self.media_rx.try_recv() {
             match &st.thumbnail {
@@ -2593,7 +2579,6 @@ impl PalisadesApp {
             self.last_football_refresh = Instant::now();
         }
     }
-
     fn handle_dropped(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx
             .input(|i| i.raw.dropped_files.iter().filter_map(|f| { let p = f.path(); if p.as_os_str().is_empty() { None } else { Some(p.to_path_buf()) } }).collect());
@@ -2625,7 +2610,6 @@ impl PalisadesApp {
         }
         self.mark_dirty();
     }
-
     fn handle_keyboard(&mut self, ctx: &egui::Context, sw: f32, sh: f32) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -2738,7 +2722,6 @@ impl PalisadesApp {
             }
         }
     }
-
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // La fenetre overlay est creee par eframe a la fin du 1er frame, apres que
         // winit lui ait pose WS_EX_LAYERED (with_mouse_passthrough) et avant la
@@ -2792,7 +2775,6 @@ impl PalisadesApp {
         if ctx.input(|i| i.key_pressed(egui::Key::F9)) {
             self.dashboard_open = !self.dashboard_open;
         }
-
         // L'overlay est rendu dans un viewport enfant transparent : sur AMD/Windows,
         // le viewport racine d'eframe glow rend un fond opaque noir malgre
         // clear_color alpha=0. L'hote racine est une fenetre 1x1, donc la taille
@@ -2857,7 +2839,7 @@ impl PalisadesApp {
         let app = &mut *self;
         ctx.show_viewport_immediate(
             overlay_id(),
-            egui::ViewportBuilder::default()
+            with_logo_icon(egui::ViewportBuilder::default())
                 .with_title("Palisades Overlay")
                 .with_decorations(false)
                 .with_transparent(true)
@@ -2877,7 +2859,7 @@ impl PalisadesApp {
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 dashboard_id(),
-                egui::ViewportBuilder::default()
+                with_logo_icon(egui::ViewportBuilder::default())
                     .with_title("Palisades Dashboard")
                     .with_decorations(false)
                     .with_transparent(true)
@@ -2893,7 +2875,7 @@ impl PalisadesApp {
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 island_id(),
-                egui::ViewportBuilder::default()
+                with_logo_icon(egui::ViewportBuilder::default())
                     .with_title("Palisades Island")
                     .with_decorations(false)
                     .with_transparent(true)
@@ -2918,7 +2900,7 @@ impl PalisadesApp {
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 bar_id(),
-                egui::ViewportBuilder::default()
+                with_logo_icon(egui::ViewportBuilder::default())
                     .with_title("Palisades Now Playing")
                     .with_decorations(false)
                     .with_transparent(true)
@@ -2931,7 +2913,6 @@ impl PalisadesApp {
                 },
             );
         }
-
         if !self.started {
             self.started = true;
             if let Some(t) = self.tray.as_ref() {
@@ -2969,7 +2950,6 @@ impl PalisadesApp {
             }
             self.last_bottom = Instant::now();
         }
-
         // Pas d'écriture disque par frame pendant un drag/resize (sauvegarde au
         // relâchement) : sinon le JSON + rename ralentit fortement les frames.
         if self.dirty && !self.dragging {
@@ -2986,7 +2966,6 @@ impl PalisadesApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-
         // Repos : 1 Hz de secours (horloge, sysmon, workers, tray). Le passthrough
         // n'a plus de polling 100 ms : le hook souris (dwm::install_mouse_hook)
         // réveille l'UI dès que le curseur entre ou sort d'une zone interactive.
@@ -2996,7 +2975,6 @@ impl PalisadesApp {
         }
         ctx.request_repaint_after(Duration::from_millis(repaint_ms));
     }
-
     fn overlay_frame(&mut self, ctx: &egui::Context) {
         // Instrumentation P0.1 : PALISADES_FRAMESTATS=1 (docs/PERF.md). Le résumé est
         // enregistré en fin de frame, uniquement pendant les animations.
@@ -3021,7 +2999,6 @@ impl PalisadesApp {
         self.snap_guides = None;
         self.update_auto_hide(pointer, ctx);
         self.update_auto_lock(pointer, ctx);
-
         let any_menu_open = self.menu_for.is_some()
             || self.ctx_menu_for.is_some()
             || self.item_menu.is_some()
@@ -3057,9 +3034,12 @@ impl PalisadesApp {
         } else {
             self.menu_outside_since = None;
         }
-
-        let curtain_ids: Vec<String> = self.config.containers.iter().filter(|c| c.is_curtain_mode && !c.is_curtain_pinned).map(|c| c.id.clone()).collect();
-        for id in curtain_ids {
+        let primary_down = ctx.input(|i| i.pointer.primary_down());
+        let curtain_ids: Vec<(usize, String)> = self.config.containers.iter().enumerate().filter(|(_, c)| c.is_curtain_mode && !c.is_curtain_pinned).map(|(i, c)| (i, c.id.clone())).collect();
+        for (ci, id) in curtain_ids {
+            if primary_down && was_dragging == Some(ci) {
+                continue;
+            }
             let c = self.config.containers.iter().find(|c| c.id == id).unwrap().clone();
             let tab = overlay::container_rect(&c, false, sw, sh);
             let open_rect = overlay::container_rect(&c, true, sw, sh);
@@ -3069,7 +3049,6 @@ impl PalisadesApp {
                 self.open_curtains.remove(&id);
             }
         }
-
         let gadget_hit = self.config.gadgets.iter().any(|g| {
             pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
         });
@@ -3084,12 +3063,10 @@ impl PalisadesApp {
         }
         // Tout l'ecran est interactif : le hook souris n'a plus de bascule a faire.
         dwm::set_interactive_rects(&[(0, 0, (sw * ppp).ceil() as i32, (sh * ppp).ceil() as i32)]);
-
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
         self.desktop_pointer(ctx, container_hit || gadget_hit, any_menu_open, pointer, sw, sh);
-
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
@@ -3112,7 +3089,6 @@ impl PalisadesApp {
                 egui::StrokeKind::Inside,
             );
         }
-
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();
         for idx in 0..n_containers {
@@ -3173,8 +3149,10 @@ impl PalisadesApp {
             // retrait de 7 px dans les bounds du contrôle. On reproduit la même géométrie.
             let frame = full_rect.shrink(7.0);
             let (fx, fy, fw, fh) = (frame.left(), frame.top(), frame.width(), frame.height());
-            let hovered = frame.contains(pointer);
-
+            // Survol fiable : curseur Win32 (overlay) OU pointeur egui (même frame,
+            // tests headless et événements souris winit).
+            let ui_pointer = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(pointer);
+            let hovered = frame.contains(pointer) || frame.contains(ui_pointer);
             // Transitions hover (fondu 180 ms) : opacité idle <-> active et bordure.
             let idle_a = if c.idle_opacity > 0.0 {
                 (c.idle_opacity / 100.0).clamp(0.0, 1.0)
@@ -3209,16 +3187,17 @@ impl PalisadesApp {
             let title_c = theme::parse_color(&c.title_color, alpha.max(0.45));
             let labels_c = theme::parse_color(&c.labels_color, alpha.max(0.45));
             let gradient_end = c.gradient_end_color.as_ref().map(|g| theme::parse_color(g, alpha));
-
-            // Onglet curtain fermé
+            // Onglet curtain fermé (survol = ouverture, clic = ouvrir, glisser = déplacer le long du bord)
             if c.is_curtain_mode && !c.is_curtain_pinned && anim_t < 0.05 && !curtain_open {
                 let mut clicked_open = false;
+                let mut tab_drag = Vec2::ZERO;
+                let mut tab_dragging = false;
                 egui::Area::new(Id::new(("curtain_tab", idx)))
                     .fixed_pos(Pos2::new(rx, ry))
                     .constrain(false)
                     .order(egui::Order::Background)
                     .show(ctx, |ui| {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(rw, rh), Sense::hover());
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(rw, rh), Sense::click_and_drag());
                         let painter = ui.painter().clone();
                         painter.rect_filled(rect, CornerRadius::same(10), header_c);
                         let center_x = rect.center().x;
@@ -3246,17 +3225,30 @@ impl PalisadesApp {
                                 );
                             }
                         }
-                        let resp = ui.interact(rect, Id::new(("curtain_click", idx)), Sense::click());
                         if resp.clicked() {
                             clicked_open = true;
                         }
+                        if resp.dragged() {
+                            tab_dragging = true;
+                            tab_drag = resp.drag_delta();
+                        }
                     });
-                if clicked_open {
+                if tab_dragging && !c.is_locked {
+                    let dir = c.curtain_direction.to_lowercase();
+                    if dir.contains("right") || dir.contains("left") {
+                        self.config.containers[idx].y = (c.y + tab_drag.y).clamp(0.0, (sh - rh).max(0.0));
+                    } else {
+                        self.config.containers[idx].x = (c.x + tab_drag.x).clamp(0.0, (sw - rw).max(0.0));
+                    }
+                    self.dragging = true;
+                    self.drag_idx = Some(idx);
+                    self.open_curtains.remove(&c.id);
+                    self.mark_dirty();
+                } else if clicked_open {
                     self.open_curtains.insert(c.id.clone());
                 }
                 continue;
             }
-
             // Tuile Android fermée
             if c.is_android_folder && self.open_android.as_deref() != Some(c.id.as_str()) {
                 let tile_w = rw.max(84.0);
@@ -3300,7 +3292,6 @@ impl PalisadesApp {
                 }
                 continue;
             }
-
             // Items affichés (portail dossier vivant si aucun raccourci)
             let portal_mode = !c.folder_portal_path.is_empty() && c.shortcuts.is_empty();
             let display_items: Vec<Item> = if portal_mode {
@@ -3317,7 +3308,6 @@ impl PalisadesApp {
             } else {
                 c.filtered_items().into_iter().cloned().collect()
             };
-
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
             let mut item_action: Option<(ItemAction, usize)> = None;
@@ -3329,6 +3319,8 @@ impl PalisadesApp {
             let mut edit_start = false;
             let mut edit_commit: Option<String> = None;
             let mut search_change: Option<String> = None;
+            let mut search_touch = false;
+            let mut search_close = false;
             let mut unlock_attempt: Option<String> = None;
             let mut ctx_menu_open: Option<Pos2> = None;
             let is_locked_screen = c.is_password_locked && !self.unlocked.contains(&c.id);
@@ -3337,6 +3329,7 @@ impl PalisadesApp {
             let editing_this = self.editing_title.as_ref().map(|(i, _)| *i == idx).unwrap_or(false);
             let mut edit_buf = self.editing_title.as_ref().and_then(|(i, s)| if *i == idx { Some(s.clone()) } else { None }).unwrap_or_else(|| c.name.clone());
             let icons = &mut self.icons;
+            let mut drag_active = false;
             egui::Area::new(Id::new(("container", idx)))
                 .fixed_pos(Pos2::new(rx, ry))
                 // Ne jamais ramener un container d'un autre ecran dans le viewport.
@@ -3346,8 +3339,17 @@ impl PalisadesApp {
                     // Pendant une animation de hauteur, le contenu garde sa taille pleine
                     // et n'est visible que dans le cadre animé (pas de re-layout).
                     ui.set_clip_rect(full_rect.intersect(ui.clip_rect()));
-                    let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::drag());
-                    if drag_resp.dragged() {
+                    // click_and_drag : sans le sens click, clicked_by(Secondary) n'est
+                    // jamais vrai (clic droit cassé sur les containers et widgets).
+                    let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::click_and_drag());
+                    let header_drag_zone = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
+                    let drag_in_zone = !c.is_curtain_mode
+                        || ctx
+                            .input(|i| i.pointer.press_origin())
+                            .map(|p| header_drag_zone.contains(p))
+                            .unwrap_or(true);
+                    if drag_resp.dragged() && drag_in_zone {
+                        drag_active = true;
                         pos_delta += drag_resp.drag_delta();
                     }
                     if drag_resp.clicked_by(egui::PointerButton::Secondary) {
@@ -3394,7 +3396,6 @@ impl PalisadesApp {
                         let bc = Color32::from_rgba_unmultiplied(255, 255, 255, (ba * alpha) as u8);
                         painter.rect(frame, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
                     }
-
                     egui::Frame::new()
                         .fill(Color32::TRANSPARENT)
                         .corner_radius(CornerRadius::same(radius_u8))
@@ -3454,13 +3455,74 @@ impl PalisadesApp {
                                         search_toggle = true;
                                     }
                                     let title_w = (fw - 134.0).max(50.0);
-                                    let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
-                                    if editing_this {
+                                    let search_active = self.search_open.contains(&c.id);
+                                    if search_active {
+                                        // Hybride recherche .NET : champ intégré à la place du
+                                        // titre (pill #33FFFFFF, bord #66FFFFFF, rayon 10,
+                                        // glyphe ⌕ + texte blanc), focus auto, Escape/Entrée/
+                                        // perte de focus/inactivité 3 s ferment et vident.
+                                        let (pill, pill_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
+                                        let pill_r = pill.shrink2(Vec2::new(0.0, 2.0));
+                                        let pp = ui.painter().clone();
+                                        pp.rect_filled(pill_r, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 0x33));
+                                        pp.rect_stroke(pill_r, CornerRadius::same(10), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x66)), egui::StrokeKind::Inside);
+                                        pp.text(Pos2::new(pill_r.left() + 8.0, pill_r.center().y), Align2::LEFT_CENTER, "⌕", FontId::proportional(15.0), Color32::from_rgba_unmultiplied(255, 255, 255, 220));
+                                        let text_rect = Rect::from_min_max(
+                                            Pos2::new(pill_r.left() + 24.0, pill_r.top() + 1.0),
+                                            Pos2::new(pill_r.right() - 4.0, pill_r.bottom() - 1.0),
+                                        );
+                                        let mut q = c.filter_pattern.clone();
+                                        let just_opened = self
+                                            .search_activity
+                                            .get(&c.id)
+                                            .map(|t| t.elapsed() < Duration::from_millis(250))
+                                            .unwrap_or(false);
+                                        let out = ui
+                                            .scope(|ui| {
+                                                ui.visuals_mut().extreme_bg_color = Color32::TRANSPARENT;
+                                                ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                                                ui.visuals_mut().widgets.hovered.bg_fill = Color32::TRANSPARENT;
+                                                ui.visuals_mut().widgets.active.bg_fill = Color32::TRANSPARENT;
+                                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+                                                ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
+                                                ui.visuals_mut().widgets.active.bg_stroke = Stroke::NONE;
+                                                ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 90);
+                                                let te = egui::TextEdit::singleline(&mut q)
+                                                    .frame(egui::Frame::NONE)
+                                                    .desired_width((text_rect.width() - 4.0).max(20.0))
+                                                    .font(FontId::proportional(13.0))
+                                                    .text_color(Color32::WHITE)
+                                                    .hint_text(egui::RichText::new("Search...").color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
+                                                let r = ui.put(text_rect, te);
+                                                if just_opened {
+                                                    r.request_focus();
+                                                }
+                                                r
+                                            })
+                                            .inner;
+                                        if out.changed() {
+                                            search_change = Some(q);
+                                            search_touch = true;
+                                        }
+                                        if out.lost_focus() && !just_opened {
+                                            search_close = true;
+                                        }
+                                        let active_this = out.has_focus();
+                                        let enter_esc = ctx.input(|i| {
+                                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
+                                        });
+                                        if enter_esc && (active_this || just_opened) {
+                                            search_close = true;
+                                        }
+                                        let _ = pill_resp;
+                                    } else if editing_this {
+                                        let (title_rect, _) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                         let out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
                                         if out.lost_focus() {
                                             edit_commit = Some(edit_buf.clone());
                                         }
                                     } else {
+                                        let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                         let align_center = Pos2::new(title_rect.center().x, title_rect.center().y);
                                         // WPF : FontSize = TitleFontSize tel quel (14.7 chez l'utilisateur).
                                         let font_size = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
@@ -3470,13 +3532,13 @@ impl PalisadesApp {
                                             truncate_name(&c.name, 30)
                                         };
                                         ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
-                                    }
-                                    if title_resp.double_clicked() {
-                                        edit_start = true;
-                                    }
-                                    if title_resp.clicked_by(egui::PointerButton::Secondary) {
-                                        if let Some(p) = title_resp.interact_pointer_pos() {
-                                            ctx_menu_open = Some(p);
+                                        if title_resp.double_clicked() {
+                                            edit_start = true;
+                                        }
+                                        if title_resp.clicked_by(egui::PointerButton::Secondary) {
+                                            if let Some(p) = title_resp.interact_pointer_pos() {
+                                                ctx_menu_open = Some(p);
+                                            }
                                         }
                                     }
                                     if c.is_password_locked {
@@ -3502,16 +3564,6 @@ impl PalisadesApp {
                                         collapse_toggle = true;
                                     }
                                     ui.add_space(2.0);
-                                });
-                            }
-                            if self.search_open.contains(&c.id) {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(30.0);
-                                    let mut q = c.filter_pattern.clone();
-                                    let resp = ui.add(egui::TextEdit::singleline(&mut q).desired_width((rw - 90.0).max(80.0)));
-                                    if resp.changed() {
-                                        search_change = Some(q);
-                                    }
                                 });
                             }
                             ui.add_space(4.0);
@@ -3628,7 +3680,22 @@ impl PalisadesApp {
             // décalait le container du curseur à chaque reprise).
             let pointer_down = ctx.input(|i| i.pointer.primary_down());
             let continuing_drag = self.drag_origin.is_some() && pointer_down && was_dragging == Some(idx);
-            if (pos_delta != Vec2::ZERO || continuing_drag) && !c.is_locked && !c.is_curtain_mode {
+            if (pos_delta != Vec2::ZERO || continuing_drag || (c.is_curtain_mode && drag_active)) && !c.is_locked {
+                if c.is_curtain_mode {
+                    // Panneau curtain ouvert : glisser le long de son bord (axe de la
+                    // direction), sans aimant ni collision.
+                    let dir = c.curtain_direction.to_lowercase();
+                    if dir.contains("right") || dir.contains("left") {
+                        self.config.containers[idx].y = (c.y + pos_delta.y).clamp(0.0, (sh - rh).max(0.0));
+                    } else {
+                        self.config.containers[idx].x = (c.x + pos_delta.x).clamp(0.0, (sw - rw).max(0.0));
+                    }
+                    self.dragging = true;
+                    self.drag_idx = Some(idx);
+                    self.open_curtains.remove(&c.id);
+                    self.mark_dirty();
+                    // Pas de snap/collision pour les curtains.
+                } else {
                 let w = self.config.containers[idx].width;
                 let h = self.config.containers[idx].height;
                 // Position proposée recalculée depuis l'origine (position du container
@@ -3669,6 +3736,7 @@ impl PalisadesApp {
                 self.snap_guides = if guides.0.is_some() || guides.1.is_some() { Some(guides) } else { None };
                 self.sync_screen_profile(idx);
                 self.mark_dirty();
+                }
             }
             if size_delta != Vec2::ZERO && !c.is_locked {
                 // Resize aimanté sur les multiples de la cellule d'icônes.
@@ -3684,17 +3752,45 @@ impl PalisadesApp {
             if search_toggle {
                 if self.search_open.contains(&c.id) {
                     self.search_open.remove(&c.id);
+                    self.search_activity.remove(&c.id);
+                    self.config.containers[idx].filter_pattern.clear();
+                    self.config.containers[idx].filter_enabled = false;
+                    self.mark_dirty();
                 } else {
                     self.search_open.insert(c.id.clone());
+                    self.search_activity.insert(c.id.clone(), Instant::now());
                 }
+            }
+            if search_touch {
+                self.search_activity.insert(c.id.clone(), Instant::now());
             }
             if let Some(q) = search_change {
                 self.config.containers[idx].filter_pattern = q.clone();
                 self.config.containers[idx].filter_enabled = !q.is_empty();
                 self.mark_dirty();
             }
+            if search_close {
+                self.search_open.remove(&c.id);
+                self.search_activity.remove(&c.id);
+                self.config.containers[idx].filter_pattern.clear();
+                self.config.containers[idx].filter_enabled = false;
+                self.mark_dirty();
+            }
             if collapse_toggle {
-                self.config.containers[idx].is_expanded = !self.config.containers[idx].is_expanded;
+                // ToggleCollapseCommand du .NET : curtain = épingler/désépingler,
+                // AutoHide = désactiver, sinon = replier + activer AutoHide.
+                let cid = c.id.clone();
+                let cc = &mut self.config.containers[idx];
+                if cc.is_curtain_mode {
+                    cc.is_curtain_pinned = !cc.is_curtain_pinned;
+                } else if cc.auto_hide {
+                    cc.auto_hide = false;
+                    cc.is_expanded = true;
+                    self.auto_hide_leave.remove(&cid);
+                } else {
+                    cc.auto_hide = true;
+                    cc.is_expanded = false;
+                }
                 self.mark_dirty();
             }
             if edit_start {
@@ -3788,11 +3884,11 @@ impl PalisadesApp {
                 if !c.folder_portal_path.is_empty() {
                     entries.push(
                         menu::Entry::sub(
-                            "Nouveau",
+                            "New",
                             vec![
-                                menu::Entry::item("newfolder", "Dossier").with_icon("folder"),
-                                menu::Entry::item("newtxt", "Document texte"),
-                                menu::Entry::item("newzip", "Dossier compressé (.zip)"),
+                                menu::Entry::item("newfolder", "Folder").with_icon("folder"),
+                                menu::Entry::item("newtxt", "Text Document"),
+                                menu::Entry::item("newzip", "Compressed Folder (.zip)"),
                             ],
                         )
                         .with_icon("folder"),
@@ -4008,7 +4104,6 @@ impl PalisadesApp {
                 }
             }
         }
-
         // Relâchement d'un drag : clamp + anti-collision une seule fois (comme le
         // .NET : ResolveCollisions au MouseUp), puis sauvegarde.
         if let (Some(idx), None) = (was_dragging, self.drag_idx) {
@@ -4037,7 +4132,6 @@ impl PalisadesApp {
             self.drag_origin = None;
         }
         self.drag_last = self.drag_idx;
-
         // Guides d'aimantation (snap) pendant le drag d'un container.
         if let Some((gx, gy)) = self.snap_guides {
             let p = ctx.layer_painter(egui::LayerId::new(
@@ -4052,7 +4146,6 @@ impl PalisadesApp {
                 p.line_segment([Pos2::new(0.0, y), Pos2::new(sw, y)], Stroke::new(1.0, col));
             }
         }
-
         // Panneau Android : progression d'ouverture/fermeture (0..1) pilotée par
         // android_animation_duration_ms ; le panneau reste monté pendant le repli
         // et n'est démonté qu'une fois la fermeture terminée.
@@ -4077,7 +4170,6 @@ impl PalisadesApp {
                 self.android_closing = false;
             }
         }
-
         // Panneau Android ouvert
         if let Some(android_id) = self.open_android.clone() {
             if let Some(pos) = self.config.containers.iter().position(|c| c.id == android_id) {
@@ -4215,13 +4307,11 @@ impl PalisadesApp {
                 self.open_android = None;
             }
         }
-
-        // ---------- Gadgets ----------
+        // ---------- Gadgets (wrapper fidèle à PluginGadgetWrapper.xaml) ----------
         let n_gadgets = self.config.gadgets.len();
+        let mut delete_gadget: Option<usize> = None;
         for gi in 0..n_gadgets {
             let g = self.config.gadgets[gi].clone();
-            let mut pos_delta = Vec2::ZERO;
-            let mut widget_ctx: Option<Pos2> = None;
             let is_postit = g.kind == GadgetKind::PostIt;
             // Post-it : le .NET stocke le texte dans XamlText (FlowDocument). Sans
             // migration, text=None -> cadre vide de 0px de haut qui restait colle au
@@ -4232,6 +4322,30 @@ impl PalisadesApp {
                 g.custom.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
             };
             let mut postit_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
+            let mut postit_bg = g
+                .custom
+                .get("bg_color")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("#FFE39C")
+                .to_string();
+            let mut postit_fg = g
+                .custom
+                .get("text_color")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("#000000")
+                .to_string();
+            let mut postit_menu_local: Option<u8> = match self.postit_menu {
+                Some((i, k)) if i == gi => Some(k),
+                _ => None,
+            };
+            let editing_this = self
+                .editing_widget_title
+                .as_ref()
+                .filter(|(i, _)| *i == gi)
+                .map(|(_, s)| s.clone());
+            let mut title_buf = editing_this.clone().unwrap_or_else(|| g.title.clone());
             let mg = |k: &str| g.custom.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let (ml, mt, mr, mb) = (
                 mg("margin_left").clamp(0.0, 60.0),
@@ -4240,10 +4354,10 @@ impl PalisadesApp {
                 mg("margin_bottom").clamp(0.0, 60.0),
             );
             let (pl, pt, pr, pb) = (
-                mg("padding_left").clamp(0.0, 60.0),
-                mg("padding_top").clamp(0.0, 60.0),
-                mg("padding_right").clamp(0.0, 60.0),
-                mg("padding_bottom").clamp(0.0, 60.0),
+                mg("padding_left").clamp(0.0, 120.0),
+                mg("padding_top").clamp(0.0, 120.0),
+                mg("padding_right").clamp(0.0, 120.0),
+                mg("padding_bottom").clamp(0.0, 120.0),
             );
             let media_clone = self.media.clone();
             let media_cmd = self.media_cmd.clone();
@@ -4277,100 +4391,261 @@ impl PalisadesApp {
             let foot_ref = &mut self.football;
             let crest_ref = &mut self.crest_cache;
             let mut bar_local = self.config.settings.now_playing_bar;
-            let g_alpha = (g.opacity.clamp(0.0, 100.0) / 100.0) * global_alpha;
-            let bg_fill = if is_postit {
-                let hex = g.custom.get("bg_color").and_then(|v| v.as_str()).unwrap_or("#F2E394");
-                theme::parse_color(hex, g_alpha.max(0.85))
-            } else if let Some(hex) = g.custom.get("bg_color").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                theme::parse_color(hex, g_alpha)
+            // Opacité globale : opacité du gadget × opacité globale overlay.
+            let g_op = (g.opacity.clamp(0.0, 100.0) / 100.0) * global_alpha;
+            let g_alpha = g_op.clamp(0.0, 1.0);
+            let radius_g = g
+                .custom
+                .get("radius")
+                .or_else(|| g.custom.get("corner_radius"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(8.0)
+                .clamp(0.0, 64.0) as u8;
+            let default_bg = Color32::from_rgba_unmultiplied(0, 0, 0, (255.0 * 0.15 * g_op) as u8);
+            let bg_fill = if !is_postit {
+                if let Some(hex) = g.custom.get("bg_color").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    theme::parse_color(hex, g_alpha)
+                } else {
+                    default_bg
+                }
             } else {
-                theme::parse_color(th.body, g_alpha * 0.95)
+                default_bg
             };
-            let border_w = g.custom.get("border_width").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-            let border_c = g.custom.get("border_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, g_alpha.max(0.4))).unwrap_or_else(|| theme::parse_color(th.border, g_alpha));
-            let radius_g = g.custom.get("radius").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
+            let border_w = g.custom.get("border_width").and_then(|v| v.as_f64()).unwrap_or(1.5) as f32;
+            let border_c = g
+                .custom
+                .get("border_color")
+                .and_then(|v| v.as_str())
+                .map(|h| theme::parse_color(h, g_alpha))
+                .unwrap_or_else(|| theme::parse_color("#35FFFFFF", g_alpha));
             let hide_header = g.custom.get("hide_header").and_then(|v| v.as_bool()).unwrap_or(false);
-            let title_color_g = g.custom.get("title_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, 1.0)).unwrap_or_else(|| theme::parse_color(th.title, 1.0));
+            let title_color_g = g
+                .custom
+                .get("title_color")
+                .and_then(|v| v.as_str())
+                .map(|h| theme::parse_color(h, 1.0))
+                .unwrap_or_else(|| Color32::from_rgb(0x7D, 0xD3, 0xFC));
+            let rect = Rect::from_min_size(
+                Pos2::new(g.x + ml, g.y + mt),
+                Vec2::new((g.width - ml - mr).max(120.0), (g.height - mt - mb).max(80.0)),
+            );
+            let mut pos_delta = Vec2::ZERO;
+            let mut size_delta = Vec2::ZERO;
+            let mut widget_ctx: Option<Pos2> = None;
+            let mut delete_clicked = false;
+            let mut rename_start = false;
+            let mut rename_commit: Option<String> = None;
+            let mut rename_cancel = false;
+            let mut postit_changed = false;
             egui::Area::new(Id::new(("gadget", gi)))
-                .fixed_pos(Pos2::new(g.x + ml, g.y + mt))
+                .fixed_pos(rect.min)
                 // Sinon egui ramene le gadget (ex: Post-it sur le 2e ecran) dans le
                 // viewport et le dessine au bord droit de l'ecran principal.
                 .constrain(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    let rect = Rect::from_min_size(
-                        Pos2::new(g.x + ml, g.y + mt),
-                        Vec2::new((g.width - ml - mr).max(60.0), (g.height.max(70.0) - mt - mb).max(50.0)),
+                    // click_and_drag sur tout le wrapper : clic droit = menu contextuel.
+                    let body = ui.interact(rect, Id::new(("gdrag", gi)), Sense::click_and_drag());
+                    if body.clicked_by(egui::PointerButton::Secondary) {
+                        widget_ctx = body.interact_pointer_pos();
+                    }
+                    let p = ui.painter().clone();
+                    p.rect(
+                        rect,
+                        CornerRadius::same(radius_g),
+                        bg_fill,
+                        Stroke::new(border_w.max(0.0), border_c),
+                        egui::StrokeKind::Inside,
                     );
-                    let drag_resp = ui.interact(rect, Id::new(("gdrag", gi)), Sense::drag());
-                    if drag_resp.dragged() {
-                        pos_delta += drag_resp.drag_delta();
-                    }
-                    if drag_resp.clicked_by(egui::PointerButton::Secondary) {
-                        widget_ctx = drag_resp.interact_pointer_pos();
-                    }
-                    egui::Frame::new()
-                        .fill(bg_fill)
-                        .corner_radius(CornerRadius::same(radius_g.min(255.0) as u8))
-                        .stroke(Stroke::new(border_w.max(0.0), border_c))
-                        .inner_margin(egui::Margin {
-                            left: pl as i8,
-                            right: pr as i8,
-                            top: pt as i8,
-                            bottom: pb as i8,
-                        })
-                        .show(ui, |ui| {
-                            ui.set_min_width(g.width);
-                            ui.set_max_width((g.width - 4.0).max(80.0));
-                            if !hide_header && !g.title.is_empty() && !is_postit {
-                                let tcolor = if is_postit { title_color_g } else { theme::parse_color(th.title, 0.85) };
-                                ui.label(egui::RichText::new(&g.title).strong().small().color(tcolor));
+                    let mut header_h = 0.0f32;
+                    if !hide_header {
+                        header_h = 28.0;
+                        let hdr = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 28.0));
+                        let top_r = CornerRadius { nw: radius_g, ne: radius_g, sw: 0, se: 0 };
+                        p.rect_filled(hdr, top_r, theme::parse_color("#25101520", g_alpha));
+                        p.line_segment(
+                            [Pos2::new(hdr.left() + 1.0, hdr.bottom() - 0.5), Pos2::new(hdr.right() - 1.0, hdr.bottom() - 0.5)],
+                            Stroke::new(1.0, theme::parse_color("#20FFFFFF", g_alpha)),
+                        );
+                        // Drag uniquement via le header, hors zone du bouton ✕ (30 px).
+                        let hdrag = Rect::from_min_max(
+                            rect.min,
+                            Pos2::new((rect.right() - 30.0).max(rect.left()), rect.top() + 28.0),
+                        );
+                        let head = ui.interact(hdrag, Id::new(("ghead", gi)), Sense::click_and_drag());
+                        if head.dragged() && !g.locked {
+                            pos_delta += head.drag_delta();
+                        }
+                        if head.clicked_by(egui::PointerButton::Secondary) {
+                            widget_ctx = head.interact_pointer_pos();
+                        }
+                        if head.hovered() && !g.locked {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::AllScroll);
+                        }
+                        let title_area = Rect::from_min_max(
+                            Pos2::new(rect.left() + 8.0, rect.top()),
+                            Pos2::new((rect.right() - 30.0).max(rect.left() + 8.0), rect.top() + 28.0),
+                        );
+                        if editing_this.is_some() {
+                            let er = Rect::from_min_size(
+                                Pos2::new(rect.left() + 6.0, rect.top() + 4.0),
+                                Vec2::new((rect.width() - 6.0 - 30.0 - 4.0).max(20.0), 20.0),
+                            );
+                            let out = ui.scope(|ui| {
+                                ui.visuals_mut().extreme_bg_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0x20);
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x50));
+                                ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x50));
+                                ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x50));
+                                ui.put(
+                                    er,
+                                    egui::TextEdit::singleline(&mut title_buf)
+                                        .font(semibold(11.0))
+                                        .text_color(Color32::WHITE)
+                                        .margin(egui::Margin::symmetric(4, 1)),
+                                )
+                            })
+                            .inner;
+                            if !out.has_focus() && !out.lost_focus() {
+                                out.request_focus();
                             }
-                            match g.kind {
-                                GadgetKind::Clock => {
-                                    let show_s = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
-                                    let is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
-                                    let fsize = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0) as f32;
-                                    let tcol = g.custom.get("text_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, 1.0)).unwrap_or_else(|| Color32::from_rgb(110, 198, 255));
-                                    clock::draw(ui, show_s, is24, fsize, tcol);
-                                }
-                                GadgetKind::Sysmon => {
-                                    let show_cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
-                                    let show_mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
-                                    sysmon_ref.draw(ui, show_cpu, show_mem);
-                                }
-                                GadgetKind::PostIt => {
-                                    if let Some(text) = postit_text.as_mut() {
-                                        let tcol = g
-                                            .custom
-                                            .get("text_color")
-                                            .and_then(|v| v.as_str())
-                                            .map(|h| theme::parse_color(h, 1.0))
-                                            .unwrap_or_else(|| Color32::from_rgb(26, 26, 26));
-                                        postit::draw(ui, &g.title, text, &mut postit_font, tcol);
+                            let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+                            if esc {
+                                rename_cancel = true;
+                            } else if out.lost_focus() {
+                                rename_commit = Some(title_buf.clone());
+                            }
+                        } else {
+                            let max_chars = ((title_area.width() / 6.2) as usize).max(4);
+                            p.text(
+                                Pos2::new(title_area.left(), title_area.center().y),
+                                Align2::LEFT_CENTER,
+                                truncate_name(&g.title, max_chars),
+                                semibold(11.0),
+                                title_color_g,
+                            );
+                            if head.double_clicked() {
+                                if let Some(pp) = head.interact_pointer_pos() {
+                                    if title_area.contains(pp) {
+                                        rename_start = true;
                                     }
                                 }
-                                GadgetKind::NowPlaying => nowplaying::draw_styled(
-                                    ui,
-                                    &media_clone,
-                                    &media_cmd,
-                                    thumb_clone.as_ref(),
-                                    &mut bar_local,
-                                    &np_layout,
-                                    np_bg_c,
-                                    np_fg_c,
-                                    np_accent_c,
-                                    &np_opts,
-                                ),
-                                GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd),
-                                GadgetKind::Football => foot_ref.draw_styled(ui, &foot_cmd, crest_ref, &fb_style, fb_crests),
                             }
-                        });
+                        }
+                        // Bouton ✕ 20x20, marge droite 6, fond #40663333, radius 4.
+                        let xr = Rect::from_min_size(
+                            Pos2::new(rect.right() - 6.0 - 20.0, rect.top() + 4.0),
+                            Vec2::new(20.0, 20.0),
+                        );
+                        let xresp = ui.interact(xr, Id::new(("gclose", gi)), Sense::click());
+                        p.rect_filled(
+                            xr,
+                            CornerRadius::same(4),
+                            theme::parse_color("#40663333", if xresp.hovered() { (g_alpha * 1.4).min(1.0) } else { g_alpha }),
+                        );
+                        let xc = if xresp.hovered() {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 235)
+                        };
+                        let xm = xr.center();
+                        p.line_segment(
+                            [Pos2::new(xm.x - 4.0, xm.y - 4.0), Pos2::new(xm.x + 4.0, xm.y + 4.0)],
+                            Stroke::new(1.4, xc),
+                        );
+                        p.line_segment(
+                            [Pos2::new(xm.x - 4.0, xm.y + 4.0), Pos2::new(xm.x + 4.0, xm.y - 4.0)],
+                            Stroke::new(1.4, xc),
+                        );
+                        if xresp.clicked() {
+                            delete_clicked = true;
+                        }
+                        if xresp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                    }
+                    // Contenu (ChildContainer) : padding par gadget.
+                    let cx0 = (rect.left() + pl).min(rect.right() - 12.0);
+                    let cy0 = (rect.top() + header_h + pt).min(rect.bottom() - 12.0);
+                    let cx1 = (rect.right() - pr).max(cx0 + 12.0);
+                    let cy1 = (rect.bottom() - pb).max(cy0 + 12.0);
+                    let content_rect = Rect::from_min_max(Pos2::new(cx0, cy0), Pos2::new(cx1, cy1));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                        ui.set_clip_rect(content_rect.intersect(ui.clip_rect()));
+                        match g.kind {
+                            GadgetKind::Clock => {
+                                let show_s = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
+                                let is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
+                                let fsize = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0) as f32;
+                                let tcol = g
+                                    .custom
+                                    .get("text_color")
+                                    .and_then(|v| v.as_str())
+                                    .map(|h| theme::parse_color(h, 1.0))
+                                    .unwrap_or_else(|| Color32::from_rgb(0x7D, 0xD3, 0xFC));
+                                clock::draw(ui, show_s, is24, fsize, tcol);
+                            }
+                            GadgetKind::Sysmon => {
+                                let show_cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
+                                let show_mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
+                                sysmon_ref.draw(ui, show_cpu, show_mem);
+                            }
+                            GadgetKind::PostIt => {
+                                if let Some(text) = postit_text.as_mut() {
+                                    if postit::draw(
+                                        ui,
+                                        postit::PostItView {
+                                            title: &g.title,
+                                            text,
+                                            font_size: &mut postit_font,
+                                            bg_color: &mut postit_bg,
+                                            text_color: &mut postit_fg,
+                                            menu: &mut postit_menu_local,
+                                        },
+                                    ) {
+                                        postit_changed = true;
+                                    }
+                                }
+                            }
+                            GadgetKind::NowPlaying => nowplaying::draw_styled(
+                                ui,
+                                &media_clone,
+                                &media_cmd,
+                                thumb_clone.as_ref(),
+                                &mut bar_local,
+                                &np_layout,
+                                np_bg_c,
+                                np_fg_c,
+                                np_accent_c,
+                                &np_opts,
+                            ),
+                            GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd),
+                            GadgetKind::Football => foot_ref.draw_styled(ui, &foot_cmd, crest_ref, &fb_style, fb_crests),
+                        }
+                    });
+                    // Poignée de resize 12x12 en bas à droite (toujours active même
+                    // masquée visuellement), 3 traits #50FFFFFF.
+                    let rr = Rect::from_min_size(Pos2::new(rect.right() - 14.0, rect.bottom() - 14.0), Vec2::new(12.0, 12.0));
+                    let rresp = ui.interact(rr, Id::new(("gresize", gi)), Sense::drag());
+                    let grip = Stroke::new(1.2, theme::parse_color("#50FFFFFF", g_alpha));
+                    p.line_segment([Pos2::new(rr.left() + 8.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 8.0)], grip);
+                    p.line_segment([Pos2::new(rr.left() + 4.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 4.0)], grip);
+                    p.line_segment([Pos2::new(rr.left(), rr.bottom()), Pos2::new(rr.right(), rr.top())], grip);
+                    if rresp.dragged() && !g.locked {
+                        size_delta += rresp.drag_delta();
+                    }
+                    if rresp.hovered() && !g.locked {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                    }
                 });
             if pos_delta != Vec2::ZERO && !g.locked {
-                self.config.gadgets[gi].x += pos_delta.x;
-                self.config.gadgets[gi].y += pos_delta.y;
+                self.config.gadgets[gi].x = (g.x + pos_delta.x).max(0.0);
+                self.config.gadgets[gi].y = (g.y + pos_delta.y).max(0.0);
                 self.dragging = true;
+                self.mark_dirty();
+            }
+            if size_delta != Vec2::ZERO && !g.locked {
+                self.config.gadgets[gi].width = (g.width + size_delta.x).max(120.0);
+                self.config.gadgets[gi].height = (g.height + size_delta.y).max(80.0);
                 self.mark_dirty();
             }
             if bar_local != self.config.settings.now_playing_bar {
@@ -4387,26 +4662,94 @@ impl PalisadesApp {
                     self.mark_dirty();
                 }
             }
-            if g.kind == GadgetKind::PostIt {
+            if is_postit {
+                let gd = &mut self.config.gadgets[gi];
+                if !gd.custom.is_object() {
+                    gd.custom = serde_json::json!({});
+                }
+                let mut pchanged = postit_changed;
                 if let Some(text) = postit_text.clone() {
-                    let old_text = self.config.gadgets[gi].custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                    let old_font = self.config.gadgets[gi].custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
-                    if text != old_text || (postit_font - old_font).abs() > 0.01 {
-                        // Mise à jour ciblée : conserve bg_color, text_color, marges/paddings.
-                        if !self.config.gadgets[gi].custom.is_object() {
-                            self.config.gadgets[gi].custom = serde_json::json!({});
-                        }
-                        self.config.gadgets[gi].custom["text"] = serde_json::json!(text);
-                        self.config.gadgets[gi].custom["font_size"] = serde_json::json!(postit_font);
-                        self.mark_dirty();
+                    if gd.custom.get("text").and_then(|v| v.as_str()) != Some(text.as_str()) {
+                        gd.custom["text"] = serde_json::json!(text);
+                        pchanged = true;
                     }
                 }
+                let old_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
+                if (postit_font - old_font).abs() > 0.01 {
+                    gd.custom["font_size"] = serde_json::json!(postit_font);
+                    pchanged = true;
+                }
+                let old_bg = g.custom.get("bg_color").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("#FFE39C");
+                if postit_bg != old_bg {
+                    gd.custom["bg_color"] = serde_json::json!(postit_bg.clone());
+                    pchanged = true;
+                }
+                let old_fg = g.custom.get("text_color").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("#000000");
+                if postit_fg != old_fg {
+                    gd.custom["text_color"] = serde_json::json!(postit_fg.clone());
+                    pchanged = true;
+                }
+                if pchanged {
+                    self.mark_dirty();
+                }
+                self.postit_menu = postit_menu_local.map(|k| (gi, k));
+            }
+            if rename_start {
+                self.editing_widget_title = Some((gi, g.title.clone()));
+            } else if rename_cancel {
+                self.editing_widget_title = None;
+            } else if let Some(new_title) = rename_commit {
+                let t = new_title.trim().to_string();
+                if !t.is_empty() {
+                    self.config.gadgets[gi].title = t;
+                }
+                self.editing_widget_title = None;
+                self.mark_dirty();
+            } else if editing_this.is_some() {
+                self.editing_widget_title = Some((gi, title_buf));
+            }
+            if delete_clicked {
+                delete_gadget = Some(gi);
             }
             if let Some(p) = widget_ctx {
                 self.menu_for = None;
                 self.ctx_menu_for = None;
                 self.item_menu = None;
                 self.widget_menu = Some((gi, p));
+            }
+        }
+        if let Some(gi) = delete_gadget {
+            if gi < self.config.gadgets.len() {
+                self.config.gadgets.remove(gi);
+                if self.selected_gadget == Some(gi) {
+                    self.selected_gadget = None;
+                } else if let Some(s) = self.selected_gadget {
+                    if s > gi {
+                        self.selected_gadget = Some(s - 1);
+                    }
+                }
+                if let Some((ei, _)) = &self.editing_widget_title {
+                    if *ei == gi {
+                        self.editing_widget_title = None;
+                    } else if *ei > gi {
+                        self.editing_widget_title = Some((ei - 1, self.editing_widget_title.as_ref().unwrap().1.clone()));
+                    }
+                }
+                if let Some((mi, mp)) = self.widget_menu {
+                    if mi == gi {
+                        self.widget_menu = None;
+                    } else if mi > gi {
+                        self.widget_menu = Some((mi - 1, mp));
+                    }
+                }
+                if let Some((pi, k)) = self.postit_menu {
+                    if pi == gi {
+                        self.postit_menu = None;
+                    } else if pi > gi {
+                        self.postit_menu = Some((pi - 1, k));
+                    }
+                }
+                self.mark_dirty();
             }
         }
         // Volume radio persisté dans les réglages.
@@ -4446,11 +4789,11 @@ impl PalisadesApp {
                 if is_dir {
                     entries.push(
                         menu::Entry::sub(
-                            "Nouveau",
+                            "New",
                             vec![
-                                menu::Entry::item("newinfolder:folder", "Dossier").with_icon("folder"),
-                                menu::Entry::item("newinfolder:txt", "Document texte (.txt)"),
-                                menu::Entry::item("newinfolder:zip", "Dossier compressé (.zip)"),
+                                menu::Entry::item("newinfolder:folder", "Folder").with_icon("folder"),
+                                menu::Entry::item("newinfolder:txt", "Text Document (.txt)"),
+                                menu::Entry::item("newinfolder:zip", "Compressed Folder (.zip)"),
                             ],
                         )
                         .with_icon("folder"),
@@ -4545,7 +4888,6 @@ impl PalisadesApp {
                 self.menu_outside_since = None;
             }
         }
-
         // Synchroniser les favoris radio vers la config persistée
         {
             let fav_urls: Vec<String> = self.radio.favorites.iter().map(|s| s.url.clone()).collect();
@@ -4555,7 +4897,6 @@ impl PalisadesApp {
                 self.mark_dirty();
             }
         }
-
         // Confirmation de suppression d'un raccourci venant du menu shell natif.
         if let Some((ci, si, path)) = self.shell_delete_prompt.clone() {
             let mut choice: Option<bool> = None;
@@ -4594,7 +4935,6 @@ impl PalisadesApp {
                 self.shell_delete_prompt = None;
             }
         }
-
         // Renommage inline d'une icône du bureau.
         if let Some(mut rn) = self.desktop_rename.take() {
             let icon_pos = self
@@ -4649,7 +4989,6 @@ impl PalisadesApp {
                 }
             }
         }
-
         // Menu contextuel d'une icône du bureau (.NET ShowOverlayIconContextMenu/ShowMultiSelectMenu
         // + compléments style Kali).
         if let Some((mpos, path)) = self.desktop_menu.clone() {
@@ -4667,36 +5006,36 @@ impl PalisadesApp {
             let mut entries: Vec<menu::Entry> = Vec::new();
             if multi {
                 entries.push(
-                    menu::Entry::item("openall", &format!("Ouvrir tout ({})", targets.len()))
+                    menu::Entry::item("openall", &format!("Open all ({})", targets.len()))
                         .with_icon("open"),
                 );
                 entries.push(
-                    menu::Entry::item("create_with", "Créer un conteneur avec la sélection")
+                    menu::Entry::item("create_with", "Create container with selection")
                         .with_icon("folder"),
                 );
             } else {
                 entries.push(
-                    menu::Entry::item("open", "Ouvrir")
+                    menu::Entry::item("open", "Open")
                         .with_icon("open")
-                        .with_hint("Entrée"),
+                        .with_hint("Enter"),
                 );
                 entries.push(
-                    menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("folder"),
+                    menu::Entry::item("loc", "Open file location").with_icon("folder"),
                 );
                 // .NET : Run as administrator dès que le chemin est un fichier existant.
                 if p.is_file() || is_lnk {
                     entries.push(
-                        menu::Entry::item("admin", "Exécuter en tant qu'administrateur")
+                        menu::Entry::item("admin", "Run as administrator")
                             .with_icon("admin"),
                     );
                 }
                 if !is_dir {
                     entries.push(
                         menu::Entry::sub(
-                            "Ouvrir avec",
+                            "Open with",
                             vec![menu::Entry::item(
                                 "openwith",
-                                "Choisir une autre application…",
+                                "Choose another app…",
                             )],
                         )
                         .with_icon("openwith"),
@@ -4704,11 +5043,11 @@ impl PalisadesApp {
                 } else {
                     entries.push(
                         menu::Entry::sub(
-                            "Nouveau",
+                            "New",
                             vec![
-                                menu::Entry::item("newinfolder:folder", "Dossier").with_icon("folder"),
-                                menu::Entry::item("newinfolder:txt", "Document texte (.txt)"),
-                                menu::Entry::item("newinfolder:zip", "Dossier compressé (.zip)"),
+                                menu::Entry::item("newinfolder:folder", "Folder").with_icon("folder"),
+                                menu::Entry::item("newinfolder:txt", "Text Document (.txt)"),
+                                menu::Entry::item("newinfolder:zip", "Compressed Folder (.zip)"),
                             ],
                         )
                         .with_icon("folder"),
@@ -4717,56 +5056,56 @@ impl PalisadesApp {
             }
             entries.push(menu::Entry::sep());
             entries.push(
-                menu::Entry::item("cut", "Couper")
+                menu::Entry::item("cut", "Cut")
                     .with_icon("cut")
                     .with_hint("Ctrl+X"),
             );
             entries.push(
-                menu::Entry::item("copy", "Copier")
+                menu::Entry::item("copy", "Copy")
                     .with_icon("copy")
                     .with_hint("Ctrl+C"),
             );
-            let paste = menu::Entry::item("paste", "Coller")
+            let paste = menu::Entry::item("paste", "Paste")
                 .with_icon("paste")
                 .with_hint("Ctrl+V");
             entries.push(if can_paste { paste } else { paste.disabled() });
             if !multi {
                 entries.push(menu::Entry::sep());
                 entries.push(
-                    menu::Entry::item("copypath", "Copier le chemin")
+                    menu::Entry::item("copypath", "Copy path")
                         .with_icon("copypath")
-                        .with_hint("Ctrl+Maj+C"),
+                        .with_hint("Ctrl+Shift+C"),
                 );
-                entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("copyname"));
+                entries.push(menu::Entry::item("copyname", "Copy name").with_icon("copyname"));
                 if has_ext && !is_dir {
                     entries.push(
-                        menu::Entry::item("copynameext", "Copier le nom sans extension")
+                        menu::Entry::item("copynameext", "Copy name without extension")
                             .with_icon("copyname"),
                     );
                 }
                 entries.push(menu::Entry::sep());
                 entries.push(
-                    menu::Entry::item("rename", "Renommer")
+                    menu::Entry::item("rename", "Rename")
                         .with_icon("rename")
                         .with_hint("F2"),
                 );
             }
             entries.push(menu::Entry::sep());
             entries.push(
-                menu::Entry::item("delete", "Supprimer")
+                menu::Entry::item("delete", "Delete")
                     .with_icon("delete")
-                    .with_hint("Suppr"),
+                    .with_hint("Del"),
             );
             if !multi {
                 entries.push(menu::Entry::sep());
                 entries.push(
-                    menu::Entry::item("props", "Propriétés")
+                    menu::Entry::item("props", "Properties")
                         .with_icon("props")
-                        .with_hint("Alt+Entrée"),
+                        .with_hint("Alt+Enter"),
                 );
                 entries.push(menu::Entry::sep());
                 entries.push(
-                    menu::Entry::item("more", "Afficher plus d'options").with_icon("more"),
+                    menu::Entry::item("more", "Show more options").with_icon("more"),
                 );
             }
             let (rect, clicked) =
@@ -4778,7 +5117,6 @@ impl PalisadesApp {
                 self.menu_outside_since = None;
             }
         }
-
         // Menu de création après tracé d'un rectangle (clic gauche) ou clic droit,
         // suivi des entrées du menu bureau du .NET (ShowDesktopContextMenu).
         if let Some((mpos, rect)) = self.draw_rect_menu {
@@ -4802,18 +5140,18 @@ impl PalisadesApp {
                 ),
                 menu::Entry::sep(),
                 menu::Entry::sub(
-                    "Nouveau",
+                    "New",
                     vec![
-                        menu::Entry::item("new:folder", "Dossier").with_icon("folder"),
-                        menu::Entry::item("new:txt", "Document texte (.txt)"),
-                        menu::Entry::item("new:zip", "Dossier compressé (.zip)"),
+                        menu::Entry::item("new:folder", "Folder").with_icon("folder"),
+                        menu::Entry::item("new:txt", "Text Document (.txt)"),
+                        menu::Entry::item("new:zip", "Compressed Folder (.zip)"),
                     ],
                 )
                 .with_icon("folder"),
                 menu::Entry::sep(),
-                menu::Entry::item("desk_display", "Paramètres d'affichage").with_icon("open"),
-                menu::Entry::item("desk_personalize", "Personnaliser").with_icon("props"),
-                menu::Entry::item("desk_shell", "Menu du bureau").with_icon("more"),
+                menu::Entry::item("desk_display", "Display settings").with_icon("open"),
+                menu::Entry::item("desk_personalize", "Personalize").with_icon("props"),
+                menu::Entry::item("desk_shell", "Desktop menu").with_icon("more"),
             ];
             let (mrect, clicked) = menu::show(ctx, Id::new("draw_create_menu"), mpos, &entries, 218.0);
             self.menu_rect = Some(mrect);
@@ -4841,11 +5179,8 @@ impl PalisadesApp {
                 self.menu_outside_since = None;
             }
         }
-
         self.frame_stats.record(frame_now, any_anim);
-    }
-}
-
+    }}
 /// Texte d'un Post-it : cle "text" (Rust) sinon "XamlText" (.NET FlowDocument).
 fn postit_plain_text(custom: &serde_json::Value) -> String {
     if let Some(t) = custom.get("text").and_then(|v| v.as_str()) {
@@ -4856,9 +5191,7 @@ fn postit_plain_text(custom: &serde_json::Value) -> String {
         .or_else(|| custom.get("xaml_text"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    xaml_plain_text(raw)
-}
-
+    xaml_plain_text(raw)}
 fn xaml_plain_text(xml: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
@@ -4895,24 +5228,18 @@ fn xaml_plain_text(xml: &str) -> String {
         .map(|l| l.trim())
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
-        .join("\n")
-}
-
+        .join("\n")}
 /// Grille des icônes du bureau (comme Windows 11) : origine 12 px, cases 84x96.
 fn desktop_cell_pos(col: i32, row: i32) -> Pos2 {
     Pos2::new(
         DESKTOP_GRID_ORIGIN + col as f32 * DESKTOP_ICON_W,
         DESKTOP_GRID_ORIGIN + row as f32 * DESKTOP_ICON_H,
-    )
-}
-
+    )}
 fn desktop_pos_cell(pos: Pos2) -> (i32, i32) {
     (
         ((pos.x - DESKTOP_GRID_ORIGIN) / DESKTOP_ICON_W).round().max(0.0) as i32,
         ((pos.y - DESKTOP_GRID_ORIGIN) / DESKTOP_ICON_H).round().max(0.0) as i32,
-    )
-}
-
+    )}
 fn desktop_cell_free(
     cell: (i32, i32),
     occupied: &HashSet<(i32, i32)>,
@@ -4920,8 +5247,7 @@ fn desktop_cell_free(
     sw: f32,
     sh: f32,
     cols: i32,
-    rows: i32,
-) -> bool {
+    rows: i32,) -> bool {
     if cell.0 < 0 || cell.1 < 0 || cell.0 >= cols || cell.1 >= rows {
         return false;
     }
@@ -4935,9 +5261,7 @@ fn desktop_cell_free(
     if r.right() > sw || r.bottom() > sh {
         return false;
     }
-    !blocked.iter().any(|b| b.expand(4.0).intersects(r))
-}
-
+    !blocked.iter().any(|b| b.expand(4.0).intersects(r))}
 /// Première case libre en colonne-major (haut → bas puis colonne suivante).
 fn first_free_cell(
     occupied: &HashSet<(i32, i32)>,
@@ -4945,8 +5269,7 @@ fn first_free_cell(
     sw: f32,
     sh: f32,
     cols: i32,
-    rows: i32,
-) -> Option<(i32, i32)> {
+    rows: i32,) -> Option<(i32, i32)> {
     for col in 0..cols {
         for row in 0..rows {
             let c = (col, row);
@@ -4955,9 +5278,7 @@ fn first_free_cell(
             }
         }
     }
-    None
-}
-
+    None}
 /// Case libre la plus proche d'une case désirée (rayons croissants).
 fn nearest_free_cell(
     desired: (i32, i32),
@@ -4966,8 +5287,7 @@ fn nearest_free_cell(
     sw: f32,
     sh: f32,
     cols: i32,
-    rows: i32,
-) -> (i32, i32) {
+    rows: i32,) -> (i32, i32) {
     let max_ring = cols.max(rows) + 4;
     for ring in 0..=max_ring {
         let mut best: Option<(i32, i32, i32)> = None;
@@ -4989,9 +5309,7 @@ fn nearest_free_cell(
             return (x, y);
         }
     }
-    (desired.0.max(0), desired.1.max(0))
-}
-
+    (desired.0.max(0), desired.1.max(0))}
 /// Découpe le nom d'une icône du bureau en 2 lignes max (14 caractères/ligne).
 fn desktop_label_lines(name: &str) -> Vec<String> {
     let max = 14usize;
@@ -5005,15 +5323,11 @@ fn desktop_label_lines(name: &str) -> Vec<String> {
     if rest.chars().count() > max - 1 {
         second.push('…');
     }
-    vec![first.trim_end().to_string(), second]
-}
-
+    vec![first.trim_end().to_string(), second]}
 fn icons_tmp(_ui: &mut egui::Ui) -> &mut IconCache {
     // Placeholder jamais utilisé : les icônes Android passent par draw_item_icon dans un scope dédié.
     // Conservé pour compatibilité de signature dans la tuile (voir draw_item_icon direct).
-    unreachable!()
-}
-
+    unreachable!()}
 fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
     let filtered = c.filtered_items();
     if filtered_idx < filtered.len() {
@@ -5024,9 +5338,7 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
             }
         }
     }
-    filtered_idx
-}
-
+    filtered_idx}
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Win+D intercepte par le hook clavier : on minimise/restaure nous-memes.
@@ -5079,19 +5391,15 @@ impl eframe::App for PalisadesApp {
         }
         ctx.request_repaint_after(Duration::from_millis(HOUSEKEEPING_MS));
     }
-
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.update_impl(&ctx, frame);
     }
-
     /// Fond réellement transparent : la valeur par défaut d'eframe est un gris
     /// opaque à 70 % (12,12,12,180) qui voilait tout le bureau.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
-    }
-}
-
+    }}
 /// Enregistre l'entrée « Create Palisades Container » du menu contextuel du bureau
 /// (HKCU\Software\Classes\DesktopBackground\Shell\Palisades), comme InstallDesktopContextMenu du .NET.
 fn install_desktop_context_menu() -> Result<(), String> {
@@ -5107,9 +5415,7 @@ fn install_desktop_context_menu() -> Result<(), String> {
     let (cmd, _) = key.create_subkey("command").map_err(|e| e.to_string())?;
     cmd.set_value("", &format!("\"{}\" --create-container", exe_s))
         .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
+    Ok(())}
 /// `--create-container` : crée un container à la position du curseur puis quitte
 /// (même comportement que App.xaml.cs pour l'entrée du menu contextuel du bureau).
 fn create_container_at_cursor() {
@@ -5133,9 +5439,7 @@ fn create_container_at_cursor() {
     c.title_color = t.title.to_string();
     c.labels_color = t.labels.to_string();
     cfg.containers.push(c);
-    let _ = cfg.save(&path);
-}
-
+    let _ = cfg.save(&path);}
 pub fn run() {
     if std::env::args().any(|a| a == "--create-container") {
         create_container_at_cursor();
@@ -5148,7 +5452,7 @@ pub fn run() {
     // ecran masquait donc tout le bureau ; en 1x1 il ne couvre rien et les
     // viewports enfants prennent leur taille reelle via dwm::screen_size().
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: with_logo_icon(egui::ViewportBuilder::default())
             .with_title("Palisades Host")
             .with_decorations(false)
             .with_transparent(true)
@@ -5172,22 +5476,18 @@ pub fn run() {
     );
     // Toujours restaurer les icônes du bureau à la sortie (quit, fermeture,
     // erreur de la boucle eframe).
-    let _ = desktop::show_icons();
-}
-
+    let _ = desktop::show_icons();}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::container::GadgetInstance;
     use crate::gadgets::nowplaying::MediaState;
-
     fn test_ctx() -> egui::Context {
         let ctx = egui::Context::default();
         ctx.set_embed_viewports(true);
         install_system_fonts(&ctx);
         ctx
     }
-
     /// Exécute un frame egui en mémoire (aucune fenêtre, aucun échange GPU).
     fn test_frame(
         ctx: &egui::Context,
@@ -5203,7 +5503,6 @@ mod tests {
         out.textures_delta.clear();
         out
     }
-
     fn rich_config() -> AppConfig {
         let mut cfg = AppConfig::default_config();
         cfg.discord.enabled = false;
@@ -5218,7 +5517,6 @@ mod tests {
         cfg.containers[0].active_opacity = 100.0;
         cfg.containers[0].show_border = true;
         cfg.containers[0].title_hover_effect = true;
-
         let mut collapsed = Container::default();
         collapsed.name = "Replié".to_string();
         collapsed.x = 540.0;
@@ -5226,7 +5524,6 @@ mod tests {
         collapsed.is_expanded = false;
         collapsed.shortcuts = vec![item("Un"), item("Deux")];
         cfg.containers.push(collapsed);
-
         let mut locked = Container::default();
         locked.name = "Privé".to_string();
         locked.x = 80.0;
@@ -5234,14 +5531,12 @@ mod tests {
         locked.is_password_locked = true;
         locked.password_hash = "deadbeef".to_string();
         cfg.containers.push(locked);
-
         let mut curtain = Container::default();
         curtain.name = "Rideau".to_string();
         curtain.is_curtain_mode = true;
         curtain.x = 0.0;
         curtain.y = 200.0;
         cfg.containers.push(curtain);
-
         let mut android = Container::default();
         android.name = "Android".to_string();
         android.is_android_folder = true;
@@ -5251,7 +5546,6 @@ mod tests {
         android.height = 130.0;
         android.shortcuts = vec![item("App")];
         cfg.containers.push(android);
-
         for (i, kind) in [
             GadgetKind::Clock,
             GadgetKind::Sysmon,
@@ -5271,7 +5565,6 @@ mod tests {
         }
         cfg
     }
-
     #[test]
     fn overlay_frame_renders_all_kinds_headless() {
         let ctx = test_ctx();
@@ -5282,7 +5575,6 @@ mod tests {
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty(), "l'overlay doit peindre des formes");
     }
-
     #[test]
     fn collapse_animation_runs_headless() {
         let ctx = test_ctx();
@@ -5294,20 +5586,17 @@ mod tests {
         let id = app.config.containers[0].id.clone();
         let _ = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!app.container_anims.is_animating(&id));
-
         // Repli : le tween démarre au frame suivant et le rendu reste valide.
         app.config.containers[0].is_expanded = false;
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty());
         assert!(app.container_anims.is_animating(&id));
-
         // Après la durée, l'animation est terminée et retirée.
         std::thread::sleep(Duration::from_millis(80));
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty());
         assert!(!app.container_anims.is_animating(&id));
     }
-
     #[test]
     fn island_expand_animates_viewport_headless() {
         let ctx = test_ctx();
@@ -5315,14 +5604,12 @@ mod tests {
         cfg.settings.island_enabled = true;
         cfg.settings.island_expand_duration_ms = 60;
         let mut app = PalisadesApp::for_test(cfg);
-
         // Repliée : viewport 340×56 centré en haut, rendu pilule.
         let t0 = Instant::now();
         let (size, pos, anim) = app.island.viewport(t0, 60.0, 1920.0);
         assert_eq!((size, pos, anim), ((340.0, 56.0), (790.0, 6.0), false));
         let out = test_frame(&ctx, size, |ui| app.draw_island(ui));
         assert!(out.shapes.len() > 5);
-
         // Expand : ease-out-cubic (0,875 à mi-durée), viewport 380×300 centré à la fin.
         app.island.expanded = true;
         app.island.pinned = true;
@@ -5341,7 +5628,6 @@ mod tests {
             ((380.0, 300.0), (770.0, 6.0), false)
         );
         assert_eq!(app.island.anim_t(), 1.0);
-
         // Chaque progression intermédiaire se peint sans panique avec la taille de
         // viewport correspondante (contenu replié jusqu'à 0,9, puis contenu étendu).
         let t_start = Instant::now();
@@ -5359,7 +5645,6 @@ mod tests {
             let out = test_frame(&ctx, size, |ui| mid.draw_island(ui));
             assert!(out.shapes.len() > 5, "island à t={}", frac);
         }
-
         // Chaque widget se peint replié puis étendu sans panique.
         app.media = MediaState {
             title: "Titre".into(),
@@ -5390,7 +5675,6 @@ mod tests {
             now += Duration::from_millis(100);
         }
     }
-
     #[test]
     fn android_panel_open_close_animated_headless() {
         let ctx = test_ctx();
@@ -5408,14 +5692,12 @@ mod tests {
             .unwrap()
             .android_animation_duration_ms = 60.0;
         let mut app = PalisadesApp::for_test(cfg);
-
         // Ouverture : le tween démarre à 0 et le panneau se peint.
         app.open_android = Some(android_id.clone());
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty());
         assert!(app.android_anim.is_animating());
         assert_eq!(app.android_anim.value(), 0.0);
-
         // Après la durée : panneau ouvert, animation terminée.
         std::thread::sleep(Duration::from_millis(80));
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
@@ -5423,14 +5705,12 @@ mod tests {
         assert!(!app.android_anim.is_animating());
         assert!((app.android_anim.value() - 1.0).abs() < 0.001);
         assert_eq!(app.open_android, Some(android_id.clone()));
-
         // Fermeture : le panneau reste monté pendant le repli…
         app.android_closing = true;
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty());
         assert!(app.android_anim.is_animating());
         assert!(app.open_android.is_some());
-
         // … puis il est démonté une fois la fermeture finie.
         std::thread::sleep(Duration::from_millis(80));
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
@@ -5439,7 +5719,6 @@ mod tests {
         assert_eq!(app.open_android, None);
         assert!(!app.android_closing);
     }
-
     #[test]
     fn dashboard_pages_render_headless() {
         let ctx = test_ctx();
@@ -5461,7 +5740,6 @@ mod tests {
             let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
             assert!(!out.shapes.is_empty(), "page {:?} sans formes", page);
         }
-
         // Personnalisation : container puis chaque type de gadget.
         let mut app = PalisadesApp::for_test(rich_config());
         app.selected_container = Some(0);
@@ -5474,7 +5752,6 @@ mod tests {
             assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
         }
     }
-
     #[test]
     fn nowplaying_bar_renders_headless() {
         let ctx = test_ctx();
@@ -5492,4 +5769,168 @@ mod tests {
         let out = test_frame(&ctx, (580.0, 60.0), |ui| app.draw_nowplaying_bar(ui));
         assert!(!out.shapes.is_empty());
     }
-}
+
+    fn test_frame_events(
+        ctx: &egui::Context,
+        size: (f32, f32),
+        events: Vec<egui::Event>,
+        mut f: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(size.0, size.1))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| f(ui));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn ev_move(pos: Pos2) -> egui::Event {
+        egui::Event::PointerMoved(pos)
+    }
+
+    fn ev_btn(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn click_overlay(ctx: &egui::Context, app: &mut PalisadesApp, size: (f32, f32), pos: Pos2) {
+        // Les widgets des Areas egui demandent deux frames de chauffe avant le hit-test.
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos), ev_btn(pos, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(ctx, size, vec![ev_btn(pos, false)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+    }
+
+    #[test]
+    fn container_loupe_chevron_clickable_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 320.0;
+            c.height = 180.0;
+            c.is_expanded = true;
+            c.auto_hide = false;
+            c.is_curtain_mode = false;
+            c.show_title = true;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let id = app.config.containers[0].id.clone();
+        // Header widgets: frame = (x+7, y+7), items : espace 2, menu 34, loupe 30, titre 30...
+        let search_pos = Pos2::new(100.0 + 7.0 + 2.0 + 34.0 + 15.0, 100.0 + 7.0 + 15.0);
+        click_overlay(&ctx, &mut app, size, search_pos);
+        assert!(app.search_open.contains(&id), "clic loupe ouvre la recherche");
+        // Frame de stabilisation : le champ prend le focus.
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![egui::Event::Text("alpha".into())], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert_eq!(app.config.containers[0].filter_pattern, "alpha");
+        assert!(app.config.containers[0].filter_enabled);
+        // Échap ferme et vide le filtre.
+        let _ = test_frame_events(
+            &ctx,
+            size,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            |ui| app.overlay_frame(ui.ctx()),
+        );
+        assert!(!app.search_open.contains(&id));
+        assert!(app.config.containers[0].filter_pattern.is_empty());
+        assert!(!app.config.containers[0].filter_enabled);
+        // Chevron : replie + AutoHide, puis 2e clic rouvre et désactive AutoHide.
+        let fw: f32 = 320.0 - 14.0;
+        let title_w = (fw - 134.0f32).max(50.0);
+        let chev_pos = Pos2::new(
+            100.0 + 7.0 + 2.0 + 34.0 + 30.0 + title_w + 17.0,
+            100.0 + 7.0 + 15.0,
+        );
+        click_overlay(&ctx, &mut app, size, chev_pos);
+        assert!(app.config.containers[0].auto_hide, "chevron replie");
+        assert!(!app.config.containers[0].is_expanded);
+        click_overlay(&ctx, &mut app, size, chev_pos);
+        assert!(!app.config.containers[0].auto_hide, "2e clic rouvre");
+        assert!(app.config.containers[0].is_expanded);
+    }
+
+    #[test]
+    fn curtain_panel_drags_along_edge_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 150.0;
+            c.width = 320.0;
+            c.height = 200.0;
+            c.is_curtain_mode = true;
+            c.is_curtain_pinned = true;
+            c.curtain_direction = "LeftToRight".into();
+            c.is_expanded = true;
+            c.auto_hide = false;
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let id = app.config.containers[0].id.clone();
+        app.open_curtains.insert(id);
+        let (rx, ry, _rw, _rh) = overlay::container_rect(&app.config.containers[0], true, size.0, size.1);
+        let start = Pos2::new(rx + 7.0 + 80.0, ry + 7.0 + 15.0);
+        let end = Pos2::new(start.x, start.y + 40.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(
+            (app.config.containers[0].y - 190.0).abs() < 3.0,
+            "curtain déplacé le long de son bord : y={}",
+            app.config.containers[0].y
+        );
+    }
+
+    #[test]
+    fn widget_close_and_rename_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut g = GadgetInstance::new(GadgetKind::Clock, "Clock", 100.0, 100.0);
+        g.width = 260.0;
+        g.height = 110.0;
+        cfg.gadgets.push(g);
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        // Rendu initial (2 frames pour les textures/polices).
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
+        // Bouton ✕ : 20x20, marge droite 6, en haut du header 28 px.
+        let close_pos = Pos2::new(100.0 + 260.0 - 6.0 - 10.0, 100.0 + 4.0 + 10.0);
+        click_overlay(&ctx, &mut app, size, close_pos);
+        assert!(app.config.gadgets.is_empty(), "clic ✕ supprime le widget");
+    }}

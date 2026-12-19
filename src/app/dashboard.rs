@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 use egui::{Color32, CornerRadius, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 const GUI_BG: Color32 = Color32::from_rgb(0x11, 0x16, 0x1B);
@@ -286,6 +286,17 @@ fn arctic_switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     }
 }
 
+/// Interrupteur compact 36x20 (sans libellé) pour les cartes plugin.
+fn arctic_toggle(p: &egui::Painter, sw: Rect, value: bool, hovered: bool) {
+    let border = if hovered || value { ACCENT } else { GUI_BORDER };
+    let bg = if value { ACCENT } else { Color32::from_rgb(0x1E, 0x29, 0x3B) };
+    p.rect_filled(sw, CornerRadius::same(10), bg);
+    p.rect_stroke(sw, CornerRadius::same(10), Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    let cx = if value { sw.right() - 9.0 } else { sw.left() + 9.0 };
+    let thumb_color = if value { Color32::from_rgb(0x11, 0x16, 0x1B) } else { GUI_TEXT };
+    p.circle_filled(Pos2::new(cx, sw.center().y), 7.0, thumb_color);
+}
+
 /// Slider du thème Arctic : piste 4 px couleur bordure, pouce 12x20 accent.
 fn arctic_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, label: &str) -> bool {
     ui.horizontal(|ui| {
@@ -567,42 +578,9 @@ impl PalisadesApp {
             self.quit_requested = true;
         }
 
-        let has_selection = self.dash_page != DashPage::Dashboard
-            && (self.selected_container.map(|i| i < self.config.containers.len()).unwrap_or(false)
-                || self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false));
-        if has_selection {
-            // Panneau latéral : marges 12/20/16 comme une carte du contenu,
-            // largeur fixe bornée pour que les sliders/valeurs ne débordent plus.
-            egui::Panel::right("dash_custom")
-                .exact_size(320.0)
-                .frame(
-                    Frame::new()
-                        .fill(GUI_BG)
-                        .inner_margin(egui::Margin { left: 12, right: 20, top: 16, bottom: 16 }),
-                )
-                .show(ui, |ui| {
-                    let outer_w = ui.available_width();
-                    Frame::new()
-                        .fill(GUI_CARD)
-                        .stroke(Stroke::new(1.0, GUI_BORDER))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            let content_w = (outer_w - 32.0).max(120.0);
-                            ui.set_width(content_w);
-                            ui.set_max_width(content_w);
-                            egui::ScrollArea::vertical()
-                                .id_salt("dash_custom_scroll")
-                                .max_width(content_w)
-                                .show(ui, |ui| {
-                                    ui.set_width(content_w);
-                                    ui.set_max_width(content_w);
-                                    self.draw_customization(ui);
-                                });
-                        });
-                });
-        }
-
+        // Le panneau latéral de personnalisation n'existe que sur la page
+        // Dashboard (colonne droite de 340 px du XAML .NET) ; les autres pages
+        // disposent de toute la largeur (Themes/Plugins ont leur propre colonne).
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
@@ -868,10 +846,11 @@ impl PalisadesApp {
 
     fn page_dashboard(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>, remove_g: &std::cell::Cell<Option<usize>>) {
         let gap = 16.0;
-        let right_w = 340.0;
         let total_w = ui.available_width();
-        let left_w = (total_w - right_w - gap).max(280.0);
-        ui.horizontal_top(|ui| {
+        let narrow = total_w < 860.0;
+        let right_w = if narrow { total_w } else { 340.0f32.min((total_w * 0.36).max(280.0)) };
+        let left_w = if narrow { total_w } else { (total_w - right_w - gap - 20.0).max(260.0) };
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             // -------- Colonne gauche : containers + widgets actifs --------
             ui.allocate_ui_with_layout(
@@ -969,12 +948,13 @@ impl PalisadesApp {
                     } else {
                         // Cartes XAML : Border Margin=10 Width=HalfWidth (floor(w/2)-22),
                         // CornerRadius=12, Padding=14, fond PreviewBackgroundBrush (body/gradient),
-                        // bord = HeaderColor à 50%, survol = accent.
-                        let card_w = ((left_w / 2.0).floor() - 22.0).max(140.0);
+                        // bord = HeaderColor à 50%, survol = accent. 1 colonne si étroit.
+                        let cols = if left_w >= 360.0 { 2usize } else { 1usize };
+                        let card_w = ((left_w / cols as f32).floor() - 22.0).max(110.0);
                         let card_h = 212.0f32;
                         let mut row_start = 0usize;
                         while row_start < self.config.containers.len() {
-                            let row_end = (row_start + 2).min(self.config.containers.len());
+                            let row_end = (row_start + cols).min(self.config.containers.len());
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                                 for i in row_start..row_end {
@@ -1191,9 +1171,12 @@ impl PalisadesApp {
                         .stroke(Stroke::new(1.0, GUI_BORDER))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(16))
-                        .outer_margin(egui::Margin { left: 16, right: 0, top: 0, bottom: 0 })
+                        .outer_margin(egui::Margin { left: if narrow { 0 } else { 16 }, right: 0, top: 0, bottom: 0 })
                         .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(right_w - 48.0, panel_h - 32.0));
+                            let inner_w = (right_w - if narrow { 32.0 } else { 48.0 }).max(120.0);
+                            ui.set_width(inner_w);
+                            ui.set_max_width(inner_w);
+                            ui.set_min_size(Vec2::new(inner_w, panel_h - 32.0));
                             let widget_sel = self.selected_container.is_none()
                                 && self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false);
                             if widget_sel {
@@ -1231,7 +1214,7 @@ impl PalisadesApp {
         let sel_idx = self.selected_container.filter(|i| *i < self.config.containers.len());
         arctic_card(ui, |ui| {
             card_title(ui, "Container Properties");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Select Container");
                 let combo_w = (ui.available_width() - 8.0).clamp(120.0, 260.0);
                 let cur_name = sel_idx.map(|i| self.config.containers[i].name.clone()).unwrap_or_default();
@@ -1248,7 +1231,7 @@ impl PalisadesApp {
                     });
             });
             if let Some(i) = sel_idx {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Container Name");
                     let edit_w = (ui.available_width() - 8.0).clamp(120.0, 260.0);
                     let mut nm = self.config.containers[i].name.clone();
@@ -1290,7 +1273,7 @@ impl PalisadesApp {
         // -------- Ajout de raccourci (chemin) --------
         arctic_card(ui, |ui| {
             card_title(ui, "Shortcuts");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Shortcut / folder path:");
                 // Largeur adaptée pour que le bouton "+ Add" et la marge droite
                 // de la carte restent toujours visibles (pas de débordement).
@@ -1362,21 +1345,21 @@ impl PalisadesApp {
                             ui.add_space(6.0);
                             section_label(ui, "Edit Button Properties");
                             let it = &mut self.config.containers[i].shortcuts[k];
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("Button Name");
-                                changed |= arctic_text_edit(ui, &mut it.name, 220.0, "");
+                                changed |= arctic_text_edit(ui, &mut it.name, (ui.available_width() - 8.0).clamp(100.0, 220.0), "");
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("Target / URL");
-                                changed |= arctic_text_edit(ui, &mut it.target_path, 260.0, "C:\\... or https://...");
+                                changed |= arctic_text_edit(ui, &mut it.target_path, (ui.available_width() - 8.0).clamp(100.0, 260.0), "C:\\... or https://...");
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("Arguments");
-                                changed |= arctic_text_edit(ui, &mut it.arguments, 220.0, "(optional)");
+                                changed |= arctic_text_edit(ui, &mut it.arguments, (ui.available_width() - 8.0).clamp(100.0, 220.0), "(optional)");
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("Global Hotkey");
-                                changed |= arctic_text_edit(ui, &mut it.hotkey, 160.0, "Ctrl+Alt+K");
+                                changed |= arctic_text_edit(ui, &mut it.hotkey, (ui.available_width() - 8.0).clamp(100.0, 160.0), "Ctrl+Alt+K");
                             });
                             ui.label("SVG Vector Content (XML code)");
                             let mut svg = it.svg_content.clone().unwrap_or_default();
@@ -1423,7 +1406,7 @@ impl PalisadesApp {
                     section_label(ui, "Android Folder Appearance");
                     field_label(ui, "Panel background color");
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Custom");
                         changed |= arctic_text_edit(ui, &mut c.android_panel_background_color, 110.0, "#F21E3A5F");
                     });
@@ -1434,7 +1417,7 @@ impl PalisadesApp {
                     changed |= arctic_slider(ui, &mut c.android_tile_corner_radius, 0.0, 40.0, "Tile corner radius");
                     changed |= arctic_slider(ui, &mut c.android_animation_duration_ms, 50.0, 800.0, "Animation duration (ms)");
                     field_label(ui, "Backdrop");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Backdrop color");
                         changed |= arctic_text_edit(ui, &mut c.android_backdrop_color, 110.0, "#CC000000");
                     });
@@ -1450,7 +1433,7 @@ impl PalisadesApp {
                 changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 3000.0, "Hide delay (ms)");
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Direction");
                     egui::ComboBox::from_id_salt("cont_curtain_dir")
                         .selected_text(c.curtain_direction.clone())
@@ -1479,7 +1462,7 @@ impl PalisadesApp {
                 card_title(ui, "Containers");
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("View mode");
                     egui::ComboBox::from_id_salt("cont_view_mode")
                         .selected_text(if c.view_mode.is_empty() { "Icons".to_string() } else { c.view_mode.clone() })
@@ -1507,7 +1490,7 @@ impl PalisadesApp {
                         }
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Import matching").clicked() {
                         if crate::core::autosort::collect_into_container(&mut self.config, i) > 0 {
                             changed = true;
@@ -1574,7 +1557,7 @@ impl PalisadesApp {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.filter_enabled, "Enable filter");
                 changed |= arctic_switch(ui, &mut c.is_svg_button_container, "SVG Button Container");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Type (filter)");
                     egui::ComboBox::from_id_salt("cont_filter_type")
                         .selected_text(c.filter_type.clone())
@@ -1584,20 +1567,20 @@ impl PalisadesApp {
                             }
                         });
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Pattern (filter)");
-                    changed |= arctic_text_edit(ui, &mut c.filter_pattern, 240.0, "Filter pattern");
+                    changed |= arctic_text_edit(ui, &mut c.filter_pattern, (ui.available_width() - 8.0).clamp(100.0, 240.0), "Filter pattern");
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Title Font Family");
-                    changed |= arctic_text_edit(ui, &mut c.title_font_family, 160.0, "Segoe UI");
+                    changed |= arctic_text_edit(ui, &mut c.title_font_family, (ui.available_width() - 8.0).clamp(100.0, 160.0), "Segoe UI");
                 });
             });
 
             // -------- Folder Portal --------
             arctic_card(ui, |ui| {
                 card_title(ui, "Folder Portal");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Path:");
                     let edit_w = (ui.available_width() - 8.0).clamp(120.0, 320.0);
                     let c = &mut self.config.containers[i];
@@ -1611,8 +1594,8 @@ impl PalisadesApp {
                 card_title(ui, "Private Box");
                 if self.config.containers[i].password_hash.is_empty() {
                     ui.label("Set a password");
-                    arctic_text_edit(ui, &mut self.lock_new_pw, 220.0, "New Password");
-                    arctic_text_edit(ui, &mut self.lock_confirm_pw, 220.0, "Confirm Password");
+                    arctic_text_edit(ui, &mut self.lock_new_pw, (ui.available_width() - 8.0).clamp(120.0, 220.0), "New Password");
+                    arctic_text_edit(ui, &mut self.lock_confirm_pw, (ui.available_width() - 8.0).clamp(120.0, 220.0), "Confirm Password");
                     if ui.button("Set Password").clicked() {
                         if !self.lock_new_pw.is_empty() && self.lock_new_pw == self.lock_confirm_pw {
                             let c = &mut self.config.containers[i];
@@ -1630,7 +1613,7 @@ impl PalisadesApp {
                     }
                 } else {
                     ui.label("Password active (shortcuts are encrypted).");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button("Lock now").clicked() {
                             let id = self.config.containers[i].id.clone();
                             self.unlocked.remove(&id);
@@ -1661,7 +1644,7 @@ impl PalisadesApp {
                 let c = self.config.containers[i].clone();
                 ui.label(format!("X: {:.1}   Y: {:.1}   Width: {:.1}   Height: {:.1}", c.x, c.y, c.width, c.height));
                 ui.label(format!("Curtain: {} ({:?})", c.is_curtain_mode, c.curtain_direction));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Recenter").clicked() {
                         let (sw, sh) = crate::platform::dwm::screen_size();
                         self.config.containers[i].x = ((sw as f32 - c.width) * 0.5).max(0.0);
@@ -1683,10 +1666,10 @@ impl PalisadesApp {
         arctic_card(ui, |ui| {
             card_title(ui, "Default Options");
             ui.label("These settings apply to new containers.");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Default name");
                 let mut nm = self.config.defaults.name.clone();
-                if arctic_text_edit(ui, &mut nm, 240.0, "") {
+                if arctic_text_edit(ui, &mut nm, (ui.available_width() - 8.0).clamp(120.0, 240.0), "") {
                     self.config.defaults.name = nm;
                     changed = true;
                 }
@@ -1699,7 +1682,7 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut d.active_opacity, 0.0, 100.0, "Opacity (active)");
             changed |= arctic_slider(ui, &mut d.opacity, 0.0, 100.0, "Opacity");
             changed |= arctic_slider(ui, &mut d.body_opacity, 0.0, 100.0, "Body Opacity");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("View mode");
                 egui::ComboBox::from_id_salt("def_view_mode")
                     .selected_text(if d.view_mode.is_empty() { "Icons".to_string() } else { d.view_mode.clone() })
@@ -1717,12 +1700,12 @@ impl PalisadesApp {
             card_title(ui, "Header");
             let d = &mut self.config.defaults;
             changed |= arctic_switch(ui, &mut d.show_title, "Show title");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Font");
-                changed |= arctic_text_edit(ui, &mut d.title_font_family, 140.0, "Segoe UI");
+                changed |= arctic_text_edit(ui, &mut d.title_font_family, (ui.available_width() - 8.0).clamp(100.0, 140.0), "Segoe UI");
             });
             changed |= arctic_slider(ui, &mut d.title_font_size, 9.0, 20.0, "Title font size");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Alignment");
                 if d.title_alignment.is_empty() {
                     d.title_alignment = "Center".to_string();
@@ -1805,7 +1788,7 @@ impl PalisadesApp {
         let mut changed = false;
         arctic_card(ui, |ui| {
             card_title(ui, "Global Theme");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Theme");
                 self.theme_combo(ui);
             });
@@ -1815,15 +1798,15 @@ impl PalisadesApp {
             card_title(ui, "Widgets");
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
             changed |= arctic_switch(ui, &mut self.config.settings.now_playing_bar, "Pin Now Playing bar to taskbar");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Football league (ESPN slug):");
-                changed |= arctic_text_edit(ui, &mut self.config.settings.football_league, 90.0, "eng.1");
+                changed |= arctic_text_edit(ui, &mut self.config.settings.football_league, (ui.available_width() - 8.0).clamp(60.0, 90.0), "eng.1");
             });
             ui.label("Detailed island settings are on the Dynamic Island page.");
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Now Playing");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Layout");
                 let cur_l = self.config.settings.nowplaying_layout.clone();
                 egui::ComboBox::from_id_salt("np_layout_combo")
@@ -1857,7 +1840,7 @@ impl PalisadesApp {
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Football");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Card style");
                 let cur = self.config.settings.football_card_style.clone();
                 egui::ComboBox::from_id_salt("fb_style_combo")
@@ -1878,7 +1861,7 @@ impl PalisadesApp {
                 changed = true;
             }
             let mut leagues = self.config.settings.football_favorite_leagues.join(", ");
-            if arctic_text_edit(ui, &mut leagues, 240.0, "eng.1, fra.1 (empty = all)") {
+            if arctic_text_edit(ui, &mut leagues, (ui.available_width() - 8.0).clamp(110.0, 240.0), "eng.1, fra.1 (empty = all)") {
                 self.config.settings.football_favorite_leagues = leagues
                     .split(',')
                     .map(|s| s.trim().to_string())
@@ -1900,9 +1883,9 @@ impl PalisadesApp {
         let mut restore: Option<usize> = None;
         let mut new_rename: Option<(usize, String)> = None;
         arctic_card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Snapshots").size(16.0).strong().color(ACCENT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                {
                     if ui.button("+ Capture Snapshot").clicked() {
                         let (y, mo, d, h, mi, s, _) = clock::now_parts();
                         let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
@@ -1930,11 +1913,12 @@ impl PalisadesApp {
                     if ui.button("Clear all").clicked() {
                         clear_all = true;
                     }
-                });
+                }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Snapshot name");
-                arctic_text_edit(ui, &mut self.snap_name, 220.0, "Optional name");
+                let w = (ui.available_width() - 8.0).clamp(100.0, 220.0);
+                arctic_text_edit(ui, &mut self.snap_name, w, "Optional name");
             });
             ui.add_space(4.0);
             let n = self.config.snapshots.len();
@@ -1947,10 +1931,10 @@ impl PalisadesApp {
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(egui::RichText::new(&s.name).size(13.0).strong().color(GUI_TEXT));
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(egui::RichText::new(&s.created_at).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
                                     let kind = if s.kind.is_empty() { "Manual" } else { s.kind.as_str() };
                                     ui.label(egui::RichText::new(kind).size(10.0).color(ACCENT));
@@ -1960,20 +1944,20 @@ impl PalisadesApp {
                                 });
                                 ui.label(format!("{} containers, {} widgets", s.containers.len(), s.gadgets.len()));
                             });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let del = egui::Button::new(egui::RichText::new("✕").size(10.0).color(Color32::from_rgb(0xFC, 0xA5, 0xA5)))
-                                    .fill(Color32::from_rgb(0x2C, 0x1A, 0x1A))
-                                    .min_size(Vec2::new(26.0, 26.0));
-                                if ui.add(del).on_hover_text("Delete").clicked() {
-                                    remove_s.set(Some(i));
+                            ui.horizontal(|ui| {
+                                let res = egui::Button::new("↩").min_size(Vec2::new(26.0, 26.0));
+                                if ui.add(res).on_hover_text("Restore").clicked() {
+                                    restore = Some(i);
                                 }
                                 let ren = egui::Button::new("✎").min_size(Vec2::new(26.0, 26.0));
                                 if ui.add(ren).on_hover_text("Rename").clicked() {
                                     new_rename = Some((i, s.name.clone()));
                                 }
-                                let res = egui::Button::new("↩").min_size(Vec2::new(26.0, 26.0));
-                                if ui.add(res).on_hover_text("Restore").clicked() {
-                                    restore = Some(i);
+                                let del = egui::Button::new(egui::RichText::new("✕").size(10.0).color(Color32::from_rgb(0xFC, 0xA5, 0xA5)))
+                                    .fill(Color32::from_rgb(0x2C, 0x1A, 0x1A))
+                                    .min_size(Vec2::new(26.0, 26.0));
+                                if ui.add(del).on_hover_text("Delete").clicked() {
+                                    remove_s.set(Some(i));
                                 }
                             });
                         });
@@ -1981,7 +1965,7 @@ impl PalisadesApp {
                 if let Some((ri, mut buf)) = self.snap_rename.clone() {
                     if ri == i {
                         ui.horizontal(|ui| {
-                            arctic_text_edit(ui, &mut buf, 200.0, "Snapshot name");
+                            arctic_text_edit(ui, &mut buf, (ui.available_width() - 140.0).clamp(80.0, 200.0), "Snapshot name");
                             if ui.button("OK").clicked() {
                                 self.config.snapshots[i].name = buf.clone();
                                 self.snap_rename = None;
@@ -2028,219 +2012,489 @@ impl PalisadesApp {
         ui.add_space(8.0);
         let mut changed = false;
         let presets = theme::presets();
-        let current_theme = self.config.settings.theme_name.clone();
-        let cur = theme::by_name(&current_theme);
-        arctic_card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Themes Manager").size(16.0).strong().color(ACCENT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Apply").clicked() {
-                        self.config.settings.theme_name = current_theme.clone();
-                        changed = true;
-                    }
-                });
-            });
-            ui.label("Select a theme below to apply it.");
-            ui.add_space(4.0);
-            // Liste verticale des thèmes (gauche) + aperçu (droite).
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(190.0);
-                    for t in &presets {
-                        let selected = t.name == cur.name;
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(180.0, 30.0), Sense::click());
-                        let p = ui.painter().clone();
-                        if selected {
-                            p.rect_filled(rect, CornerRadius::ZERO, GUI_BORDER);
-                        }
-                        p.text(
-                            Pos2::new(rect.left() + 10.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            t.name,
-                            egui::FontId::proportional(13.0),
-                            if selected { ACCENT } else { GUI_TEXT },
-                        );
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if resp.clicked() {
-                            self.config.settings.theme_name = t.name.to_string();
-                            changed = true;
-                        }
-                    }
-                });
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Shortcuts Preview").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                    ui.add_space(4.0);
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(300.0, 150.0), Sense::hover());
-                    let p = ui.painter().clone();
-                    p.rect_filled(rect, CornerRadius::same(12), theme::parse_color(cur.body, 1.0));
-                    p.rect_filled(
-                        Rect::from_min_size(rect.left_top(), Vec2::new(300.0, 30.0)),
-                        CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 },
-                        theme::parse_color(cur.header, 1.0),
-                    );
-                    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, theme::parse_color(cur.border, 1.0)), egui::StrokeKind::Inside);
-                    p.text(
-                        Pos2::new(rect.center().x, rect.top() + 15.0),
-                        egui::Align2::CENTER_CENTER,
-                        "Minecraft Castle",
-                        egui::FontId::proportional(12.0),
-                        theme::parse_color(cur.title, 1.0),
-                    );
-                    for (k, glyph) in ["⛏", "⚔", "📦"].iter().enumerate() {
-                        let br = Rect::from_min_size(Pos2::new(rect.left() + 20.0 + k as f32 * 46.0, rect.top() + 48.0), Vec2::new(42.0, 42.0));
-                        p.rect_filled(br, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
-                        p.rect_stroke(br, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x15)), egui::StrokeKind::Inside);
-                        p.text(br.center(), egui::Align2::CENTER_CENTER, *glyph, egui::FontId::proportional(18.0), Color32::WHITE);
-                    }
-                    p.text(
-                        Pos2::new(rect.left() + 20.0, rect.bottom() - 16.0),
-                        egui::Align2::LEFT_CENTER,
-                        "Palisades",
-                        egui::FontId::proportional(11.0),
-                        theme::parse_color(cur.labels, 1.0),
-                    );
-                });
-            });
-        });
+        let cur_theme_name = if self.config.settings.theme_name.is_empty() {
+            "Dark".to_string()
+        } else {
+            self.config.settings.theme_name.clone()
+        };
+        let cur = theme::by_name(&cur_theme_name);
         let customs = theme::custom_themes();
         arctic_card(ui, |ui| {
-            card_title(ui, "XAML Themes (Themes folder)");
-            ui.label("Custom themes found in %APPDATA%\\Palisades\\Themes and <exe dir>\\Themes. Click a theme to apply it to all containers.");
-            if customs.is_empty() {
-                ui.label(egui::RichText::new("No .xaml theme files found.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-            }
-            for t in customs {
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
-                let p = ui.painter().clone();
-                p.rect_filled(rect, CornerRadius::same(4), GUI_BG);
-                let sw_cols = [
-                    theme::parse_color(&t.header, 1.0),
-                    theme::parse_color(&t.body, 1.0),
-                    theme::parse_color(&t.title, 1.0),
-                ];
-                for (k, col) in sw_cols.iter().enumerate() {
-                    let sw = Rect::from_min_size(
-                        Pos2::new(rect.left() + 8.0 + k as f32 * 18.0, rect.center().y - 7.0),
-                        Vec2::new(14.0, 14.0),
-                    );
-                    p.rect_filled(sw, CornerRadius::same(2), *col);
-                    p.rect_stroke(sw, CornerRadius::same(2), Stroke::new(1.0, GUI_BORDER), egui::StrokeKind::Inside);
+            let inner_w = ui.available_width();
+            // En-tête : titre 16 SemiBold accent + Open Themes Folder.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Themes Manager").font(semibold(16.0)).color(ACCENT));
+                if ui.button("Open Themes Folder").clicked() {
+                    let dir = theme::themes_dir();
+                    shell::launch(&dir.to_string_lossy());
                 }
-                p.text(
-                    Pos2::new(rect.left() + 68.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &t.name,
-                    FontId::proportional(13.0),
-                    GUI_TEXT,
-                );
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    for c in self.config.containers.iter_mut() {
-                        c.header_color = t.header.clone();
-                        c.body_color = t.body.clone();
-                        c.title_color = t.title.clone();
-                        c.labels_color = t.labels.clone();
-                        c.corner_radius = t.corner;
-                    }
-                    changed = true;
-                }
-                let del = egui::Button::new(egui::RichText::new("✕").size(10.0).color(Color32::from_rgb(0xFC, 0xA5, 0xA5)))
-                    .fill(Color32::from_rgb(0x2C, 0x1A, 0x1A))
-                    .min_size(Vec2::new(24.0, 24.0));
-                if ui.add(del).on_hover_text("Delete theme file").clicked() {
-                    match theme::delete_custom_theme(&t.name) {
-                        Ok(()) => { self.theme_status = format!("Deleted theme '{}'", t.name); changed = true; }
-                        Err(e) => self.theme_status = format!("Delete failed: {}", e),
-                    }
-                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Create custom themes by adding XAML files to the Themes folder. Select a theme below to apply it.")
+                    .size(12.0)
+                    .color(GUI_TEXT),
+            );
+            ui.add_space(14.0);
+            // Grille 2*/3* (liste à gauche, aperçu + actions à droite) ; empilée si étroit.
+            let stacked = inner_w < 640.0;
+            if stacked {
+                self.themes_list_ui(ui, inner_w, &presets, &customs, &cur_theme_name, &mut changed);
+                ui.add_space(12.0);
+                self.themes_preview_ui(ui, inner_w, &cur, &mut changed);
+            } else {
+                let left_w = ((inner_w - 16.0) * 0.4).max(190.0);
+                let right_w = (inner_w - 16.0 - left_w).max(200.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(left_w);
+                        ui.set_max_width(left_w);
+                        self.themes_list_ui(ui, left_w, &presets, &customs, &cur_theme_name, &mut changed);
+                    });
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(right_w);
+                        ui.set_max_width(right_w);
+                        self.themes_preview_ui(ui, right_w, &cur, &mut changed);
+                    });
+                });
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Style & Theme Customization");
-            if ui.button("Apply to All Containers").clicked() {
-                for c in self.config.containers.iter_mut() {
-                    c.header_color = cur.header.to_string();
-                    c.body_color = cur.body.to_string();
-                    c.title_color = cur.title.to_string();
-                    c.labels_color = cur.labels.to_string();
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Colonne gauche Themes Manager : Liste de thèmes (cartes radius 6, hauteur 34,
+    /// MinWidth 200, ✕ #FCA5A5 24x24 pour les thèmes XAML personnalisés).
+    fn themes_list_ui(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        presets: &[theme::Theme],
+        customs: &[theme::XamlTheme],
+        cur_theme_name: &str,
+        changed: &mut bool,
+    ) {
+        let mut del_custom: Option<String> = None;
+        let mut apply_all_custom: Option<theme::XamlTheme> = None;
+        let entries: Vec<(String, bool, Option<theme::XamlTheme>)> = customs
+            .iter()
+            .map(|t| (t.name.clone(), true, Some(t.clone())))
+            .chain(presets.iter().map(|t| (t.name.to_string(), false, None)))
+            .collect();
+        for (name, is_custom, custom) in entries {
+            let selected = name == cur_theme_name;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::click());
+            let card = Rect::from_min_max(
+                Pos2::new(rect.left(), rect.top() + 4.0),
+                Pos2::new(rect.right(), rect.bottom() - 4.0),
+            );
+            let p = ui.painter().clone();
+            let bg = if selected { Color32::from_rgb(0x1C, 0x26, 0x33) } else { GUI_CARD };
+            p.rect_filled(card, CornerRadius::same(6), bg);
+            p.rect_stroke(
+                card,
+                CornerRadius::same(6),
+                Stroke::new(1.0, if selected || resp.hovered() { ACCENT } else { GUI_BORDER }),
+                egui::StrokeKind::Inside,
+            );
+            if is_custom {
+                if let Some(t) = &custom {
+                    // Mini pastilles de couleurs du thème XAML.
+                    let cols = [
+                        theme::parse_color(&t.header, 1.0),
+                        theme::parse_color(&t.body, 1.0),
+                        theme::parse_color(&t.title, 1.0),
+                    ];
+                    for (k, col) in cols.iter().enumerate() {
+                        let sw = Rect::from_min_size(
+                            Pos2::new(card.left() + 10.0 + k as f32 * 12.0, card.center().y - 5.0),
+                            Vec2::new(9.0, 10.0),
+                        );
+                        p.rect_filled(sw, CornerRadius::same(2), *col);
+                    }
                 }
-                changed = true;
             }
-            ui.label("Apply to Specific Container:");
-            ui.horizontal(|ui| {
-                let mut sel: Option<usize> = None;
-                let label = sel.map(|i: usize| self.config.containers[i].name.clone()).unwrap_or_else(|| "Select container".to_string());
-                egui::ComboBox::from_id_salt("theme_apply_specific")
-                    .width(220.0)
-                    .selected_text(label)
-                    .show_ui(ui, |ui| {
-                        for i in 0..self.config.containers.len() {
-                            let nm = self.config.containers[i].name.clone();
-                            if ui.selectable_label(false, nm).clicked() {
-                                sel = Some(i);
-                            }
+            let text_x = if is_custom { card.left() + 50.0 } else { card.left() + 12.0 };
+            p.text(
+                Pos2::new(text_x, card.center().y),
+                egui::Align2::LEFT_CENTER,
+                truncate_name(&name, if is_custom { 22 } else { 28 }),
+                egui::FontId::proportional(13.0),
+                if selected { ACCENT } else { GUI_TEXT },
+            );
+            let mut x_hit = false;
+            if is_custom {
+                let xr = Rect::from_center_size(Pos2::new(card.right() - 18.0, card.center().y), Vec2::new(24.0, 24.0));
+                let x_hover = resp.hover_pos().map(|hp| xr.contains(hp)).unwrap_or(false);
+                p.text(
+                    xr.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "✕",
+                    egui::FontId::proportional(10.0),
+                    if x_hover { Color32::WHITE } else { Color32::from_rgb(0xFC, 0xA5, 0xA5) },
+                );
+                x_hit = x_hover;
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                if let Some(pp) = resp.interact_pointer_pos() {
+                    if x_hit && pp.x >= card.right() - 32.0 {
+                        del_custom = Some(name.clone());
+                        continue;
+                    }
+                }
+                self.config.settings.theme_name = name.clone();
+                if let Some(t) = &custom {
+                    apply_all_custom = Some(t.clone());
+                }
+                *changed = true;
+            }
+        }
+        if let Some(t) = apply_all_custom {
+            for c in self.config.containers.iter_mut() {
+                c.header_color = t.header.clone();
+                c.body_color = t.body.clone();
+                c.title_color = t.title.clone();
+                c.labels_color = t.labels.clone();
+                c.corner_radius = t.corner;
+            }
+        }
+        if let Some(name) = del_custom {
+            match theme::delete_custom_theme(&name) {
+                Ok(()) => {
+                    self.theme_status = format!("Deleted theme '{}'", name);
+                    *changed = true;
+                }
+                Err(e) => self.theme_status = format!("Delete failed: {}", e),
+            }
+        }
+        if customs.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new("No .xaml theme files found in the Themes folder.")
+                    .size(11.0)
+                    .color(SMALL),
+            );
+        }
+        if !self.theme_status.is_empty() {
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(&self.theme_status).size(11.0).color(ACCENT));
+        }
+    }
+
+    /// Colonne droite Themes Manager : Sync + aperçu 260x170 ("Minecraft Castle",
+    /// "Shortcuts Preview", 3 cases 42x42), Style & Theme Customization, Apply to
+    /// All Containers, Apply to Specific Container, Create theme from container.
+    fn themes_preview_ui(&mut self, ui: &mut Ui, width: f32, cur: &theme::Theme, changed: &mut bool) {
+        ui.label(egui::RichText::new("Sync").font(semibold(14.0)).color(ACCENT));
+        ui.add_space(8.0);
+        let pw = 260.0f32.min(width.max(120.0));
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(pw, 170.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.rect_filled(rect, CornerRadius::same(12), theme::parse_color(cur.body, 1.0));
+        let head = Rect::from_min_size(rect.left_top(), Vec2::new(pw, 32.0));
+        p.rect_filled(head, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, theme::parse_color(cur.header, 1.0));
+        p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, theme::parse_color(cur.border, 1.0)), egui::StrokeKind::Inside);
+        p.text(
+            Pos2::new(rect.left() + 10.0, head.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Minecraft Castle",
+            FontId::new(12.0, semibold_family()),
+            theme::parse_color(cur.title, 1.0),
+        );
+        p.text(
+            Pos2::new(rect.left() + 12.0, rect.top() + 32.0 + 12.0),
+            egui::Align2::LEFT_TOP,
+            "Shortcuts Preview",
+            FontId::new(11.0, semibold_family()),
+            theme::parse_color(cur.labels, 1.0),
+        );
+        for (k, glyph) in ["⛏", "⚔", "📦"].iter().enumerate() {
+            let br = Rect::from_min_size(
+                Pos2::new(rect.left() + 14.0 + k as f32 * 46.0, rect.top() + 32.0 + 12.0 + 20.0),
+                Vec2::new(42.0, 42.0),
+            );
+            p.rect_filled(br, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
+            p.rect_stroke(br, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x15)), egui::StrokeKind::Inside);
+            p.text(br.center(), egui::Align2::CENTER_CENTER, *glyph, FontId::proportional(18.0), Color32::WHITE);
+        }
+        ui.add_space(16.0);
+        ui.label(egui::RichText::new("Style & Theme Customization").font(semibold(14.0)).color(ACCENT));
+        ui.add_space(8.0);
+        let btn_w = 260.0f32.min(width.max(120.0));
+        let apply_btn = egui::Button::new(egui::RichText::new("Apply to All Containers").color(ACCENT))
+            .fill(GUI_CARD)
+            .stroke(Stroke::new(1.0, GUI_BORDER))
+            .min_size(Vec2::new(btn_w, 30.0));
+        if ui.add(apply_btn).clicked() {
+            for c in self.config.containers.iter_mut() {
+                c.header_color = cur.header.to_string();
+                c.body_color = cur.body.to_string();
+                c.title_color = cur.title.to_string();
+                c.labels_color = cur.labels.to_string();
+            }
+            *changed = true;
+        }
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("Apply to Specific Container:").size(11.0).color(GUI_TEXT));
+        ui.add_space(2.0);
+        if let Some(i) = self.theme_apply_idx {
+            if i >= self.config.containers.len() {
+                self.theme_apply_idx = None;
+            }
+        }
+        let apply_label = self
+            .theme_apply_idx
+            .and_then(|i| self.config.containers.get(i))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Select container".to_string());
+        let combo_w = (btn_w - 66.0).max(80.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            egui::ComboBox::from_id_salt("theme_apply_specific")
+                .width(combo_w)
+                .selected_text(truncate_name(&apply_label, 22))
+                .show_ui(ui, |ui| {
+                    for i in 0..self.config.containers.len() {
+                        let nm = self.config.containers[i].name.clone();
+                        if ui.selectable_label(self.theme_apply_idx == Some(i), nm).clicked() {
+                            self.theme_apply_idx = Some(i);
                         }
-                    });
-                if let Some(i) = sel {
+                    }
+                });
+            if ui.add(egui::Button::new(egui::RichText::new("Apply").color(ACCENT))).clicked() {
+                if let Some(i) = self.theme_apply_idx.filter(|i| *i < self.config.containers.len()) {
                     let c = &mut self.config.containers[i];
                     c.header_color = cur.header.to_string();
                     c.body_color = cur.body.to_string();
                     c.title_color = cur.title.to_string();
                     c.labels_color = cur.labels.to_string();
-                    changed = true;
+                    *changed = true;
                 }
-            });
+            }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Create theme from container");
-            ui.label("Pick a container to save its colors as a reusable .xaml theme in the Themes folder.");
-            ui.horizontal(|ui| {
-                ui.label("Container");
-                let sel_i = self.selected_container.filter(|i| *i < self.config.containers.len());
-                let cur_name = sel_i.map(|i| self.config.containers[i].name.clone()).unwrap_or_else(|| "Select container".to_string());
-                egui::ComboBox::from_id_salt("theme_create_container")
-                    .width(200.0)
-                    .selected_text(cur_name)
-                    .show_ui(ui, |ui| {
-                        for i in 0..self.config.containers.len() {
-                            let nm = self.config.containers[i].name.clone();
-                            changed |= ui.selectable_value(&mut self.selected_container, Some(i), nm).changed();
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label("Theme name");
-                arctic_text_edit(ui, &mut self.new_theme_name, 180.0, "My Theme");
-                if ui.button("Create theme from container").clicked() {
-                    if let Some(i) = self.selected_container.filter(|i| *i < self.config.containers.len()) {
-                        let c = self.config.containers[i].clone();
-                        let name = if self.new_theme_name.trim().is_empty() {
-                            format!("{} Theme", c.name)
-                        } else {
-                            self.new_theme_name.trim().to_string()
-                        };
-                        match theme::create_xaml_theme(&name, &c.header_color, &c.body_color, &c.title_color, &c.labels_color, c.corner_radius) {
-                            Ok(p) => {
-                                self.theme_status = format!("Theme '{}' saved to {}", name, p.display());
-                                self.new_theme_name.clear();
-                                changed = true;
-                            }
-                            Err(e) => self.theme_status = format!("Failed: {}", e),
+        ui.add_space(16.0);
+        ui.label(egui::RichText::new("Create theme from container").font(semibold(14.0)).color(ACCENT));
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Pick a container to save its colors as a reusable theme.")
+                .size(11.0)
+                .color(GUI_TEXT),
+        );
+        ui.add_space(4.0);
+        if let Some(i) = self.theme_source_idx {
+            if i >= self.config.containers.len() {
+                self.theme_source_idx = None;
+            }
+        }
+        let src_label = self
+            .theme_source_idx
+            .and_then(|i| self.config.containers.get(i))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Select container".to_string());
+        let mut create_now = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            egui::ComboBox::from_id_salt("theme_create_container")
+                .width(combo_w)
+                .selected_text(truncate_name(&src_label, 22))
+                .show_ui(ui, |ui| {
+                    for i in 0..self.config.containers.len() {
+                        let nm = self.config.containers[i].name.clone();
+                        if ui.selectable_label(self.theme_source_idx == Some(i), nm).clicked() {
+                            self.theme_source_idx = Some(i);
                         }
                     }
+                });
+            if ui.add(egui::Button::new(egui::RichText::new("Create").color(ACCENT))).clicked() {
+                create_now = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Theme name").size(11.0).color(MUTED));
+            let w = (btn_w - 80.0).max(80.0);
+            arctic_text_edit(ui, &mut self.new_theme_name, w, "Optional (default: container name)");
+        });
+        let apply_selected = egui::Button::new(egui::RichText::new("Apply selected theme to container").color(ACCENT))
+            .fill(GUI_CARD)
+            .stroke(Stroke::new(1.0, GUI_BORDER))
+            .min_size(Vec2::new(btn_w, 28.0));
+        if ui.add(apply_selected).clicked() {
+            let target = self.theme_apply_idx.or(self.theme_source_idx);
+            if let Some(i) = target.filter(|i| *i < self.config.containers.len()) {
+                let c = &mut self.config.containers[i];
+                c.header_color = cur.header.to_string();
+                c.body_color = cur.body.to_string();
+                c.title_color = cur.title.to_string();
+                c.labels_color = cur.labels.to_string();
+                *changed = true;
+            }
+        }
+        if create_now {
+            if let Some(i) = self.theme_source_idx.filter(|i| *i < self.config.containers.len()) {
+                let c = self.config.containers[i].clone();
+                let name = if self.new_theme_name.trim().is_empty() {
+                    format!("{} Theme", c.name)
+                } else {
+                    self.new_theme_name.trim().to_string()
+                };
+                match theme::create_xaml_theme(&name, &c.header_color, &c.body_color, &c.title_color, &c.labels_color, c.corner_radius) {
+                    Ok(path) => {
+                        self.theme_status = format!("Theme '{}' saved to {}", name, path.display());
+                        self.new_theme_name.clear();
+                        *changed = true;
+                    }
+                    Err(e) => self.theme_status = format!("Failed: {}", e),
                 }
-                if ui.button("Open Themes folder").clicked() {
-                    let dir = theme::themes_dir();
+            }
+        }
+    }
+    fn page_plugins(&mut self, ui: &mut Ui, _remove_g: &std::cell::Cell<Option<usize>>) {
+        ui.label(egui::RichText::new("Plugins Manager").size(28.0).strong().color(GUI_TEXT));
+        ui.add_space(8.0);
+        // (kind, nom plugin, version, auteur, description, nom du widget ajouté)
+        let kinds: [(GadgetKind, &str, &str, &str, &str, &str); 6] = [
+            (
+                GadgetKind::Clock,
+                "Digital Clock Gadget",
+                "1.0.0",
+                "Palisades Team",
+                "Adds a clean, glowing digital clock and date widget to your desktop overlay.",
+                "Digital Clock",
+            ),
+            (
+                GadgetKind::Sysmon,
+                "System Resource Monitor",
+                "1.0.0",
+                "Palisades Team",
+                "Displays live system-wide CPU and RAM utilization statistics.",
+                "System Monitor",
+            ),
+            (
+                GadgetKind::PostIt,
+                "Post-it Note Gadget",
+                "1.0.0",
+                "Palisades Team",
+                "A premium sticky note gadget supporting rich text formatting, alignment, custom text and background colors.",
+                "Post-it Note",
+            ),
+            (
+                GadgetKind::NowPlaying,
+                "Now Playing",
+                "1.0.0",
+                "Palisades Team",
+                "Displays the currently playing media with album art and playback controls.",
+                "Now Playing",
+            ),
+            (
+                GadgetKind::Radio,
+                "Radio",
+                "1.0.0",
+                "Palisades Team",
+                "Live web radio widget (Radio Browser, 40k+ stations, no key needed).",
+                "Radio",
+            ),
+            (
+                GadgetKind::Football,
+                "Football",
+                "1.0.0",
+                "Palisades Team",
+                "Live scores and upcoming matches for your favorite teams and leagues (ESPN, no key needed).",
+                "Football",
+            ),
+        ];
+        if let Some(i) = self.plugin_selected {
+            if i >= kinds.len() {
+                self.plugin_selected = None;
+            }
+        }
+        let mut changed = false;
+        arctic_card(ui, |ui| {
+            let inner_w = ui.available_width();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Plugins Manager").font(semibold(16.0)).color(ACCENT));
+                if ui.button("Refresh Plugins").clicked() {
+                    self.icons = IconCache::default();
+                }
+                if ui.button("Open Plugins Folder").clicked() {
+                    let dir = std::env::var("APPDATA")
+                        .map(|a| std::path::PathBuf::from(a).join("Palisades").join("Plugins"))
+                        .unwrap_or_else(|_| std::path::PathBuf::from("Plugins"));
+                    let _ = std::fs::create_dir_all(&dir);
                     shell::launch(&dir.to_string_lossy());
                 }
             });
-            if !self.theme_status.is_empty() {
-                ui.label(egui::RichText::new(&self.theme_status).size(11.0).color(ACCENT));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Extend Palisades with plugins and widgets. Enabled plugins will run and register gadgets.")
+                    .size(12.0)
+                    .color(GUI_TEXT),
+            );
+            ui.add_space(14.0);
+            let stacked = inner_w < 640.0;
+            let (left_w, right_w) = if stacked {
+                (inner_w, inner_w)
+            } else {
+                let lw = ((inner_w - 16.0) * (2.2 / 5.0)).max(220.0);
+                (lw, (inner_w - 16.0 - lw).max(220.0))
+            };
+            let mut add_kind: Option<(GadgetKind, String)> = None;
+            if stacked {
+                self.plugins_list_ui(ui, left_w, &kinds, &mut changed);
+                ui.add_space(12.0);
+                self.plugins_details_ui(ui, right_w, &kinds, &mut add_kind);
+            } else {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(left_w);
+                        ui.set_max_width(left_w);
+                        self.plugins_list_ui(ui, left_w, &kinds, &mut changed);
+                    });
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(right_w);
+                        ui.set_max_width(right_w);
+                        self.plugins_details_ui(ui, right_w, &kinds, &mut add_kind);
+                    });
+                });
+            }
+            if let Some((kind, name)) = add_kind {
+                let n = self.config.gadgets.len() as f32;
+                let mut g = GadgetInstance::new(kind, &name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
+                match kind {
+                    GadgetKind::Clock => {
+                        g.custom = serde_json::json!({ "show_seconds": true, "is_24hour": true, "font_size": 36.0, "text_color": "#7DD3FC" });
+                        g.width = 260.0;
+                        g.height = 110.0;
+                    }
+                    GadgetKind::Sysmon => {
+                        g.width = 260.0;
+                        g.height = 140.0;
+                    }
+                    GadgetKind::PostIt => {
+                        g.custom = serde_json::json!({ "text": "", "font_size": 16.0, "bg_color": "#FFE39C", "text_color": "#000000" });
+                        g.width = 260.0;
+                        g.height = 200.0;
+                    }
+                    GadgetKind::NowPlaying => {
+                        g.width = 320.0;
+                        g.height = 130.0;
+                    }
+                    GadgetKind::Radio => {
+                        g.width = 320.0;
+                        g.height = 200.0;
+                    }
+                    GadgetKind::Football => {
+                        g.width = 320.0;
+                        g.height = 260.0;
+                    }
+                }
+                self.config.gadgets.push(g);
+                changed = true;
             }
         });
         if changed {
@@ -2248,121 +2502,130 @@ impl PalisadesApp {
         }
     }
 
-    fn page_plugins(&mut self, ui: &mut Ui, remove_g: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new("Plugins Manager").size(28.0).strong().color(GUI_TEXT));
-        ui.add_space(8.0);
-        let kinds: [(GadgetKind, &str, &str); 6] = [
-            (GadgetKind::Clock, "Clock", "Digital clock on the desktop"),
-            (GadgetKind::Sysmon, "System Monitor", "System CPU / RAM"),
-            (GadgetKind::PostIt, "Post-it", "Sticky note"),
-            (GadgetKind::NowPlaying, "Now Playing", "Current media (SMTC) + Discord"),
-            (GadgetKind::Radio, "Radio", "Radio Browser, 40k+ stations"),
-            (GadgetKind::Football, "Football", "Live ESPN scores"),
-        ];
-        let mut changed = false;
-        arctic_card(ui, |ui| {
-            ui.label(egui::RichText::new("Plugins Manager").size(16.0).strong().color(ACCENT));
-            ui.label("Extend Palisades with plugins and widgets. Enabled plugins will run and register gadgets.");
-            ui.add_space(4.0);
-            // Deux colonnes : liste des plugins (gauche) + détails/widgets (droite).
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(280.0);
-                    let mut add_kind: Option<(GadgetKind, &str)> = None;
-                    for (kind, name, desc) in kinds {
-                        let key = format!("{:?}", kind);
-                        let mut enabled = *self.config.settings.plugins_enabled.get(&key).unwrap_or(&true);
-                        Frame::new()
-                            .fill(GUI_BG)
-                            .stroke(Stroke::new(1.0, GUI_BORDER))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_width(260.0);
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.label(egui::RichText::new(name).size(13.0).strong().color(GUI_TEXT));
-                                        ui.label(egui::RichText::new("1.0").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                                        ui.label(egui::RichText::new("Built-in Extension").size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                                    });
-                                });
-                                ui.add_space(4.0);
-                                let before = enabled;
-                                if arctic_switch(ui, &mut enabled, "Enabled") {
-                                    self.config.settings.plugins_enabled.insert(key.clone(), enabled);
-                                    changed = true;
-                                }
-                                let _ = before;
-                                if ui.add_enabled(enabled, egui::Button::new(format!("Add {} to Desktop", name))).clicked() {
-                                    add_kind = Some((kind, name));
-                                }
-                                ui.label(egui::RichText::new(desc).size(10.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                            });
-                        ui.add_space(6.0);
-                    }
-                    if let Some((kind, name)) = add_kind {
-                        let n = self.config.gadgets.len() as f32;
-                        let mut g = GadgetInstance::new(kind, name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
-                        match kind {
-                            GadgetKind::PostIt => {
-                                g.custom = serde_json::json!({ "text": "Note...", "font_size": 16.0 });
-                                g.width = 260.0;
-                                g.height = 190.0;
-                            }
-                            GadgetKind::Radio | GadgetKind::Football => {
-                                g.width = 380.0;
-                                g.height = 300.0;
-                            }
-                            GadgetKind::Clock => {
-                                g.custom = serde_json::json!({ "show_seconds": true, "font_size": 36.0, "text_color": "#7DD3FC" });
-                                g.width = 270.0;
-                                g.height = 100.0;
-                            }
-                            _ => {}
-                        }
-                        self.config.gadgets.push(g);
-                        changed = true;
-                    }
-                });
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    ui.label(egui::RichText::new("Active Widgets").size(13.0).strong().color(GUI_TEXT));
-                    ui.label(egui::RichText::new("Select a plugin to view details and add widgets.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                    ui.add_space(6.0);
-                    for gi in 0..self.config.gadgets.len() {
-                        let g = self.config.gadgets[gi].clone();
-                        Frame::new()
-                            .fill(GUI_BG)
-                            .stroke(Stroke::new(1.0, GUI_BORDER))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.set_width(280.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("{:?} — {}", g.kind, g.title)).size(12.0).color(GUI_TEXT));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Delete Widget").clicked() {
-                                            remove_g.set(Some(gi));
-                                        }
-                                        if ui.small_button("Edit Properties...").clicked() {
-                                            self.selected_gadget = Some(gi);
-                                            self.selected_container = None;
-                                            self.dash_page = DashPage::Dashboard;
-                                        }
-                                    });
-                                });
-                            });
-                        ui.add_space(4.0);
-                    }
-                });
-            });
-        });
-        if changed {
-            self.mark_dirty();
+    /// Colonne gauche Plugins Manager : ListBox de cartes plugin (radius 6,
+    /// bordure, padding 10,8, margin 0,4, MinWidth 220) : nom 13 SemiBold +
+    /// version 10 #526475 à gauche, switch à droite.
+    fn plugins_list_ui(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        kinds: &[(GadgetKind, &str, &str, &str, &str, &str); 6],
+        changed: &mut bool,
+    ) {
+        for (idx, (kind, name, version, _author, _desc, _widget_name)) in kinds.iter().enumerate() {
+            let key = format!("{:?}", kind);
+            let mut enabled = *self.config.settings.plugins_enabled.get(&key).unwrap_or(&true);
+            let selected = self.plugin_selected == Some(idx);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
+            let card = Rect::from_min_max(
+                Pos2::new(rect.left(), rect.top() + 4.0),
+                Pos2::new(rect.right(), rect.bottom() - 4.0),
+            );
+            let p = ui.painter().clone();
+            p.rect_filled(card, CornerRadius::same(6), GUI_CARD);
+            p.rect_stroke(
+                card,
+                CornerRadius::same(6),
+                Stroke::new(1.0, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(0x3B, 0x53, 0x6B) } else { GUI_BORDER }),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                Pos2::new(card.left() + 10.0, card.top() + 8.0),
+                egui::Align2::LEFT_TOP,
+                truncate_name(name, 32),
+                FontId::new(13.0, semibold_family()),
+                GUI_TEXT,
+            );
+            p.text(
+                Pos2::new(card.left() + 10.0, card.top() + 28.0),
+                egui::Align2::LEFT_TOP,
+                *version,
+                FontId::proportional(10.0),
+                SMALL,
+            );
+            // Switch compact à droite (36x20).
+            let sw_rect = Rect::from_center_size(Pos2::new(card.right() - 28.0, card.center().y), Vec2::new(36.0, 20.0));
+            arctic_toggle(ui.painter(), sw_rect, enabled, resp.hover_pos().map(|hp| sw_rect.contains(hp)).unwrap_or(false));
+            let sw_id = ui.id().with(("plugin_sw", idx));
+            let sw_resp = ui.interact(sw_rect, sw_id, Sense::click());
+            if resp.clicked() && !sw_rect.contains(resp.interact_pointer_pos().unwrap_or(Pos2::ZERO)) {
+                self.plugin_selected = Some(idx);
+            }
+            if sw_resp.clicked() {
+                enabled = !enabled;
+                self.config.settings.plugins_enabled.insert(key, enabled);
+                *changed = true;
+            }
+            if resp.hovered() || sw_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
         }
     }
 
+    /// Colonne droite Plugins Manager : carte détails (radius 8, padding 16) :
+    /// placeholder ou nom 15 SemiBold accent, description 12 wrap, Author / Type
+    /// (label 60 px), séparateur, "Available Widgets:" + bouton "Add {Nom} to Desktop".
+    fn plugins_details_ui(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        kinds: &[(GadgetKind, &str, &str, &str, &str, &str); 6],
+        add_kind: &mut Option<(GadgetKind, String)>,
+    ) {
+        let inner = (width - 34.0).max(100.0);
+        Frame::new()
+            .fill(GUI_CARD)
+            .stroke(Stroke::new(1.0, GUI_BORDER))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(inner);
+                ui.set_max_width(inner);
+                let Some(idx) = self.plugin_selected else {
+                    ui.add_space(16.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Select a plugin to view details and add widgets.")
+                                .size(12.0)
+                                .color(SMALL),
+                        );
+                    });
+                    ui.add_space(16.0);
+                    return;
+                };
+                let &(kind, name, _version, author, desc, widget_name) = &kinds[idx];
+                ui.label(egui::RichText::new(name).font(semibold(15.0)).color(ACCENT));
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(desc).size(12.0).color(GUI_TEXT));
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                        ui.label(egui::RichText::new("Author").size(11.0).color(SMALL));
+                    });
+                    ui.label(egui::RichText::new(author).size(11.0).color(GUI_TEXT));
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                        ui.label(egui::RichText::new("Type").size(11.0).color(SMALL));
+                    });
+                    ui.label(egui::RichText::new("Built-in Extension").size(11.0).color(GUI_TEXT));
+                });
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Available Widgets:").font(semibold(12.0)).color(ACCENT));
+                ui.add_space(6.0);
+                let label = format!("Add {} to Desktop", widget_name);
+                let btn = egui::Button::new(egui::RichText::new(label).color(ACCENT))
+                    .fill(GUI_CARD)
+                    .stroke(Stroke::new(1.0, GUI_BORDER))
+                    .min_size(Vec2::new(inner, 30.0));
+                if ui.add(btn).clicked() {
+                    *add_kind = Some((kind, widget_name.to_string()));
+                }
+            });
+    }
     fn page_island(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Dynamic Island").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
@@ -2373,7 +2636,7 @@ impl PalisadesApp {
             ui.add_space(4.0);
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Theme").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
                 let current = self.config.settings.island_theme.clone();
                 egui::ComboBox::from_id_salt("island_theme_combo")
@@ -2387,7 +2650,7 @@ impl PalisadesApp {
                         }
                     });
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Placement");
                 let cur_p = self.config.settings.island_placement.clone();
                 egui::ComboBox::from_id_salt("island_placement_combo")
@@ -2437,7 +2700,7 @@ impl PalisadesApp {
                 ("Portal", "Container Portal"),
             ] {
                 let mut enabled = self.config.settings.island_widgets.iter().any(|k| k == key);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.checkbox(&mut enabled, name).changed() {
                         if enabled {
                             if !self.config.settings.island_widgets.iter().any(|k| k == key) {
@@ -2460,7 +2723,7 @@ impl PalisadesApp {
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(key).size(13.0).strong().color(GUI_TEXT));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("✕").clicked() {
@@ -2503,18 +2766,22 @@ impl PalisadesApp {
         let mut changed = false;
         arctic_card(ui, |ui| {
             card_title(ui, "Application Settings");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Language");
                 let cur_lang = if self.config.settings.language == "fr" { "fr" } else { "en" };
                 egui::ComboBox::from_id_salt("app_lang")
-                    .width(200.0)
+                    .width(180.0f32.min(ui.available_width().max(80.0)))
                     .selected_text(if cur_lang == "fr" { "Français" } else { "English" })
                     .show_ui(ui, |ui| {
                         changed |= ui.selectable_value(&mut self.config.settings.language, "en".to_string(), "English").changed();
                         changed |= ui.selectable_value(&mut self.config.settings.language, "fr".to_string(), "Français").changed();
                     });
             });
-            ui.label(egui::RichText::new("Language preference is saved (dictionary EN/FR partially applied).").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.label(
+                egui::RichText::new("Language preference is saved (the interface stays in English).")
+                    .size(11.0)
+                    .color(SMALL),
+            );
             let mut autostart = self.config.settings.autostart;
             if arctic_switch(ui, &mut autostart, "Start with Windows") {
                 self.config.settings.autostart = autostart;
@@ -2547,10 +2814,10 @@ impl PalisadesApp {
                 .map(|c| (c.id.clone(), c.name.clone()))
                 .collect();
             let mut new_target: Option<String> = None;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Destination container");
                 egui::ComboBox::from_id_salt("autosort_target")
-                    .width(200.0)
+                    .width(180.0f32.min(ui.available_width().max(80.0)))
                     .selected_text(cur_name)
                     .show_ui(ui, |ui| {
                         if ui.selectable_label(cur_id.is_empty(), "By category").clicked() {
@@ -2571,50 +2838,111 @@ impl PalisadesApp {
         arctic_card(ui, |ui| {
             card_title(ui, "Discord Rich Presence");
             let d = &mut self.config.discord;
-            changed |= arctic_switch(ui, &mut d.enabled, "Enable Discord presence");
-            changed |= arctic_switch(ui, &mut d.private_mode, "Private mode (hide title/artist)");
-            changed |= arctic_switch(ui, &mut d.show_when_idle, "Show when idle");
+            changed |= arctic_switch(ui, &mut d.enabled, "Show what I listen to on Discord");
+            changed |= arctic_switch(ui, &mut d.private_mode, "Private mode (hide titles and covers)");
+            changed |= arctic_switch(ui, &mut d.show_when_idle, "Show when nothing is playing");
             changed |= arctic_switch(ui, &mut d.show_when_paused, "Show when paused");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Client ID");
-                changed |= arctic_text_edit(ui, &mut d.client_id, 170.0, "Client ID");
+                let w = (ui.available_width() - 8.0).clamp(80.0, 220.0);
+                changed |= arctic_text_edit(ui, &mut d.client_id, w, "Application Client ID");
             });
-            changed |= arctic_switch(ui, &mut d.show_elapsed, "Show elapsed time");
-            changed |= arctic_switch(ui, &mut d.show_app, "Show app name in state");
-            changed |= arctic_switch(ui, &mut d.buttons_enabled, "Show link buttons (max 2)");
-            ui.horizontal(|ui| {
-                ui.label("Button 1");
+            changed |= arctic_switch(ui, &mut d.show_elapsed, "Show elapsed timer");
+            changed |= arctic_switch(ui, &mut d.show_app, "Show source app");
+            changed |= arctic_switch(ui, &mut d.buttons_enabled, "Show buttons on presence");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Button 1 label");
                 changed |= arctic_text_edit(ui, &mut d.button1_label, 110.0, "Label");
-                changed |= arctic_text_edit(ui, &mut d.button1_url, 200.0, "https://...");
+                ui.label("link");
+                changed |= arctic_text_edit(ui, &mut d.button1_url, 170.0f32.min(ui.available_width().max(80.0)), "https://...");
             });
-            ui.horizontal(|ui| {
-                ui.label("Button 2");
-                changed |= arctic_text_edit(ui, &mut d.button2_label, 110.0, "Label");
-                changed |= arctic_text_edit(ui, &mut d.button2_url, 200.0, "https://...");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Button 2 label");
+                changed |= arctic_text_edit(ui, &mut d.button2_label, 110.0, "Label (empty = hidden)");
+                ui.label("link");
+                changed |= arctic_text_edit(ui, &mut d.button2_url, 170.0f32.min(ui.available_width().max(80.0)), "https://...");
             });
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Snapshots & Auto-backup");
             changed |= arctic_switch(ui, &mut self.config.settings.auto_snapshot_enabled, "Auto snapshot on resolution change");
             ui.add(egui::Slider::new(&mut self.config.settings.max_snapshots, 1..=50).text("Max snapshots"));
-            ui.label(egui::RichText::new("Auto-backup: every 5 min, last 20 files kept in backups/ next to the config.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.label(
+                egui::RichText::new("Auto-backup: every 5 min, last 20 files kept in backups/ next to the config.")
+                    .size(11.0)
+                    .color(SMALL),
+            );
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Backup & Administration");
-            ui.horizontal(|ui| {
-                if ui.button("Restore Configuration").clicked() {
-                    if let Some(p) = import_legacy::find_legacy_config() {
-                        if let Ok(cfg) = import_legacy::import_file(&p) {
-                            self.config = cfg;
-                            self.unlocked.clear();
-                            self.unlocked_at.clear();
-                            for c in &self.config.containers {
-                                if !c.is_password_locked {
-                                    self.unlocked.insert(c.id.clone());
-                                }
-                            }
-                            changed = true;
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Backup Configuration").clicked() {
+                    let (y, mo, d, _, _, _, _) = clock::now_parts();
+                    let default_name = format!("Palisades_config_{:04}{:02}{:02}.json", y, mo, d);
+                    if let Some(path) = dialogs::save_file("Backup Configuration", &default_name) {
+                        self.config_io_path = path.to_string_lossy().to_string();
+                        match self.config.export_to(&path) {
+                            Ok(()) => self.config_io_msg = format!("Exported to {}", path.display()),
+                            Err(e) => self.config_io_msg = format!("Export failed: {}", e),
                         }
+                    }
+                }
+                if ui.button("Restore Configuration").clicked() {
+                    if let Some(path) = dialogs::open_file("Restore Configuration") {
+                        self.config_io_path = path.to_string_lossy().to_string();
+                        let imported = AppConfig::import_from(&path)
+                            .map(|(cfg, warn)| (cfg, warn))
+                            .or_else(|_| import_legacy::import_file(&path).map(|cfg| (cfg, None)));
+                        match imported {
+                            Ok((cfg, warn)) => {
+                                self.config = cfg;
+                                self.unlocked.clear();
+                                self.unlocked_at.clear();
+                                for c in &self.config.containers {
+                                    if !c.is_password_locked {
+                                        self.unlocked.insert(c.id.clone());
+                                    }
+                                }
+                                self.config_io_msg = warn.unwrap_or_else(|| format!("Restored from {}", path.display()));
+                                changed = true;
+                            }
+                            Err(e) => self.config_io_msg = format!("Restore failed: {}", e),
+                        }
+                    }
+                }
+                if ui.button("Reset Database").clicked() {
+                    self.config = AppConfig::default_config();
+                    self.unlocked.clear();
+                    self.unlocked_at.clear();
+                    self.config_io_msg = "Database reset to default configuration".to_string();
+                    changed = true;
+                }
+                if ui.button("Restart Palisades").clicked() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg("--restart").spawn();
+                    }
+                    self.quit_requested = true;
+                }
+                if ui.button("Exit").clicked() {
+                    self.quit_requested = true;
+                }
+            });
+            ui.label(
+                egui::RichText::new(format!("Config: {}", self.path.display()))
+                    .size(11.0)
+                    .color(SMALL),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Export file");
+                let btn_w = 150.0f32;
+                let w = (ui.available_width() - btn_w - 16.0).clamp(90.0, 420.0);
+                arctic_text_edit(ui, &mut self.config_io_path, w, "config_export.json");
+                if ui.button("Choose export file...").clicked() {
+                    let (y, mo, d, _, _, _, _) = clock::now_parts();
+                    let default_name = format!("Palisades_config_{:04}{:02}{:02}.json", y, mo, d);
+                    if let Some(path) = dialogs::save_file("Export config JSON", &default_name) {
+                        self.config_io_path = path.to_string_lossy().to_string();
                     }
                 }
                 if ui.button("Export config JSON").clicked() {
@@ -2622,6 +2950,13 @@ impl PalisadesApp {
                     match self.config.export_to(&path) {
                         Ok(()) => self.config_io_msg = format!("Exported to {}", path.display()),
                         Err(e) => self.config_io_msg = format!("Export failed: {}", e),
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Choose import file...").clicked() {
+                    if let Some(path) = dialogs::open_file("Import config JSON") {
+                        self.config_io_path = path.to_string_lossy().to_string();
                     }
                 }
                 if ui.button("Import config JSON").clicked() {
@@ -2642,27 +2977,6 @@ impl PalisadesApp {
                         Err(e) => self.config_io_msg = format!("Import failed: {}", e),
                     }
                 }
-                if ui.button("Reset database").clicked() {
-                    self.config = AppConfig::default_config();
-                    self.unlocked.clear();
-                    self.unlocked_at.clear();
-                    self.config_io_msg = "Database reset to default configuration".to_string();
-                    changed = true;
-                }
-                if ui.button("Restart Palisades").clicked() {
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).arg("--restart").spawn();
-                    }
-                    self.quit_requested = true;
-                }
-                if ui.button("Exit").clicked() {
-                    self.quit_requested = true;
-                }
-            });
-            ui.label(egui::RichText::new(format!("Config: {}", self.path.display())).size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-            ui.horizontal(|ui| {
-                ui.label("Export/Import file:");
-                arctic_text_edit(ui, &mut self.config_io_path, 320.0, "config_export.json");
             });
             if !self.config_io_msg.is_empty() {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
@@ -2670,23 +2984,30 @@ impl PalisadesApp {
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Updates");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Current version:");
                 ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).strong().color(GUI_TEXT));
             });
-            ui.label(egui::RichText::new("Local build - no update server configured.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            ui.label(
+                egui::RichText::new("Local build - no update server configured.")
+                    .size(11.0)
+                    .color(SMALL),
+            );
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Performance");
             ui.label(format!("System CPU: {:.0} %", self.sysmon.cpu_percent));
-            ui.label(format!("System RAM: {:.1} / {:.1} GB ({:.0} %)", self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent));
+            ui.label(format!(
+                "System RAM: {:.1} / {:.1} GB ({:.0} %)",
+                self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent
+            ));
             ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
         });
         arctic_card(ui, |ui| {
             card_title(ui, "Palisades");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION"))).size(12.0).color(GUI_TEXT));
-                ui.label(egui::RichText::new("•").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                ui.label(egui::RichText::new("•").size(12.0).color(SMALL));
                 ui.label(egui::RichText::new("Walkoud").size(12.0).color(ACCENT));
             });
         });
@@ -2694,7 +3015,6 @@ impl PalisadesApp {
             self.mark_dirty();
         }
     }
-
     fn draw_customization(&mut self, ui: &mut Ui) {
         if let Some(i) = self.selected_container {
             if i >= self.config.containers.len() {
@@ -2799,7 +3119,7 @@ impl PalisadesApp {
                 }
             } else {
                 ui.label("Password active (shortcuts are encrypted).");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Lock now").clicked() {
                         let id = self.config.containers[i].id.clone();
                         self.unlocked.remove(&id);
@@ -3039,7 +3359,7 @@ impl PalisadesApp {
             }
             return;
         }
-        ui.label("Sélectionnez un container ou un widget.");
+        ui.label("Select a container or a widget.");
     }
 
     pub(super) fn draw_island(&mut self, ui: &mut Ui) {
@@ -3060,13 +3380,13 @@ impl PalisadesApp {
         let active_key = if n_widgets > 0 { widgets[idx].clone() } else { String::new() };
         let label_for = |k: &str| -> &'static str {
             match k {
-                "Clock" => "Horloge",
-                "System" => "Système",
+                "Clock" => "Clock",
+                "System" => "System",
                 "NowPlaying" => "Now Playing",
                 "Radio" => "Radio",
                 "Football" => "Football",
                 "PostIt" => "Post-it",
-                "Portal" => "Portail",
+                "Portal" => "Portal",
                 _ => "Widget",
             }
         };
@@ -3156,7 +3476,7 @@ impl PalisadesApp {
                                         let text = g.custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
                                         ui.label(egui::RichText::new(text).color(fg));
                                     } else {
-                                        ui.label(egui::RichText::new("Aucun widget Post-it").color(muted));
+                                        ui.label(egui::RichText::new("No Post-it widget").color(muted));
                                     }
                                 }
                                 "Portal" => {
@@ -3171,16 +3491,16 @@ impl PalisadesApp {
                                             }
                                         });
                                     } else {
-                                        ui.label(egui::RichText::new("Aucun container visible").color(muted));
+                                        ui.label(egui::RichText::new("No visible container").color(muted));
                                     }
                                 }
                                 _ => {
-                                    ui.label(egui::RichText::new("Aucun widget dans l'île (Dashboard > Dynamic Island).").color(muted));
+                                    ui.label(egui::RichText::new("No widgets in the island (Dashboard > Dynamic Island).").color(muted));
                                 }
                             }
-                            ui.label(egui::RichText::new("Molette: changer de widget • v: épingler").small().color(muted));
+                            ui.label(egui::RichText::new("Scroll: switch widget • v: pin").small().color(muted));
                         } else {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.small_button("<").clicked() && n_widgets > 0 {
                                     self.island.prev(n_widgets);
                                 }
@@ -3189,7 +3509,7 @@ impl PalisadesApp {
                                     "System" => { ui.label(egui::RichText::new(format!("CPU {:.0}%  RAM {:.0}%", self.sysmon.cpu_percent, self.sysmon.mem_percent)).color(fg)); }
                                     "NowPlaying" => {
                                         if self.media.is_empty() {
-                                            ui.label(egui::RichText::new("Aucun média").color(muted));
+                                            ui.label(egui::RichText::new("No media").color(muted));
                                         } else {
                                             ui.label(egui::RichText::new(format!("{} — {}", self.media.title, self.media.artist)).color(fg));
                                             let mc = self.media_cmd.clone();
@@ -3212,7 +3532,7 @@ impl PalisadesApp {
                                     "Portal" => {
                                         let label = self.config.containers.iter().find(|c| c.is_visible)
                                             .map(|c| format!("{} ({})", c.name, c.filtered_items().len()))
-                                            .unwrap_or_else(|| "Portail".to_string());
+                                            .unwrap_or_else(|| "Portal".to_string());
                                         ui.label(egui::RichText::new(label).color(fg));
                                     }
                                     _ => { ui.label(egui::RichText::new("Palisades").color(muted)); }
@@ -3337,7 +3657,7 @@ impl PalisadesApp {
                     .corner_radius(CornerRadius::same(26))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if show_cover {
                                 match &self.media_tex {
                                     Some(t) => {
@@ -3352,7 +3672,7 @@ impl PalisadesApp {
                             }
                             ui.vertical(|ui| {
                                 if self.media.is_empty() {
-                                    ui.label(egui::RichText::new("Aucun média").color(Color32::from_rgb(180, 195, 210)));
+                                    ui.label(egui::RichText::new("No media").color(Color32::from_rgb(180, 195, 210)));
                                 } else {
                                     ui.label(egui::RichText::new(truncate_name(&self.media.title, 30)).strong().color(bar_fg));
                                     if layout != "taskbarslim" && layout != "compact" {

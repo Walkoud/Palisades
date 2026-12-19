@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+﻿use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub fn new_id() -> String {
@@ -291,7 +291,7 @@ impl Default for Container {
     fn default() -> Self {
         Container {
             id: new_id(),
-            name: "Nouveau container".to_string(),
+            name: "New Container".to_string(),
             x: 100.0, y: 100.0, width: 420.0, height: 320.0,
             resolution_positions: HashMap::new(),
             opacity: 100.0, idle_opacity: 0.0, active_opacity: 0.0,

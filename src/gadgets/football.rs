@@ -1,4 +1,4 @@
-use crate::icons::cache::texture_from_bytes;
+﻿use crate::icons::cache::texture_from_bytes;
 use crate::net::football_api::FootballCmd;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
@@ -169,11 +169,11 @@ impl FootballState {
                                 }
                                 let hcol = if home_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
                                 ui.label(egui::RichText::new(truncate(&m.home, 16)).color(hcol));
-                                if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Follow this team").clicked() {
                                     toggles.push(m.home.clone());
                                 }
                                 ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
-                                if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Suivre cette équipe").clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Follow this team").clicked() {
                                     toggles.push(m.away.clone());
                                 }
                                 let acol = if away_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };

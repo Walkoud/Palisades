@@ -95,6 +95,18 @@ Pistes suivantes :
 - Si le viewport enfant est transparent : vérifier Win+D (hook clavier + toggle minimize/restore) puis nettoyer les hooks/essais inutiles et les logs, mettre à jour CHANGELOG/ADR.
 - Scripts de diagnostic temporaires : `/tmp/m2.ps1`…`m4.ps1`, `/tmp/wins.ps1`, log `C:\TempGame\palisades_embed.log`.
 
+## 2026-12-19 — Édition de fichiers par script PowerShell : `Set-Content -NoNewline` sur un tableau concatène tout
+- Méthode tentée : reconstruction de `src/app.rs` par `Set-Content $p $out -Encoding UTF8 -NoNewline` où `$out` est un `List[string]` de lignes.
+- Erreur / résultat : toutes les lignes sont collées sans séparateur, le fichier devient une seule ligne (commentaires `//` avalant le reste) ; `cargo check` ne peut plus rien lire.
+- Raison : en PowerShell 5, `-NoNewline` supprime aussi les séparateurs entre éléments du tableau. Le contenu restait récupérable en réinsérant les sauts de ligne hors chaînes/commentaires (script Python `restore_app.py` guidé par les espaces d'indentation et les commentaires), mais coûteux et risqué.
+- Piste suivante : ne jamais utiliser `Set-Content -NoNewline` avec un tableau ; utiliser `Set-Content $p $out -Encoding UTF8` (sans `-NoNewline`) ou `[IO.File]::WriteAllText($p, ($out -join "`n"), [Text.UTF8Encoding]::new($false))`.
+
+## 2026-12-19 — Tests headless egui : clics sur widgets dans une `Area`
+- Méthode tentée : simuler move → press → release sur 3 frames avec `ctx.run_ui`.
+- Erreur / résultat : `hovered()/clicked()` restent faux sur les widgets placés dans une `egui::Area` (il faut 2 frames de chauffe avant que le hit-test ne voie la layer) ; et appeler `out.has_focus()` à l'intérieur de `ctx.input(|i| ...)` provoque un deadlock RwLock epaint (10 s) car `Response::has_focus()` reprend le lock du contexte.
+- Raison : timing du hit-test par layer d'Area + réentrance du verrou de contexte egui.
+- Piste suivante : dans les tests headless, envoyer 2 frames `PointerMoved` avant le press ; toujours sortir les appels `Response::*` (has_focus, hovered…) des closures `ctx.input(|i| ...)`.
+
 ## 2026-12-18 — Overlay noir opaque : résolu (hôte racine 1x1 + WS_EX_LAYERED précoce)
 - Méthode tentée : viewport enfant transparent + hôte racine 1x1, puis `WS_EX_LAYERED` + `SetLayeredWindowAttributes(255, LWA_ALPHA)` posés après coup par le tick.
 - Erreur / résultat : toujours noir (pixels 4,4,4) ; `DwmEnableBlurBehindWindow` réappelé sans effet ; `SetLayeredWindowAttributes` après création sans effet.

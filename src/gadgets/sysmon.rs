@@ -76,34 +76,62 @@ impl SysmonState {
         }
     }
 
+    /// SystemMonitorView du .NET : padding 12, CPU (blanc 12 SemiBold + valeur
+    /// #7DD3FC 12 Bold "42%", barre 8 px #0284C7, marge 0,4,0,16), RAM
+    /// (blanc 12 SemiBold + valeur #C084FC, barre 8 px #9333EA).
     pub fn draw(&self, ui: &mut egui::Ui, show_cpu: bool, show_mem: bool) {
+        let semibold = egui::FontFamily::Name("semibold".into());
+        fn header(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::Color32) {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.text(
+                egui::Pos2::new(rect.left(), rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::new(12.0, egui::FontFamily::Name("semibold".into())),
+                egui::Color32::WHITE,
+            );
+            p.text(
+                egui::Pos2::new(rect.right(), rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                value,
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                value_color,
+            );
+        }
         fn bar(ui: &mut egui::Ui, frac: f32, fill: egui::Color32) {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(rect, egui::CornerRadius::same(3), egui::Color32::from_rgb(30, 41, 59));
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 0x30));
             let mut filled = rect;
             filled.set_width(rect.width() * frac.clamp(0.0, 1.0));
-            painter.rect_filled(filled, egui::CornerRadius::same(3), fill);
+            p.rect_filled(filled, egui::CornerRadius::ZERO, fill);
         }
-        if show_cpu {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("CPU Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{:.0} %", self.cpu_percent)).color(egui::Color32::from_rgb(125, 211, 252)).strong());
-                });
+        egui::Frame::new()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.set_min_width((ui.available_width()).max(10.0));
+                if show_cpu {
+                    header(ui, "CPU Utilization", &format!("{:.0}%", self.cpu_percent), egui::Color32::from_rgb(0x7D, 0xD3, 0xFC));
+                    ui.add_space(4.0);
+                    bar(ui, self.cpu_percent / 100.0, egui::Color32::from_rgb(0x02, 0x84, 0xC7));
+                    ui.add_space(16.0);
+                }
+                if show_mem {
+                    header(
+                        ui,
+                        "Memory Utilization",
+                        &format!(
+                            "{:.1} GB / {:.1} GB ({:.0}%)",
+                            self.mem_used_gb, self.mem_total_gb, self.mem_percent
+                        ),
+                        egui::Color32::from_rgb(0xC0, 0x84, 0xFC),
+                    );
+                    ui.add_space(4.0);
+                    bar(ui, self.mem_percent / 100.0, egui::Color32::from_rgb(0x93, 0x33, 0xEA));
+                }
             });
-            bar(ui, self.cpu_percent / 100.0, egui::Color32::from_rgb(46, 163, 224));
-            ui.add_space(4.0);
-        }
-        if show_mem {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Memory Utilization").color(egui::Color32::from_rgb(226, 241, 255)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{:.1} GB / {:.1} GB ({:.0} %)", self.mem_used_gb, self.mem_total_gb, self.mem_percent)).color(egui::Color32::from_rgb(192, 132, 252)).strong());
-                });
-            });
-            bar(ui, self.mem_percent / 100.0, egui::Color32::from_rgb(160, 107, 232));
-        }
-        ui.label(egui::RichText::new(format!("Palisades (this process): {:.1} MB", self.app_mem_mb)).small());
+        let _ = semibold;
     }
 }
