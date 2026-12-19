@@ -2090,16 +2090,20 @@ impl PalisadesApp {
             if open_hamburger {
                 self.menu_for = Some(idx);
             }
-            if pos_delta != Vec2::ZERO && !c.is_locked && !c.is_curtain_mode {
+            // Drag actif tant que le bouton est tenu, même si le curseur ne bouge
+            // pas pendant une frame (avant, une frame sans mouvement était prise
+            // pour un relâchement : collision + réinit de l'origine, et l'aimant
+            // décalait le container du curseur à chaque reprise).
+            let pointer_down = ctx.input(|i| i.pointer.primary_down());
+            let continuing_drag = self.drag_origin.is_some() && pointer_down && was_dragging == Some(idx);
+            if (pos_delta != Vec2::ZERO || continuing_drag) && !c.is_locked && !c.is_curtain_mode {
                 let w = self.config.containers[idx].width;
                 let h = self.config.containers[idx].height;
-                // Port fidèle du drag .NET : la position proposée se calcule depuis
-                // l'origine (position du container + curseur au clic), puis ApplySnap
-                // (bords + centres écran/containers, 25 px, hystérésis 35 px, Alt
-                // désactive). L'aimant ne décale donc jamais le container du curseur
-                // durablement : dès qu'on s'éloigne, il repart à la position exacte.
+                // Position proposée recalculée depuis l'origine (position du container
+                // + curseur au clic) : l'aimant ne décale jamais durablement le
+                // container par rapport au curseur, dès qu'on tire il se décolle.
                 let ptr_now = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
-                if self.drag_idx != Some(idx) || self.drag_origin.is_none() {
+                if self.drag_origin.is_none() {
                     let start_ptr = ptr_now - pos_delta;
                     self.drag_origin = Some((self.config.containers[idx].x, self.config.containers[idx].y, start_ptr));
                 }
