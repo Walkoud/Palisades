@@ -3918,14 +3918,14 @@ impl PalisadesApp {
             let can_paste = is_dir && shell::clipboard_has_files();
             let mut entries = vec![
                 menu::Entry::item("open", "Ouvrir")
-                    .with_icon("▶")
+                    .with_icon("open")
                     .with_hint("Entrée"),
-                menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("📂"),
+                menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("folder"),
             ];
             if is_exe {
                 entries.push(
                     menu::Entry::item("admin", "Exécuter en tant qu'administrateur")
-                        .with_icon("🛡"),
+                        .with_icon("admin"),
                 );
             }
             if !is_dir {
@@ -3937,57 +3937,57 @@ impl PalisadesApp {
                             "Choisir une autre application…",
                         )],
                     )
-                    .with_icon("📄"),
+                    .with_icon("openwith"),
                 );
             }
             entries.push(menu::Entry::sep());
             entries.push(
                 menu::Entry::item("cut", "Couper")
-                    .with_icon("✂")
+                    .with_icon("cut")
                     .with_hint("Ctrl+X"),
             );
             entries.push(
                 menu::Entry::item("copy", "Copier")
-                    .with_icon("📋")
+                    .with_icon("copy")
                     .with_hint("Ctrl+C"),
             );
             let paste = menu::Entry::item("paste", "Coller")
-                .with_icon("📌")
+                .with_icon("paste")
                 .with_hint("Ctrl+V");
             entries.push(if can_paste { paste } else { paste.disabled() });
             entries.push(menu::Entry::sep());
             entries.push(
                 menu::Entry::item("copypath", "Copier le chemin")
-                    .with_icon("🧾")
+                    .with_icon("copypath")
                     .with_hint("Ctrl+Maj+C"),
             );
-            entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("📋"));
+            entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("copyname"));
             if has_ext && !is_dir {
                 entries.push(
                     menu::Entry::item("copynameext", "Copier le nom sans extension")
-                        .with_icon("📋"),
+                        .with_icon("copyname"),
                 );
             }
             entries.push(menu::Entry::sep());
             entries.push(
                 menu::Entry::item("rename", "Renommer")
-                    .with_icon("✏")
+                    .with_icon("rename")
                     .with_hint("F2"),
             );
             entries.push(
                 menu::Entry::item("delete", "Supprimer")
-                    .with_icon("🗑")
+                    .with_icon("delete")
                     .with_hint("Suppr"),
             );
             entries.push(menu::Entry::sep());
             entries.push(
                 menu::Entry::item("props", "Propriétés")
-                    .with_icon("⚙")
+                    .with_icon("props")
                     .with_hint("Alt+Entrée"),
             );
             entries.push(menu::Entry::sep());
             entries.push(
-                menu::Entry::item("more", "Afficher plus d'options").with_icon("⋯"),
+                menu::Entry::item("more", "Afficher plus d'options").with_icon("more"),
             );
             let (rect, clicked) =
                 menu::show(ctx, Id::new("desktop_icon_menu"), mpos, &entries, 244.0);

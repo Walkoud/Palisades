@@ -3,7 +3,7 @@
 //! items 30px min, survol #232D3B + bord #3300E5FF texte blanc, point de coche
 //! cyan #00E5FF, séparateur #2A3340, sous-menus au survol avec flèche ›.
 
-use egui::{Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
 const FONT_SIZE: f32 = 12.5;
 const TEXT: Color32 = Color32::from_rgb(0xE8, 0xEE, 0xF4);
@@ -16,8 +16,10 @@ const HOVER_BORDER: Color32 = Color32::from_rgba_premultiplied(0x00, 0x2E, 0x33,
 const SEPARATOR: Color32 = Color32::from_rgb(0x2A, 0x33, 0x40);
 const CYAN: Color32 = Color32::from_rgb(0x00, 0xE5, 0xFF);
 const ARROW: Color32 = Color32::from_rgb(0x7D, 0x8C, 0xA3);
-const HINT_SIZE: f32 = 11.5;
-const HINT_COLOR: Color32 = Color32::from_rgb(0x73, 0x82, 0x99);
+const HINT_SIZE: f32 = 10.5;
+const HINT_COLOR: Color32 = Color32::from_rgb(0xA6, 0xB4, 0xC6);
+const KEYCAP_BG: Color32 = Color32::from_rgb(0x21, 0x2A, 0x38);
+const KEYCAP_BORDER: Color32 = Color32::from_rgb(0x30, 0x3E, 0x52);
 
 pub struct MenuItem {
     pub id: String,
@@ -99,6 +101,185 @@ fn text_width(ctx: &egui::Context, text: &str, size: f32) -> f32 {
     })
 }
 
+/// Icônes vectorielles style Lucide (dessinées, aucun glyphe emoji requis).
+fn draw_icon(p: &egui::Painter, name: &str, center: Pos2, size: f32, color: Color32) {
+    let s = size / 16.0;
+    let pt = |x: f32, y: f32| Pos2::new(center.x + (x - 8.0) * s, center.y + (y - 8.0) * s);
+    let stroke = Stroke::new((1.5 * s).max(1.0), color);
+    let line = |a: (f32, f32), b: (f32, f32)| {
+        p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], stroke);
+    };
+    let poly = |pts: &[(f32, f32)], closed: bool| {
+        let mut v: Vec<Pos2> = pts.iter().map(|&(x, y)| pt(x, y)).collect();
+        if closed {
+            if let Some(&first) = v.first() {
+                v.push(first);
+            }
+        }
+        p.add(Shape::line(v, stroke));
+    };
+    let circle = |cx: f32, cy: f32, r: f32| {
+        p.circle_stroke(pt(cx, cy), r * s, stroke);
+    };
+    let dot = |cx: f32, cy: f32, r: f32| {
+        p.circle_filled(pt(cx, cy), r * s, color);
+    };
+    let rrect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        p.rect_stroke(
+            Rect::from_min_max(pt(x0, y0), pt(x1, y1)),
+            CornerRadius::same((2.0 * s).round() as u8),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    };
+    match name {
+        "open" => {
+            line((5.0, 13.0), (12.5, 5.5));
+            poly(&[(7.5, 4.5), (13.5, 4.5), (13.5, 10.5)], false);
+            poly(&[(3.0, 8.5), (3.0, 13.0), (7.5, 13.0)], false);
+        }
+        "folder" => {
+            poly(
+                &[
+                    (2.0, 12.5),
+                    (2.0, 4.0),
+                    (6.0, 4.0),
+                    (7.5, 5.8),
+                    (14.0, 5.8),
+                    (14.0, 12.5),
+                ],
+                true,
+            );
+        }
+        "admin" => {
+            poly(
+                &[
+                    (8.0, 2.0),
+                    (13.0, 4.2),
+                    (13.0, 8.5),
+                    (8.0, 14.0),
+                    (3.0, 8.5),
+                    (3.0, 4.2),
+                ],
+                true,
+            );
+            poly(&[(5.6, 8.0), (7.3, 9.7), (10.6, 6.3)], false);
+        }
+        "openwith" => {
+            rrect(2.5, 3.0, 13.5, 13.0);
+            line((2.5, 6.5), (13.5, 6.5));
+            line((5.5, 9.5), (8.5, 9.5));
+            line((5.5, 11.2), (10.5, 11.2));
+        }
+        "cut" => {
+            circle(4.3, 4.2, 2.0);
+            circle(4.3, 11.8, 2.0);
+            line((5.9, 5.3), (13.0, 12.8));
+            line((5.9, 10.7), (13.0, 3.2));
+        }
+        "copy" => {
+            rrect(2.5, 2.5, 10.0, 10.0);
+            rrect(6.0, 6.0, 13.5, 13.5);
+        }
+        "paste" => {
+            rrect(3.0, 3.5, 13.0, 14.0);
+            rrect(5.5, 2.0, 10.5, 4.5);
+            line((5.5, 8.0), (10.5, 8.0));
+            line((5.5, 10.5), (10.0, 10.5));
+        }
+        "copypath" => {
+            poly(
+                &[
+                    (3.5, 1.8),
+                    (9.8, 1.8),
+                    (12.8, 4.8),
+                    (12.8, 14.2),
+                    (3.5, 14.2),
+                ],
+                true,
+            );
+            poly(&[(9.8, 1.8), (9.8, 4.8), (12.8, 4.8)], false);
+            line((5.6, 8.2), (10.6, 8.2));
+            line((5.6, 10.6), (10.6, 10.6));
+        }
+        "copyname" => {
+            poly(
+                &[
+                    (2.5, 8.2),
+                    (8.2, 2.5),
+                    (13.5, 2.5),
+                    (13.5, 7.8),
+                    (7.8, 13.5),
+                ],
+                true,
+            );
+            dot(11.0, 5.0, 1.1);
+        }
+        "rename" => {
+            poly(
+                &[
+                    (2.5, 13.5),
+                    (3.5, 9.8),
+                    (10.8, 2.5),
+                    (13.5, 5.2),
+                    (6.2, 12.5),
+                ],
+                true,
+            );
+            line((9.3, 4.0), (12.0, 6.7));
+        }
+        "delete" => {
+            line((3.5, 4.5), (12.5, 4.5));
+            poly(&[(6.2, 4.5), (6.2, 2.8), (9.8, 2.8), (9.8, 4.5)], false);
+            poly(&[(5.0, 4.5), (5.8, 13.5), (10.2, 13.5), (11.0, 4.5)], false);
+            line((6.9, 7.2), (7.1, 11.0));
+            line((9.1, 7.2), (8.9, 11.0));
+        }
+        "props" => {
+            line((2.5, 4.5), (13.5, 4.5));
+            line((2.5, 8.0), (13.5, 8.0));
+            line((2.5, 11.5), (13.5, 11.5));
+            circle(5.5, 4.5, 1.6);
+            circle(10.5, 8.0, 1.6);
+            circle(6.5, 11.5, 1.6);
+        }
+        "more" => {
+            dot(4.3, 8.0, 1.3);
+            dot(8.0, 8.0, 1.3);
+            dot(11.7, 8.0, 1.3);
+        }
+        // Icônes emoji historiques des autres menus : rendu texte tel quel.
+        other => {
+            p.text(
+                center,
+                Align2::CENTER_CENTER,
+                other,
+                FontId::proportional(13.0),
+                color,
+            );
+        }
+    }
+}
+
+fn hint_parts(hint: &str) -> Vec<&str> {
+    hint.split('+')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn hint_width(ctx: &egui::Context, hint: &str) -> f32 {
+    let parts = hint_parts(hint);
+    let mut w = 0.0;
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            w += 4.0;
+        }
+        w += text_width(ctx, part, HINT_SIZE) + 10.0;
+    }
+    w
+}
+
 fn measure(ctx: &egui::Context, entries: &[Entry]) -> (f32, f32) {
     let mut w: f32 = 0.0;
     let mut h: f32 = 0.0;
@@ -114,7 +295,7 @@ fn measure(ctx: &egui::Context, entries: &[Entry]) -> (f32, f32) {
                 }
                 iw += text_width(ctx, &it.label, FONT_SIZE);
                 if let Some(hint) = &it.hint {
-                    iw += 28.0 + text_width(ctx, hint, HINT_SIZE);
+                    iw += 28.0 + hint_width(ctx, hint);
                 }
                 if !it.children.is_empty() {
                     iw += 14.0 + text_width(ctx, "›", 14.0) + 2.0;
@@ -218,13 +399,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                         }
                                         x += 18.0;
                                     } else if let Some(icon) = it.icon {
-                                        p.text(
-                                            Pos2::new(x + 8.0, cy),
-                                            egui::Align2::CENTER_CENTER,
-                                            icon,
-                                            FontId::proportional(13.0),
-                                            color,
-                                        );
+                                        draw_icon(&p, icon, Pos2::new(x + 9.0, cy), 16.0, color);
                                         x += 18.0 + 8.0;
                                     }
                                     p.text(
@@ -247,13 +422,39 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                     }
                                     if let Some(hint) = &it.hint {
                                         let hc = if it.enabled { HINT_COLOR } else { TEXT_DISABLED };
-                                        p.text(
-                                            Pos2::new(right, cy),
-                                            egui::Align2::RIGHT_CENTER,
-                                            hint,
-                                            FontId::proportional(HINT_SIZE),
-                                            hc,
-                                        );
+                                        let cap_bg = if it.enabled {
+                                            KEYCAP_BG
+                                        } else {
+                                            Color32::from_rgb(0x1B, 0x22, 0x2C)
+                                        };
+                                        let cap_border = if it.enabled {
+                                            KEYCAP_BORDER
+                                        } else {
+                                            Color32::from_rgb(0x24, 0x2C, 0x38)
+                                        };
+                                        let mut hx = right - hint_width(ctx, hint);
+                                        for part in hint_parts(hint) {
+                                            let cw = text_width(ctx, part, HINT_SIZE) + 10.0;
+                                            let cap = Rect::from_min_size(
+                                                Pos2::new(hx, cy - 9.0),
+                                                Vec2::new(cw, 18.0),
+                                            );
+                                            p.rect(
+                                                cap,
+                                                CornerRadius::same(4),
+                                                cap_bg,
+                                                Stroke::new(1.0, cap_border),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            p.text(
+                                                Pos2::new(hx + cw / 2.0, cy),
+                                                Align2::CENTER_CENTER,
+                                                part,
+                                                FontId::proportional(HINT_SIZE),
+                                                hc,
+                                            );
+                                            hx += cw + 4.0;
+                                        }
                                     }
                                     if it.enabled && resp.clicked() && it.children.is_empty() && !it.id.is_empty() {
                                         clicked = Some(it.id.clone());
