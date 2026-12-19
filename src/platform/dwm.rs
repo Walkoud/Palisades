@@ -101,7 +101,11 @@ pub fn enforce_desktop_window(title: &str) {
             // noir opaque) ; le style layered force le chemin bitblt compatible
             // DWM (SetLayeredWindowAttributes alpha 255 = pas de voile uniforme,
             // l'alpha par pixel de la surface reste utilise).
-            let new_ex = (ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE)
+            // Pas de WS_EX_NOACTIVATE sur l'overlay : au clic on lui donne
+            // explicitement le focus clavier (SetForegroundWindow) pour que la
+            // saisie (renommage, raccourcis) ne parte pas dans une autre appli.
+            let new_ex = (ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW.0 as isize)
+                & !WS_EX_NOACTIVATE
                 & !WS_EX_APPWINDOW
                 & !0x0000_0020isize;
             if new_ex != ex {
@@ -190,6 +194,42 @@ pub fn enforce_tool_window(title: &str) {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
             }
         }
+    }
+}
+
+/// Donne le focus clavier à l'overlay sans le laisser remonter devant les
+/// fenêtres : SetForegroundWindow (avec AttachThreadInput au thread au premier
+/// plan, nécessaire depuis un clic sur une fenêtre non activée) puis remise au
+/// fond du z-order (Progman) en gardant l'activation.
+pub fn focus_keyboard() {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SWP_NOOWNERZORDER};
+    let Some(hwnd) = find_by_title("Palisades Overlay") else {
+        return;
+    };
+    unsafe {
+        let fg = GetForegroundWindow();
+        let our_thread = GetCurrentThreadId();
+        let fg_thread = if fg.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        let attached = fg_thread != 0
+            && fg_thread != our_thread
+            && AttachThreadInput(our_thread, fg_thread, true).as_bool();
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(our_thread, fg_thread, false);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            find_window_ex(None, None, "Progman"),
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 

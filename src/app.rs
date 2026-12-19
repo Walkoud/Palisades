@@ -775,6 +775,8 @@ impl PalisadesApp {
         self.desktop_menu = None;
         self.menu_rect = None;
         self.menu_outside_since = None;
+        // Le renommage inline exige le focus clavier de l'overlay.
+        dwm::focus_keyboard();
         self.desktop_rename = Some(DesktopRename {
             path: path.to_string(),
             name,
@@ -2323,6 +2325,11 @@ impl PalisadesApp {
         self.container_anims.retain(|id| self.config.containers.iter().any(|c| c.id == id));
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
+        // Tout clic reçu par l'overlay (bureau vide, icône, menu) lui donne le
+        // focus clavier : la saisie ne part plus dans une autre application.
+        if self.overlay_styled && ctx.input(|i| i.pointer.any_pressed()) {
+            dwm::focus_keyboard();
+        }
         self.handle_keyboard(ctx, sw, sh);
         let ppp = ctx.pixels_per_point().max(0.01);
         let (cur_x, cur_y) = dwm::cursor_pos();
