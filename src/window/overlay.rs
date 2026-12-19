@@ -56,13 +56,14 @@ pub fn any_hit(
         })
 }
 
-/// Seuil d'aimantation et hystérésis du .NET (`ContainerControl.xaml.cs`).
-pub const SNAP_THRESHOLD: f32 = 25.0;
-pub const SNAP_HYSTERESIS: f32 = 35.0;
+/// Seuil d'aimantation : petit (12 px), sans hystérésis ni accroche au centre
+/// de l'écran. Dès que le curseur s'éloigne de plus de 12 px, le container se
+/// décolle immédiatement (un aimant trop fort bloquait le drag).
+pub const SNAP_THRESHOLD: f32 = 12.0;
 
-/// Port fidèle de `ApplySnap` (.NET) : aimante les bords ET les centres du
-/// container aux bords/centres de l'écran et des autres containers visibles.
-/// `threshold` vaut 25 px, ou 35 px une fois accroché (hystérésis).
+/// Aimante les BORDS du container (gauche/droite/haut/bas) aux bords de l'écran
+/// et des autres containers visibles, uniquement si le container les chevauche
+/// sur l'autre axe. Pas d'aimant au centre : rien ne bloque au milieu de l'écran.
 /// Retourne (x, y, guide vertical, guide horizontal).
 pub fn snap_position(
     x: f32,
@@ -80,47 +81,34 @@ pub fn snap_position(
     let mut guide_y = None;
     let mut best_dx = threshold;
     let mut best_dy = threshold;
-
     let r = x + w;
     let b = y + h;
-    let cx = x + w / 2.0;
-    let cy = y + h / 2.0;
 
-    // Bords/centre de l'écran.
+    // Bords de l'écran.
     if y < screen_h && b > 0.0 {
         check(&mut snap_x, x, 0.0, &mut best_dx, &mut guide_x, 0.0);
         check(&mut snap_x, r, screen_w, &mut best_dx, &mut guide_x, w);
-        check(&mut snap_x, x, screen_w, &mut best_dx, &mut guide_x, 0.0);
-        check(&mut snap_x, r, 0.0, &mut best_dx, &mut guide_x, w);
-        check(&mut snap_x, cx, screen_w / 2.0, &mut best_dx, &mut guide_x, w / 2.0);
     }
     if x < screen_w && r > 0.0 {
         check(&mut snap_y, y, 0.0, &mut best_dy, &mut guide_y, 0.0);
         check(&mut snap_y, b, screen_h, &mut best_dy, &mut guide_y, h);
-        check(&mut snap_y, y, screen_h, &mut best_dy, &mut guide_y, 0.0);
-        check(&mut snap_y, b, 0.0, &mut best_dy, &mut guide_y, h);
-        check(&mut snap_y, cy, screen_h / 2.0, &mut best_dy, &mut guide_y, h / 2.0);
     }
 
-    // Autres containers.
+    // Bords des autres containers (accostage côte à côte / empilé).
     for &(ox, oy, ow, oh) in others {
         let orr = ox + ow;
         let ob = oy + oh;
-        let ocx = ox + ow / 2.0;
-        let ocy = oy + oh / 2.0;
         if y < ob && b > oy {
             check(&mut snap_x, x, ox, &mut best_dx, &mut guide_x, 0.0);
             check(&mut snap_x, x, orr, &mut best_dx, &mut guide_x, 0.0);
             check(&mut snap_x, r, ox, &mut best_dx, &mut guide_x, w);
             check(&mut snap_x, r, orr, &mut best_dx, &mut guide_x, w);
-            check(&mut snap_x, cx, ocx, &mut best_dx, &mut guide_x, w / 2.0);
         }
         if x < orr && r > ox {
             check(&mut snap_y, y, oy, &mut best_dy, &mut guide_y, 0.0);
             check(&mut snap_y, y, ob, &mut best_dy, &mut guide_y, 0.0);
             check(&mut snap_y, b, oy, &mut best_dy, &mut guide_y, h);
             check(&mut snap_y, b, ob, &mut best_dy, &mut guide_y, h);
-            check(&mut snap_y, cy, ocy, &mut best_dy, &mut guide_y, h / 2.0);
         }
     }
 
@@ -132,7 +120,7 @@ fn check(result: &mut f32, edge: f32, target: f32, best: &mut f32, guide: &mut O
     if d < *best {
         *best = d;
         *result = target - offset;
-        // Le repère visuel est la ligne cible (bord ou centre) touchée.
+        // Le repère visuel est la ligne cible (bord) touchée.
         *guide = Some(target);
     }
 }
@@ -198,15 +186,20 @@ mod tests {
     }
 
     #[test]
-    fn snap_centers_and_hysteresis() {
-        // Centre du container aligné sur le centre de l'écran.
-        let (x, _, _, _) = snap_position(912.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 25.0);
-        assert_eq!(x, 910.0);
-        // À 30 px d'un bord : rien avec 25 px, accroche avec l'hystérésis 35 px.
-        let (a, _, _, _) = snap_position(30.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 25.0);
-        assert_eq!(a, 30.0);
-        let (b, _, _, _) = snap_position(30.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 35.0);
-        assert_eq!(b, 0.0);
+    fn snap_edges_only_and_releases_past_threshold() {
+        // Aucun aimant au centre de l'écran (avant : cx -> 960 bloquait au milieu).
+        let (x, _, gx, _) = snap_position(912.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, SNAP_THRESHOLD);
+        assert_eq!(x, 912.0);
+        assert_eq!(gx, None);
+        // Aimant uniquement à <= 12 px du bord ; à 13 px ça décolle tout de suite.
+        let (a, _, _, _) = snap_position(5.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, SNAP_THRESHOLD);
+        assert_eq!(a, 0.0);
+        let (b, _, _, _) = snap_position(13.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, SNAP_THRESHOLD);
+        assert_eq!(b, 13.0);
+        // Empilement : bas du container aligné sur le haut du voisin (bords).
+        let (_, y, _, gy) = snap_position(100.0, 105.0, 100.0, 100.0, &[(100.0, 200.0, 100.0, 100.0)], 1920.0, 1080.0, SNAP_THRESHOLD);
+        assert_eq!(y, 100.0);
+        assert_eq!(gy, Some(200.0));
     }
 
     #[test]

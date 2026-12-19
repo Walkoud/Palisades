@@ -196,8 +196,6 @@ struct PalisadesApp {
     /// Container dragué à la frame précédente (pour résoudre l'anti-collision au relâchement).
     drag_last: Option<usize>,
     snap_guides: Option<(Option<f32>, Option<f32>)>,
-    /// Aimant actif (hystérésis 35 px du .NET au lieu de 25 px).
-    snap_active: bool,
     /// Origine du drag : (x, y du container, curseur egui au départ). La position
     /// proposée se recalcule depuis cette origine pour que l'aimant ne décale
     /// jamais le container par rapport au curseur.
@@ -655,7 +653,6 @@ impl PalisadesApp {
             drag_idx: None,
             drag_last: None,
             snap_guides: None,
-            snap_active: false,
             drag_origin: None,
             last_backup: Instant::now(),
             config_io_path,
@@ -2105,7 +2102,6 @@ impl PalisadesApp {
                 if self.drag_idx != Some(idx) || self.drag_origin.is_none() {
                     let start_ptr = ptr_now - pos_delta;
                     self.drag_origin = Some((self.config.containers[idx].x, self.config.containers[idx].y, start_ptr));
-                    self.snap_active = false;
                 }
                 let (ox, oy, op) = self.drag_origin.unwrap();
                 let raw_x = ox + (ptr_now.x - op.x);
@@ -2123,27 +2119,18 @@ impl PalisadesApp {
                         .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
                         .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
                         .collect();
-                    let threshold = if self.snap_active {
-                        overlay::SNAP_HYSTERESIS
-                    } else {
-                        overlay::SNAP_THRESHOLD
-                    };
-                    let (sx, sy, gx, gy) = overlay::snap_position(raw_x, raw_y, w, h, &others, sw, sh, threshold);
+                    let (sx, sy, gx, gy) = overlay::snap_position(raw_x, raw_y, w, h, &others, sw, sh, overlay::SNAP_THRESHOLD);
                     nx = sx;
                     ny = sy;
-                    let snapped = (nx - raw_x).abs() > 0.5 || (ny - raw_y).abs() > 0.5;
-                    self.snap_active = snapped;
-                    if snapped {
+                    if (nx - raw_x).abs() > 0.5 || (ny - raw_y).abs() > 0.5 {
                         guides = (gx, gy);
                     }
-                } else {
-                    self.snap_active = false;
                 }
                 self.config.containers[idx].x = nx;
                 self.config.containers[idx].y = ny;
                 self.dragging = true;
                 self.drag_idx = Some(idx);
-                self.snap_guides = if self.snap_active { Some(guides) } else { None };
+                self.snap_guides = if guides.0.is_some() || guides.1.is_some() { Some(guides) } else { None };
                 self.sync_screen_profile(idx);
                 self.mark_dirty();
             }
@@ -2489,7 +2476,6 @@ impl PalisadesApp {
                 }
             }
             self.snap_guides = None;
-            self.snap_active = false;
             self.drag_origin = None;
         }
         self.drag_last = self.drag_idx;
