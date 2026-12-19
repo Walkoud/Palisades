@@ -3,11 +3,15 @@ use std::collections::HashMap;
 
 pub struct IconCache {
     map: HashMap<String, (egui::TextureHandle, egui::load::SizedTexture)>,
+    /// Chemins dont l'extraction a échoué : sans ce cache négatif, chaque frame
+    /// (dashboard, overlay) retentait l'extraction shell/COM du même chemin
+    /// (plusieurs ms par frame). Vidé par `IconCache::default()` (RefreshIcons).
+    failed: std::collections::HashSet<String>,
 }
 
 impl Default for IconCache {
     fn default() -> Self {
-        IconCache { map: HashMap::new() }
+        IconCache { map: HashMap::new(), failed: std::collections::HashSet::new() }
     }
 }
 
@@ -19,7 +23,16 @@ impl IconCache {
         if let Some((_, sized)) = self.map.get(source_path) {
             return Some(*sized);
         }
-        let img = extract::extract(source_path)?;
+        if self.failed.contains(source_path) {
+            return None;
+        }
+        let Some(img) = extract::extract(source_path) else {
+            if self.failed.len() > 2048 {
+                self.failed.clear();
+            }
+            self.failed.insert(source_path.to_string());
+            return None;
+        };
         let color = egui::ColorImage::from_rgba_unmultiplied(
             [img.width as usize, img.height as usize],
             &img.rgba,

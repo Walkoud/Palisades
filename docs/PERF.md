@@ -25,6 +25,10 @@ Activer avec la variable d'environnement `PALISADES_FRAMESTATS=1` (désactivée 
 
     [frames] n=96 fps=240.0 avg=4.17ms p50=4.16 p95=4.18 p99=4.20 max=4.25 slow8=0 drop16=0
 
+`PALISADES_PROFILE=1` (temporaire, désactivé par défaut) écrit en plus `%TEMP%\palisades_profile.log` : `[prof] total=.. upd=.. eframe=.. ui=.. cont=.. cont=[All Apps:.., ...]` et `[upd] top=.. overlay=.. dash=.. island=.. bar=..` pour situer le coût par vue/conteneur.
+
+**Correctif perf 2026-12-19** : le cache d'icônes mémorise aussi les échecs d'extraction (`IconCache.failed`) ; avant, chaque frame du dashboard (aperçus des cartes) et des conteneurs relançait l'extraction shell/COM des chemins en échec (~10 ms/frame dashboard + ~8 ms conteneurs). Après : dashboard ~2 ms, conteneurs ~0,5 ms, frames animées mesurées 77-115 fps (p50 8-11 ms, total ~10-13 ms) au lieu de 27-48 fps.
+
 `n` = intervalles mesurés dans l'animation, `slow8` = frames > 8 ms, `drop16` = frames > 16 ms. Un trou > 250 ms à l'intérieur d'une rafale est ignoré. Les rafales couvrent aussi l'expand/collapse de l'Island (compté via `island_anim.is_animating()`), l'ouverture/fermeture du panneau Android et les fondus hover de 180 ms. Utiliser pendant : repli/dépli container, expand Island, ouverture Android, curtain, survol d'un autre container pendant une animation. Confirmer les FPS réellement présentés avec PresentMon/ETW DXGI. Cible à 240 Hz : p99 < 4,17 ms (toléré < 6 ms), 0 frame > 16 ms.
 
 ## Réveil événementiel (2026-12-19, non buildé)

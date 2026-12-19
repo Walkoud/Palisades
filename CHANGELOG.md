@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Perf animations : cache négatif des icônes (2026-12-19)
+- **Cause du ralentissement des animations** : `IconCache::get` ne mémorisait que les extractions réussies ; pour chaque chemin en échec (raccourcis/URLs/fichiers sans icône), le dashboard (aperçus des cartes) et les conteneurs relançaient l'extraction shell/COM à chaque frame. Mesure : ~10 ms/frame pour le dashboard + ~8 ms pour les conteneurs All Apps/Jeux → animations à 27-48 fps.
+- **Fix** : cache négatif `IconCache.failed` (vidé avec le cache par RefreshIcons). Dashboard ~2 ms, conteneurs ~0,5 ms. Mesure réelle release après fix (dashboard ouvert, profilage) : **77-115 fps**, p50 8-11 ms, total ~10-13 ms par frame (overlay UI ~1 ms, Island ~2 ms, eframe ~2-4 ms), slow8 encore fréquent mais drop16 quasi nul.
+- **Instrumentation** : `PALISADES_PROFILE=1` (désactivé par défaut) écrit `%TEMP%\palisades_profile.log` avec le découpage overlay/upd/eframe/icônes/conteneurs/dashboard/island/par conteneur (voir docs/PERF.md).
+
 ### Titres des headers de conteneurs centrés comme le XAML (2026-12-19)
 - **Titre du header** : centré horizontalement sur toute la largeur du header (`Grid ColumnSpan=3 HorizontalAlignment=Center`) et verticalement au milieu de la barre de 34 px (17 px depuis le haut du cadre, au lieu de 15 px dans la cellule entre boutons qui le décalait de 2 px vers le haut et ~15 px vers la droite). Police `semibold` comme le `FontWeight=SemiBold` du XAML (avant : proportionnelle regular), troncature à la largeur disponible entre les boutons (`…`). Test headless `container_header_title_centered_in_header_headless` (42 tests verts).
 

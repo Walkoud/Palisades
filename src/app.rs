@@ -1,4 +1,4 @@
-﻿mod dashboard;
+mod dashboard;
 mod menu;
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
@@ -223,6 +223,13 @@ struct PalisadesApp {
     /// Vrai pendant le repli animé du panneau Android (`open_android` reste Some).
     android_closing: bool,
     frame_stats: framestats::FrameStats,
+    /// Profilage temporaire (PALISADES_PROFILE=1) : décomposition frame overlay.
+    prof_enabled: bool,
+    prof_prev_start: Option<Instant>,
+    prof_prev_end: Option<Instant>,
+    prof_prev_update_end: Option<Instant>,
+    prof_prev_upd_ms: f64,
+    prof_prev_anim: bool,
     /// Minuteries de repli auto-hide par container (id -> départ du délai).
     auto_hide_leave: HashMap<String, Instant>,
     /// Dernière activité de chaque container Private Box déverrouillé.
@@ -793,6 +800,14 @@ impl PalisadesApp {
             android_anim: anim::ExpandAnimator::default(),
             android_closing: false,
             frame_stats: framestats::FrameStats::from_env(),
+            prof_enabled: std::env::var("PALISADES_PROFILE")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+                .unwrap_or(false),
+            prof_prev_start: None,
+            prof_prev_end: None,
+            prof_prev_update_end: None,
+            prof_prev_upd_ms: 0.0,
+            prof_prev_anim: false,
             auto_hide_leave: HashMap::new(),
             unlocked_at: HashMap::new(),
             drag_idx: None,
@@ -840,6 +855,7 @@ impl PalisadesApp {
         app.dashboard_open = false;
         // Aucun log de framestats même si PALISADES_FRAMESTATS est défini.
         app.frame_stats = framestats::FrameStats::disabled();
+        app.prof_enabled = false;
         app
     }
     fn mark_dirty(&mut self) {
@@ -2823,6 +2839,7 @@ impl PalisadesApp {
         }
     }
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let prof_upd_start = Instant::now();
         // La fenetre overlay est creee par eframe a la fin du 1er frame, apres que
         // winit lui ait pose WS_EX_LAYERED (with_mouse_passthrough) et avant la
         // creation de sa surface GL. On retire WS_EX_TRANSPARENT et on active
@@ -2943,6 +2960,8 @@ impl PalisadesApp {
         } else {
             None
         };
+        let prof_t_overlay = Instant::now();
+        let prof_top_ms = prof_t_overlay.saturating_duration_since(prof_upd_start).as_secs_f64() * 1000.0;
         let app = &mut *self;
         ctx.show_viewport_immediate(
             overlay_id(),
@@ -2961,6 +2980,9 @@ impl PalisadesApp {
                 app.overlay_frame(ctx2);
             },
         );
+        let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_dash = Instant::now();
+        let mut prof_dash_ms = 0.0;
         // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
         if self.dashboard_open {
             let app = &mut *self;
@@ -2978,6 +3000,9 @@ impl PalisadesApp {
                 },
             );
         }
+        prof_dash_ms = prof_t_dash.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_island = Instant::now();
+        let mut prof_island_ms = 0.0;
         if let Some(((iw, ih), (island_x, island_y))) = island_geom {
             let app = &mut *self;
             ctx.show_viewport_immediate(
@@ -2999,6 +3024,9 @@ impl PalisadesApp {
             // taille réelle a changé.
             dwm::cut_top_line("Palisades Island");
         }
+        prof_island_ms = prof_t_island.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_bar = Instant::now();
+        let mut prof_bar_ms = 0.0;
         // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
         // app plein écran (jeu, vidéo) a le focus.
         let bar_visible = self.config.settings.now_playing_bar
@@ -3025,6 +3053,8 @@ impl PalisadesApp {
             );
             dwm::cut_top_line("Palisades Now Playing");
         }
+        prof_bar_ms = prof_t_bar.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_rest = Instant::now();
         if !self.started {
             self.started = true;
             if let Some(t) = self.tray.as_ref() {
@@ -3086,6 +3116,29 @@ impl PalisadesApp {
             repaint_ms = repaint_ms.min(500);
         }
         ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        let prof_upd_end = Instant::now();
+        self.prof_prev_upd_ms = prof_upd_end.saturating_duration_since(prof_upd_start).as_secs_f64() * 1000.0;
+        if self.prof_enabled && self.prof_prev_anim {
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(std::env::temp_dir().join("palisades_profile.log"))
+            {
+                let _ = writeln!(
+                    f,
+                    "[upd] top={:.2}ms overlay={:.2}ms dash={:.2}ms island={:.2}ms bar={:.2}ms rest={:.2}ms total={:.2}ms",
+                    prof_top_ms,
+                    prof_overlay_call_ms,
+                    prof_dash_ms,
+                    prof_island_ms,
+                    prof_bar_ms,
+                    prof_t_rest.elapsed().as_secs_f64() * 1000.0,
+                    self.prof_prev_upd_ms
+                );
+            }
+        }
+        self.prof_prev_update_end = Some(prof_upd_end);
     }
     fn overlay_frame(&mut self, ctx: &egui::Context) {
         // Instrumentation P0.1 : PALISADES_FRAMESTATS=1 (docs/PERF.md). Le résumé est
@@ -3191,7 +3244,10 @@ impl PalisadesApp {
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
+        let prof_t_icons = Instant::now();
         self.draw_desktop_icons(ctx, pointer, sw, sh);
+        let prof_icons_ms = prof_t_icons.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_cont = Instant::now();
         if let Some((a, b)) = self.draw_rect {
             let r = Rect::from_two_pos(a, b);
             let p = ctx.layer_painter(egui::LayerId::new(
@@ -3212,7 +3268,9 @@ impl PalisadesApp {
         }
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();
+        let mut prof_cont_items: Vec<(String, f64)> = Vec::new();
         for idx in 0..n_containers {
+            let prof_t_one = Instant::now();
             let c = self.config.containers[idx].clone();
             if !c.is_visible {
                 continue;
@@ -4460,7 +4518,12 @@ impl PalisadesApp {
                     self.editing_title = Some((idx, self.config.containers[idx].name.clone()));
                 }
             }
+            if self.prof_enabled {
+                prof_cont_items.push((c.name.clone(), prof_t_one.elapsed().as_secs_f64() * 1000.0));
+            }
         }
+        let prof_cont_ms = prof_t_cont.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_postcont = Instant::now();
         // Relâchement d'un drag : clamp + anti-collision une seule fois (comme le
         // .NET : ResolveCollisions au MouseUp), puis sauvegarde.
         if let (Some(idx), None) = (was_dragging, self.drag_idx) {
@@ -4740,6 +4803,8 @@ impl PalisadesApp {
                 self.open_android = None;
             }
         }
+        let prof_postcont_ms = prof_t_postcont.elapsed().as_secs_f64() * 1000.0;
+        let prof_t_gad = Instant::now();
         // ---------- Gadgets (wrapper fidèle à PluginGadgetWrapper.xaml) ----------
         let n_gadgets = self.config.gadgets.len();
         let mut delete_gadget: Option<usize> = None;
@@ -5627,6 +5692,52 @@ impl PalisadesApp {
             }
         }
         self.frame_stats.record(frame_now, any_anim);
+        let frame_end = Instant::now();
+        if self.prof_enabled && (any_anim || self.prof_prev_anim) {
+            use std::io::Write as _;
+            let total = self
+                .prof_prev_start
+                .map(|t| frame_now.saturating_duration_since(t).as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            let post = self
+                .prof_prev_end
+                .map(|t| frame_now.saturating_duration_since(t).as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            let ui_ms = frame_end.saturating_duration_since(frame_now).as_secs_f64() * 1000.0;
+            let eframe_ms = self
+                .prof_prev_update_end
+                .map(|t| frame_now.saturating_duration_since(t).as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            let gad_ms = prof_t_gad.elapsed().as_secs_f64() * 1000.0;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(std::env::temp_dir().join("palisades_profile.log"))
+            {
+                let detail: String = prof_cont_items
+                    .iter()
+                    .map(|(n, ms)| format!("{}:{:.1}", n, ms))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    f,
+                    "[prof] total={:.2}ms upd={:.2}ms eframe={:.2}ms ui={:.2}ms icons={:.2}ms cont={:.2}ms postcont={:.2}ms gad={:.2}ms anim={} cont=[{}]",
+                    total,
+                    self.prof_prev_upd_ms,
+                    eframe_ms,
+                    ui_ms,
+                    prof_icons_ms,
+                    prof_cont_ms,
+                    prof_postcont_ms,
+                    gad_ms,
+                    if any_anim { 1 } else { 0 },
+                    detail
+                );
+            }
+        }
+        self.prof_prev_start = Some(frame_now);
+        self.prof_prev_end = Some(frame_end);
+        self.prof_prev_anim = any_anim;
     }}
 /// Texte d'un Post-it : cle "text" (Rust) sinon "XamlText" (.NET FlowDocument).
 fn postit_plain_text(custom: &serde_json::Value) -> String {
