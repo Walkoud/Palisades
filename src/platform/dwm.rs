@@ -124,6 +124,34 @@ pub fn enforce_desktop_window(title: &str) {
                 (&no_border as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            let no_round: u32 = 1; // DWMWCP_DONOTROUND
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                hwnd,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+                (&no_round as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            // Sur cet overlay layered, une ligne blanche de 1 px reste dessinee tout
+            // en haut de la fenetre (bordure/artefact DWM que DWMWA_BORDER_COLOR ne
+            // retire pas). On decoupe la region Windows 1 px sous le bord haut : la
+            // ligne disparait et on ne perd qu'une rangee de pixels invisible.
+            if title == "Palisades Overlay" {
+                let mut wr = windows::Win32::Foundation::RECT::default();
+                if GetWindowRect(hwnd, &mut wr).is_ok() {
+                    let w = wr.right - wr.left;
+                    let h = wr.bottom - wr.top;
+                    if w > 0 && h > 1 {
+                        let rgn = windows::Win32::Graphics::Gdi::CreateRectRgn(0, 1, w, h);
+                        if !rgn.0.is_null() {
+                            let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(
+                                hwnd,
+                                Some(rgn),
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
             if changed {
                 let _ = SetWindowPos(
                     hwnd,
