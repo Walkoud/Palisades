@@ -56,9 +56,14 @@ pub fn any_hit(
         })
 }
 
-/// Aimante (x, y) aux bords de l'écran et des autres containers visibles.
-/// Retourne la position ajustée et les guides (ligne verticale, ligne horizontale)
-/// à dessiner pendant le drag. `threshold` en points (25 px dans le .NET).
+/// Seuil d'aimantation et hystérésis du .NET (`ContainerControl.xaml.cs`).
+pub const SNAP_THRESHOLD: f32 = 25.0;
+pub const SNAP_HYSTERESIS: f32 = 35.0;
+
+/// Port fidèle de `ApplySnap` (.NET) : aimante les bords ET les centres du
+/// container aux bords/centres de l'écran et des autres containers visibles.
+/// `threshold` vaut 25 px, ou 35 px une fois accroché (hystérésis).
+/// Retourne (x, y, guide vertical, guide horizontal).
 pub fn snap_position(
     x: f32,
     y: f32,
@@ -69,41 +74,67 @@ pub fn snap_position(
     screen_h: f32,
     threshold: f32,
 ) -> (f32, f32, Option<f32>, Option<f32>) {
-    let mut x_targets: Vec<f32> = vec![0.0, screen_w];
-    let mut y_targets: Vec<f32> = vec![0.0, screen_h];
-    for &(ox, oy, ow, oh) in others {
-        x_targets.push(ox);
-        x_targets.push(ox + ow);
-        y_targets.push(oy);
-        y_targets.push(oy + oh);
-    }
-    let mut out_x = x;
+    let mut snap_x = x;
+    let mut snap_y = y;
     let mut guide_x = None;
-    let mut best_dx = threshold + 1.0;
-    for &t in &x_targets {
-        for edge in [x, x + w] {
-            let d = t - edge;
-            if d.abs() <= threshold && d.abs() < best_dx {
-                best_dx = d.abs();
-                out_x = x + d;
-                guide_x = Some(t);
-            }
-        }
-    }
-    let mut out_y = y;
     let mut guide_y = None;
-    let mut best_dy = threshold + 1.0;
-    for &t in &y_targets {
-        for edge in [y, y + h] {
-            let d = t - edge;
-            if d.abs() <= threshold && d.abs() < best_dy {
-                best_dy = d.abs();
-                out_y = y + d;
-                guide_y = Some(t);
-            }
+    let mut best_dx = threshold;
+    let mut best_dy = threshold;
+
+    let r = x + w;
+    let b = y + h;
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+
+    // Bords/centre de l'écran.
+    if y < screen_h && b > 0.0 {
+        check(&mut snap_x, x, 0.0, &mut best_dx, &mut guide_x, 0.0);
+        check(&mut snap_x, r, screen_w, &mut best_dx, &mut guide_x, w);
+        check(&mut snap_x, x, screen_w, &mut best_dx, &mut guide_x, 0.0);
+        check(&mut snap_x, r, 0.0, &mut best_dx, &mut guide_x, w);
+        check(&mut snap_x, cx, screen_w / 2.0, &mut best_dx, &mut guide_x, w / 2.0);
+    }
+    if x < screen_w && r > 0.0 {
+        check(&mut snap_y, y, 0.0, &mut best_dy, &mut guide_y, 0.0);
+        check(&mut snap_y, b, screen_h, &mut best_dy, &mut guide_y, h);
+        check(&mut snap_y, y, screen_h, &mut best_dy, &mut guide_y, 0.0);
+        check(&mut snap_y, b, 0.0, &mut best_dy, &mut guide_y, h);
+        check(&mut snap_y, cy, screen_h / 2.0, &mut best_dy, &mut guide_y, h / 2.0);
+    }
+
+    // Autres containers.
+    for &(ox, oy, ow, oh) in others {
+        let orr = ox + ow;
+        let ob = oy + oh;
+        let ocx = ox + ow / 2.0;
+        let ocy = oy + oh / 2.0;
+        if y < ob && b > oy {
+            check(&mut snap_x, x, ox, &mut best_dx, &mut guide_x, 0.0);
+            check(&mut snap_x, x, orr, &mut best_dx, &mut guide_x, 0.0);
+            check(&mut snap_x, r, ox, &mut best_dx, &mut guide_x, w);
+            check(&mut snap_x, r, orr, &mut best_dx, &mut guide_x, w);
+            check(&mut snap_x, cx, ocx, &mut best_dx, &mut guide_x, w / 2.0);
+        }
+        if x < orr && r > ox {
+            check(&mut snap_y, y, oy, &mut best_dy, &mut guide_y, 0.0);
+            check(&mut snap_y, y, ob, &mut best_dy, &mut guide_y, 0.0);
+            check(&mut snap_y, b, oy, &mut best_dy, &mut guide_y, h);
+            check(&mut snap_y, b, ob, &mut best_dy, &mut guide_y, h);
+            check(&mut snap_y, cy, ocy, &mut best_dy, &mut guide_y, h / 2.0);
         }
     }
-    (out_x, out_y, guide_x, guide_y)
+
+    (snap_x, snap_y, guide_x, guide_y)
+}
+
+fn check(result: &mut f32, edge: f32, target: f32, best: &mut f32, guide: &mut Option<f32>, offset: f32) {
+    let d = (edge - target).abs();
+    if d < *best {
+        *best = d;
+        *result = target - offset;
+        // Le repère visuel est la ligne cible (bord ou centre) touchée.
+        *guide = Some(target);
+    }
 }
 
 /// Anti-collision : si le rectangle déplacé chevauche un autre rectangle, le
@@ -158,8 +189,24 @@ mod tests {
         let (x, _, gx, _) = snap_position(12.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 25.0);
         assert_eq!(x, 0.0);
         assert_eq!(gx, Some(0.0));
-        let (x2, _, _, _) = snap_position(94.0, 300.0, 100.0, 100.0, &[(200.0, 0.0, 50.0, 50.0)], 1920.0, 1080.0, 25.0);
+        let (x2, _, _, _) = snap_position(94.0, 0.0, 100.0, 100.0, &[(200.0, 0.0, 50.0, 50.0)], 1920.0, 1080.0, 25.0);
         assert_eq!(x2, 100.0); // right edge 200 aligned to neighbor left
+        // Sans recouvrement vertical, pas d'aimant horizontal (comme le .NET).
+        let (x3, _, gx3, _) = snap_position(94.0, 300.0, 100.0, 100.0, &[(200.0, 0.0, 50.0, 50.0)], 1920.0, 1080.0, 25.0);
+        assert_eq!(x3, 94.0);
+        assert_eq!(gx3, None);
+    }
+
+    #[test]
+    fn snap_centers_and_hysteresis() {
+        // Centre du container aligné sur le centre de l'écran.
+        let (x, _, _, _) = snap_position(912.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 25.0);
+        assert_eq!(x, 910.0);
+        // À 30 px d'un bord : rien avec 25 px, accroche avec l'hystérésis 35 px.
+        let (a, _, _, _) = snap_position(30.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 25.0);
+        assert_eq!(a, 30.0);
+        let (b, _, _, _) = snap_position(30.0, 300.0, 100.0, 100.0, &[], 1920.0, 1080.0, 35.0);
+        assert_eq!(b, 0.0);
     }
 
     #[test]

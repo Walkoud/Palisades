@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Fluidité curseur/animations, aimant fidèle .NET, icônes bureau (2026-12-19)
+- **Fluidité** : hook souris `WH_MOUSE_LL` déplacé sur un thread dédié qui poste un message non bloquant à l'overlay (avant, le hook s'exécutait sur le thread UI et chaque mouvement attendait la fin du rendu) ; `PALISADES_FRAMESTATS=1` confirmé ~96-110 fps. Vsync coupé par défaut sur l'overlay layered (`glow_options.vsync = false`, réactivable via `PALISADES_VSYNC=1`) : le swap synchronisé bloquait 3-4 vblanks par frame (16-20 fps mesurés).
+- **Drag / aimant** : port fidèle de `ApplySnap` .NET (`overlay::snap_position`) : bords ET centres du container aimantés aux bords/centres de l'écran et des autres containers visibles, seuil 25 px, hystérésis 35 px une fois accroché, Alt désactive, guides bleus. La position proposée est recalculée depuis l'origine du drag (container + curseur au clic) pour que l'aimant ne décale jamais durablement le container du curseur. Anti-collision et clamp 40 px appliqués une seule fois au relâchement (comme `ResolveCollisions` au MouseUp .NET). Plus de sauvegarde JSON par frame pendant drag/resize.
+- **Icônes du bureau** : `desktop::hide_icons()` appelé au démarrage, `show_icons()` au quit/fermeture de l'app, à la sortie de boucle eframe et en Suspend (réactivé en reprenant).
+
 ### CI GitHub Actions (2026-12-19)
 - Workflow `.github/workflows/ci.yml` (`windows-latest`) : `cargo check --locked --all-targets` puis `cargo test --locked` sur push `rust_dev`, PR et lancement manuel, cache Cargo, annotations `::error` sur les erreurs de compilation. Run verte 50492940879 (commit `31dec03`). Validation runtime Windows (overlay, hooks, hotkeys, auto-hide, island, etc.) toujours à faire sur la machine locale.
 

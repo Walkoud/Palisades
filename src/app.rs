@@ -193,7 +193,15 @@ struct PalisadesApp {
     unlocked_at: HashMap<String, Instant>,
     /// Container en cours de drag et guides d'aimantation (snap).
     drag_idx: Option<usize>,
+    /// Container dragué à la frame précédente (pour résoudre l'anti-collision au relâchement).
+    drag_last: Option<usize>,
     snap_guides: Option<(Option<f32>, Option<f32>)>,
+    /// Aimant actif (hystérésis 35 px du .NET au lieu de 25 px).
+    snap_active: bool,
+    /// Origine du drag : (x, y du container, curseur egui au départ). La position
+    /// proposée se recalcule depuis cette origine pour que l'aimant ne décale
+    /// jamais le container par rapport au curseur.
+    drag_origin: Option<(f32, f32, Pos2)>,
     /// Auto-backup config (5 min) + export/import config JSON.
     last_backup: Instant,
     config_io_path: String,
@@ -558,6 +566,9 @@ impl PalisadesApp {
         }
         if runtime {
             let _ = AppConfig::backup_configs(&path, 20);
+            // Le vrai bureau garde son wallpaper mais pas ses icônes Windows :
+            // les containers Palisades les remplacent (restaurées à la sortie).
+            let _ = desktop::hide_icons();
         }
         let config_io_path = path
             .parent()
@@ -642,7 +653,10 @@ impl PalisadesApp {
             auto_hide_leave: HashMap::new(),
             unlocked_at: HashMap::new(),
             drag_idx: None,
+            drag_last: None,
             snap_guides: None,
+            snap_active: false,
+            drag_origin: None,
             last_backup: Instant::now(),
             config_io_path,
             config_io_msg: String::new(),
@@ -1054,6 +1068,8 @@ impl PalisadesApp {
                     if self.suspended {
                         self.dashboard_open = false;
                         let _ = desktop::show_icons();
+                    } else {
+                        let _ = desktop::hide_icons();
                     }
                     if let Some(t) = self.tray.as_ref() {
                         t.set_suspended(self.suspended);
@@ -1468,7 +1484,9 @@ impl PalisadesApp {
             self.last_bottom = Instant::now();
         }
 
-        if self.dirty {
+        // Pas d'écriture disque par frame pendant un drag/resize (sauvegarde au
+        // relâchement) : sinon le JSON + rename ralentit fortement les frames.
+        if self.dirty && !self.dragging {
             let _ = self.config.save(&self.path);
             self.dirty = false;
         }
@@ -1478,6 +1496,7 @@ impl PalisadesApp {
         }
         if self.quit_requested {
             let _ = self.config.save(&self.path);
+            let _ = desktop::show_icons();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1506,6 +1525,7 @@ impl PalisadesApp {
         let ppp = ctx.pixels_per_point().max(0.01);
         let (cur_x, cur_y) = dwm::cursor_pos();
         let pointer = Pos2::new(cur_x / ppp, cur_y / ppp);
+        let was_dragging = self.drag_last;
         self.drag_idx = None;
         self.snap_guides = None;
         self.update_auto_hide(pointer, ctx);
@@ -2076,9 +2096,23 @@ impl PalisadesApp {
             if pos_delta != Vec2::ZERO && !c.is_locked && !c.is_curtain_mode {
                 let w = self.config.containers[idx].width;
                 let h = self.config.containers[idx].height;
-                let mut nx = self.config.containers[idx].x + pos_delta.x;
-                let mut ny = self.config.containers[idx].y + pos_delta.y;
+                // Port fidèle du drag .NET : la position proposée se calcule depuis
+                // l'origine (position du container + curseur au clic), puis ApplySnap
+                // (bords + centres écran/containers, 25 px, hystérésis 35 px, Alt
+                // désactive). L'aimant ne décale donc jamais le container du curseur
+                // durablement : dès qu'on s'éloigne, il repart à la position exacte.
+                let ptr_now = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+                if self.drag_idx != Some(idx) || self.drag_origin.is_none() {
+                    let start_ptr = ptr_now - pos_delta;
+                    self.drag_origin = Some((self.config.containers[idx].x, self.config.containers[idx].y, start_ptr));
+                    self.snap_active = false;
+                }
+                let (ox, oy, op) = self.drag_origin.unwrap();
+                let raw_x = ox + (ptr_now.x - op.x);
+                let raw_y = oy + (ptr_now.y - op.y);
                 let alt = ctx.input(|i| i.modifiers.alt);
+                let mut nx = raw_x;
+                let mut ny = raw_y;
                 let mut guides = (None, None);
                 if self.config.settings.snap_enabled && !alt {
                     let others: Vec<(f32, f32, f32, f32)> = self
@@ -2089,23 +2123,27 @@ impl PalisadesApp {
                         .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
                         .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
                         .collect();
-                    let (sx, sy, gx, gy) = overlay::snap_position(nx, ny, w, h, &others, sw, sh, 25.0);
+                    let threshold = if self.snap_active {
+                        overlay::SNAP_HYSTERESIS
+                    } else {
+                        overlay::SNAP_THRESHOLD
+                    };
+                    let (sx, sy, gx, gy) = overlay::snap_position(raw_x, raw_y, w, h, &others, sw, sh, threshold);
                     nx = sx;
                     ny = sy;
-                    guides = (gx, gy);
-                    let (cx, cy) = overlay::resolve_collision(nx, ny, w, h, &others, 0.0);
-                    nx = cx;
-                    ny = cy;
+                    let snapped = (nx - raw_x).abs() > 0.5 || (ny - raw_y).abs() > 0.5;
+                    self.snap_active = snapped;
+                    if snapped {
+                        guides = (gx, gy);
+                    }
+                } else {
+                    self.snap_active = false;
                 }
-                // Clamp avec marge 40 px : le container garde toujours 40 px visibles.
-                let margin = 40.0f32;
-                nx = nx.clamp(margin - w, (sw - margin).max(margin - w));
-                ny = ny.clamp(margin - h, (sh - margin).max(margin - h));
                 self.config.containers[idx].x = nx;
                 self.config.containers[idx].y = ny;
                 self.dragging = true;
                 self.drag_idx = Some(idx);
-                self.snap_guides = Some(guides);
+                self.snap_guides = if self.snap_active { Some(guides) } else { None };
                 self.sync_screen_profile(idx);
                 self.mark_dirty();
             }
@@ -2425,6 +2463,36 @@ impl PalisadesApp {
                 }
             }
         }
+
+        // Relâchement d'un drag : clamp + anti-collision une seule fois (comme le
+        // .NET : ResolveCollisions au MouseUp), puis sauvegarde.
+        if let (Some(idx), None) = (was_dragging, self.drag_idx) {
+            if idx < self.config.containers.len() {
+                let c = self.config.containers[idx].clone();
+                if !c.is_locked && !c.is_curtain_mode {
+                    let others: Vec<(f32, f32, f32, f32)> = self
+                        .config
+                        .containers
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
+                        .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
+                        .collect();
+                    let margin = 40.0f32;
+                    let sx = c.x.clamp(margin - c.width, (sw - margin).max(margin - c.width));
+                    let sy = c.y.clamp(margin - c.height, (sh - margin).max(margin - c.height));
+                    let (cx, cy) = overlay::resolve_collision(sx, sy, c.width, c.height, &others, 0.0);
+                    self.config.containers[idx].x = cx.clamp(margin - c.width, (sw - margin).max(margin - c.width));
+                    self.config.containers[idx].y = cy.clamp(margin - c.height, (sh - margin).max(margin - c.height));
+                    self.sync_screen_profile(idx);
+                    self.mark_dirty();
+                }
+            }
+            self.snap_guides = None;
+            self.snap_active = false;
+            self.drag_origin = None;
+        }
+        self.drag_last = self.drag_idx;
 
         // Guides d'aimantation (snap) pendant le drag d'un container.
         if let Some((gx, gy)) = self.snap_guides {
@@ -3102,7 +3170,7 @@ pub fn run() {
     // enfants (overlay/dashboard/island/barre) sont transparents. Un hote plein
     // ecran masquait donc tout le bureau ; en 1x1 il ne couvre rien et les
     // viewports enfants prennent leur taille reelle via dwm::screen_size().
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Palisades Host")
             .with_decorations(false)
@@ -3114,11 +3182,20 @@ pub fn run() {
         multisampling: 0,
         ..Default::default()
     };
+    // Sur la fenêtre overlay layered (chemin bitblt AMD, ADR-016), le swap
+    // synchronisé bloquait 3-4 vblanks par frame (16-20 fps mesurés). On coupe
+    // donc le vsync par défaut ; `PALISADES_VSYNC=1` permet de le réactiver.
+    options.glow_options.vsync = std::env::var("PALISADES_VSYNC")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+        .unwrap_or(false);
     let _ = eframe::run_native(
         "Palisades Overlay",
         options,
         Box::new(|_cc| Ok(Box::new(app))),
     );
+    // Toujours restaurer les icônes du bureau à la sortie (quit, fermeture,
+    // erreur de la boucle eframe).
+    let _ = desktop::show_icons();
 }
 
 #[cfg(test)]

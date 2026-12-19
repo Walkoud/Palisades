@@ -355,6 +355,7 @@ unsafe extern "system" fn minimize_watch_proc(
     const WM_NCHITTEST: u32 = 0x0084;
     const WM_HOTKEY: u32 = 0x0312;
     const WM_SYSCOMMAND: u32 = 0x0112;
+    const MOUSE_WAKE_MSG: u32 = 0x8000 + 0x51;
     const WM_SIZE: u32 = 0x0005;
     const WM_WINDOWPOSCHANGING: u32 = 0x0046;
     const SC_MINIMIZE: usize = 0xF020;
@@ -370,6 +371,13 @@ unsafe extern "system" fn minimize_watch_proc(
         if let Ok(mut v) = HOTKEY_EVENTS.lock() {
             v.push(wp.0 as u32);
         }
+        if let Some(ctx) = MOUSE_WAKE_CTX.get() {
+            ctx.request_repaint();
+        }
+        return LRESULT(0);
+    }
+    if msg == MOUSE_WAKE_MSG {
+        MOUSE_WAKE_PENDING.store(false, Ordering::Relaxed);
         if let Some(ctx) = MOUSE_WAKE_CTX.get() {
             ctx.request_repaint();
         }
@@ -494,6 +502,8 @@ static HIT_RECTS: [[AtomicI32; 4]; MAX_HIT_RECTS] =
     [const { [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)] }; MAX_HIT_RECTS];
 static HIT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static MOUSE_WAKE_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+static MOUSE_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+const MOUSE_WAKE_MSG: u32 = 0x8000 + 0x51;
 
 /// Publie les rectangles interactifs ecran (pixels physiques, x1/y1/x2/y2)
 /// pour le hook souris. Appele a chaque frame overlay (quelques stores atomiques).
@@ -538,8 +548,20 @@ unsafe extern "system" fn mouse_ll_proc(
         // reveil quand une app plein ecran (jeu) a le focus : l'overlay est
         // derriere elle et n'a rien a reevaluer.
         if inside == passthrough && !foreground_is_fullscreen() {
-            if let Some(ctx) = MOUSE_WAKE_CTX.get() {
-                ctx.request_repaint();
+            // Ne jamais toucher au Context egui depuis ce hook (lock possible
+            // pendant un rendu) : on poste un message non bloquant a l'overlay.
+            if !MOUSE_WAKE_PENDING.swap(true, Ordering::Relaxed) {
+                let ov = OVERLAY_HWND.load(Ordering::Relaxed);
+                if ov != 0 {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(ov as *mut core::ffi::c_void)),
+                        MOUSE_WAKE_MSG,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                } else {
+                    MOUSE_WAKE_PENDING.store(false, Ordering::Relaxed);
+                }
             }
         }
     }
@@ -551,21 +573,33 @@ pub fn install_mouse_hook(ctx: egui::Context) {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_MOUSE_LL};
     let _ = MOUSE_WAKE_CTX.set(ctx);
-    static MOUSE_HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
-    if MOUSE_HOOK_HANDLE.load(Ordering::Relaxed) != 0 {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    unsafe {
-        let hmod = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
-        match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
-            Ok(h) => {
-                MOUSE_HOOK_HANDLE.store(h.0 as isize, Ordering::Relaxed);
-                log_line("mouse wake hook installed");
+    // Thread dédié : un hook WH_MOUSE_LL s'exécute sur le thread qui l'installe.
+    // Sur le thread UI, chaque mouvement souris du système attendait la fin du
+    // rendu egui/GL (curseur qui saccade, ~15 fps ressentis). Ici le hook répond
+    // tout de suite et ne fait que poster un message à l'overlay.
+    let _ = std::thread::Builder::new()
+        .name("palisades-mouse-hook".to_string())
+        .spawn(|| unsafe {
+            let hmod = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
+            match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
+                Ok(h) => {
+                    HOOK_MOUSE_HANDLE.store(h.0 as isize, Ordering::Relaxed);
+                    log_line("mouse wake hook installed");
+                }
+                Err(_) => {
+                    log_line("mouse wake hook FAILED");
+                    return;
+                }
             }
-            Err(_) => log_line("mouse wake hook FAILED"),
-        }
-    }
+            let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+            while windows::Win32::UI::WindowsAndMessaging::GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+        });
 }
+static HOOK_MOUSE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
 // ---------- Win+D intercepte par hook clavier bas niveau ----------
 use windows::core::BOOL;
