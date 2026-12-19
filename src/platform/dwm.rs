@@ -114,6 +114,16 @@ pub fn enforce_desktop_window(title: &str) {
                 255,
                 windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
             );
+            // Windows 11 dessine une bordure DWM de 1 px (couleur d'accent) sur les
+            // fenetres : sur l'overlay plein ecran elle apparait comme un tiret blanc
+            // en haut de l'ecran. DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE.
+            let no_border: u32 = 0xFFFF_FFFE;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                hwnd,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+                (&no_border as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
             if changed {
                 let _ = SetWindowPos(
                     hwnd,
@@ -367,6 +377,11 @@ unsafe extern "system" fn minimize_watch_proc(
     {
         return LRESULT(-1);
     }
+    // L'overlay est clique sur tout le bureau : ne jamais l'activer ni le faire
+    // remonter dans le z-order au clic (il doit rester derriere les fenetres).
+    if msg == 0x0021 && hwnd.0 as isize == OVERLAY_HWND.load(Ordering::Relaxed) {
+        return LRESULT(3); // MA_NOACTIVATE
+    }
     if msg == WM_HOTKEY {
         if let Ok(mut v) = HOTKEY_EVENTS.lock() {
             v.push(wp.0 as u32);
@@ -543,11 +558,11 @@ unsafe extern "system" fn mouse_ll_proc(
         let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
         let inside = point_in_interactive(info.pt.x, info.pt.y);
         let passthrough = MOUSE_PASSTHROUGH.load(Ordering::Relaxed);
-        // Transition a venir : on entre dans une zone alors qu'on est en
-        // passthrough, ou on en sort alors qu'on est interactif. Jamais de
-        // reveil quand une app plein ecran (jeu) a le focus : l'overlay est
-        // derriere elle et n'a rien a reevaluer.
-        if inside == passthrough && !foreground_is_fullscreen() {
+        // L'overlay est interactif sur tout l'ecran (couche bureau : trace de
+        // rectangle + icones) : plus aucune bascule passthrough a reveiller.
+        // On ne reveille que si un passthrough actif doit etre leve en entrant
+        // dans une zone interactive.
+        if passthrough && inside && !foreground_is_fullscreen() {
             // Ne jamais toucher au Context egui depuis ce hook (lock possible
             // pendant un rendu) : on poste un message non bloquant a l'overlay.
             if !MOUSE_WAKE_PENDING.swap(true, Ordering::Relaxed) {

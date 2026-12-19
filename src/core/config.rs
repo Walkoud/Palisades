@@ -240,6 +240,9 @@ pub struct AppConfig {
     pub settings: Settings,
     #[serde(default)]
     pub defaults: Container,
+    /// Positions des icônes du bureau non assignées (chemin -> [x, y]).
+    #[serde(default)]
+    pub desktop_icon_positions: HashMap<String, [f32; 2]>,
 }
 
 fn dver() -> u32 { 1 }
@@ -254,6 +257,7 @@ impl Default for AppConfig {
             discord: DiscordSettings::default(),
             settings: Settings::default(),
             defaults: Container::default(),
+            desktop_icon_positions: HashMap::new(),
         }
     }
 }

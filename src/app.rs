@@ -109,6 +109,24 @@ fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32
     t
 }
 
+/// Taille d'une cellule d'icône du bureau sur l'overlay.
+const DESKTOP_ICON_W: f32 = 84.0;
+const DESKTOP_ICON_H: f32 = 96.0;
+
+#[derive(Clone)]
+struct DesktopIcon {
+    path: String,
+    item: Item,
+    pos: Pos2,
+}
+
+#[derive(Clone)]
+struct DesktopDrag {
+    start: Pos2,
+    originals: Vec<(usize, Pos2)>,
+    moved: bool,
+}
+
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -214,6 +232,15 @@ struct PalisadesApp {
     /// Création/suppression de thèmes XAML depuis le dashboard.
     new_theme_name: String,
     theme_status: String,
+    /// Couche bureau : icônes non assignées affichées sur l'overlay.
+    desktop_icons: Vec<DesktopIcon>,
+    desktop_selected: HashSet<String>,
+    desktop_drag: Option<DesktopDrag>,
+    desktop_last_click: Option<(String, Instant)>,
+    desktop_scan_at: Instant,
+    /// Tracé au clic gauche sur le bureau vide → rectangle → menu de création.
+    draw_rect: Option<(Pos2, Pos2)>,
+    draw_rect_menu: Option<(Pos2, Rect)>,
 }
 
 fn hash_bytes(b: &[u8]) -> u64 {
@@ -584,7 +611,7 @@ impl PalisadesApp {
             overlay_styled: false,
             screen_sig: dwm::screen_signature(),
             fonts_ready: false,
-            embedded: false,
+            embedded: runtime,
             last_bottom: Instant::now() - Duration::from_secs(2),
             tray: if runtime { tray::init() } else { None },
             media: nowplaying::MediaState::default(),
@@ -664,6 +691,13 @@ impl PalisadesApp {
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
+            desktop_icons: Vec::new(),
+            desktop_selected: HashSet::new(),
+            desktop_drag: None,
+            desktop_last_click: None,
+            desktop_scan_at: Instant::now() - Duration::from_secs(10),
+            draw_rect: None,
+            draw_rect_menu: None,
         }
     }
 
@@ -816,6 +850,462 @@ impl PalisadesApp {
             c.resolution_positions
                 .insert(sig, [c.x, c.y, c.width, c.height]);
         }
+    }
+
+    fn desktop_dirs() -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        if let Some(up) = std::env::var_os("USERPROFILE") {
+            v.push(PathBuf::from(up).join("Desktop"));
+        }
+        if let Some(pubd) = std::env::var_os("PUBLIC") {
+            let p = PathBuf::from(pubd).join("Desktop");
+            if !v.contains(&p) {
+                v.push(p);
+            }
+        }
+        v
+    }
+
+    fn desktop_icon_rect(pos: Pos2) -> Rect {
+        Rect::from_min_size(pos, Vec2::new(DESKTOP_ICON_W, DESKTOP_ICON_H))
+    }
+
+    /// Reconstruit la liste des icônes du bureau non assignées à un container
+    /// (équivalent .NET `UnassignedShortcuts` + `RebuildDesktopIcons`).
+    fn refresh_desktop_icons(&mut self, sw: f32, sh: f32) {
+        let mut assigned: HashSet<String> = HashSet::new();
+        for c in &self.config.containers {
+            for it in &c.shortcuts {
+                for p in [&it.shortcut_path, &it.target_path, &it.icon_path] {
+                    if !p.is_empty() {
+                        assigned.insert(p.to_lowercase());
+                    }
+                }
+            }
+        }
+        let mut old_pos: HashMap<String, Pos2> =
+            self.desktop_icons.iter().map(|i| (i.path.clone(), i.pos)).collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut scanned: Vec<(String, Item)> = Vec::new();
+        for dir in Self::desktop_dirs() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let lower = name.to_lowercase();
+                if name.starts_with('.')
+                    || lower == "desktop.ini"
+                    || lower == "thumbs.db"
+                {
+                    continue;
+                }
+                let path = entry.path();
+                let ps = path.to_string_lossy().to_string();
+                let key = ps.to_lowercase();
+                if assigned.contains(&key) || !seen.insert(key) {
+                    continue;
+                }
+                let is_shortcut = lower.ends_with(".lnk") || lower.ends_with(".url");
+                let display = if is_shortcut && name.len() > 4 {
+                    name[..name.len() - 4].to_string()
+                } else {
+                    name.clone()
+                };
+                let shortcut = if is_shortcut { ps.clone() } else { String::new() };
+                let item = Item {
+                    name: display,
+                    target_path: ps.clone(),
+                    shortcut_path: shortcut,
+                    ..Default::default()
+                };
+                scanned.push((ps, item));
+            }
+        }
+        scanned.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+
+        // Cases occupées par les containers et gadgets visibles.
+        let mut blocked: Vec<Rect> = Vec::new();
+        for c in &self.config.containers {
+            if !c.is_visible {
+                continue;
+            }
+            let open = self.open_curtains.contains(&c.id);
+            let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
+            let full_h = if c.is_expanded { c.height } else { rh };
+            blocked.push(Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh))));
+        }
+        for g in &self.config.gadgets {
+            blocked.push(Rect::from_min_size(
+                Pos2::new(g.x, g.y),
+                Vec2::new(g.width, g.height.max(80.0)),
+            ));
+        }
+
+        let mut new_icons: Vec<DesktopIcon> = Vec::new();
+        for (path, item) in scanned {
+            let pos = if let Some(p) = old_pos.remove(&path) {
+                p
+            } else if let Some([x, y]) = self.config.desktop_icon_positions.get(&path) {
+                Pos2::new(*x, *y)
+            } else {
+                let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as usize).max(1);
+                let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as usize).max(1);
+                let mut chosen = None;
+                'grid: for row in 0..rows {
+                    for col in 0..cols {
+                        let p = Pos2::new(
+                            12.0 + col as f32 * DESKTOP_ICON_W,
+                            12.0 + row as f32 * DESKTOP_ICON_H,
+                        );
+                        let r = Self::desktop_icon_rect(p);
+                        if blocked.iter().any(|b| b.expand(4.0).intersects(r)) {
+                            continue;
+                        }
+                        if new_icons.iter().any(|i| Self::desktop_icon_rect(i.pos).intersects(r)) {
+                            continue;
+                        }
+                        chosen = Some(p);
+                        break 'grid;
+                    }
+                }
+                chosen.unwrap_or(Pos2::new(
+                    12.0 + (new_icons.len() % 8) as f32 * DESKTOP_ICON_W,
+                    (sh - DESKTOP_ICON_H - 12.0).max(12.0),
+                ))
+            };
+            new_icons.push(DesktopIcon { path, item, pos });
+        }
+        let keep: HashSet<String> = new_icons.iter().map(|i| i.path.clone()).collect();
+        self.desktop_selected.retain(|p| keep.contains(p));
+        self.desktop_icons = new_icons;
+        self.desktop_scan_at = Instant::now();
+    }
+
+    fn desktop_icon_at(&self, p: Pos2) -> Option<usize> {
+        self.desktop_icons
+            .iter()
+            .rposition(|i| Self::desktop_icon_rect(i.pos).contains(p))
+    }
+
+    /// Peint les icônes du bureau non assignées (couche sous les containers).
+    fn draw_desktop_icons(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
+        if self.desktop_icons.is_empty() {
+            return;
+        }
+        let list: Vec<(Pos2, Item, bool, bool)> = self
+            .desktop_icons
+            .iter()
+            .map(|i| {
+                let hovered = Self::desktop_icon_rect(i.pos).contains(pointer);
+                (i.pos, i.item.clone(), self.desktop_selected.contains(&i.path), hovered)
+            })
+            .collect();
+        let icons = &mut self.icons;
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(sw.max(1.0), sh.max(1.0)));
+        egui::Area::new(Id::new("desktop_icons"))
+            .fixed_pos(Pos2::ZERO)
+            .constrain(false)
+            .order(egui::Order::Background)
+            .show(ctx, |ui| {
+                let mut p = ui.painter().clone();
+                p.set_clip_rect(screen);
+                for (pos, item, selected, hovered) in list {
+                    let cell = Self::desktop_icon_rect(pos);
+                    if !cell.intersects(screen) {
+                        continue;
+                    }
+                    if selected {
+                        p.rect_filled(
+                            cell,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_unmultiplied(125, 211, 252, 46),
+                        );
+                        p.rect_stroke(
+                            cell,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(125, 211, 252, 190)),
+                            egui::StrokeKind::Inside,
+                        );
+                    } else if hovered {
+                        p.rect_filled(
+                            cell,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                        );
+                    }
+                    let img_rect = Rect::from_center_size(
+                        Pos2::new(cell.center().x, cell.top() + 27.0),
+                        Vec2::new(44.0, 44.0),
+                    );
+                    if let Some(t) = icons.get(ctx, &item.icon_source()) {
+                        p.image(
+                            t.id,
+                            img_rect,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        p.rect_filled(img_rect, CornerRadius::same(6), category_color(item.category()));
+                        let initials: String = item
+                            .display_name()
+                            .chars()
+                            .filter(|c| c.is_alphanumeric())
+                            .take(2)
+                            .collect::<String>()
+                            .to_uppercase();
+                        p.text(
+                            img_rect.center(),
+                            Align2::CENTER_CENTER,
+                            if initials.is_empty() { "?".to_string() } else { initials },
+                            FontId::proportional(16.0),
+                            Color32::WHITE,
+                        );
+                    }
+                    for (li, line) in desktop_label_lines(&item.display_name()).iter().enumerate() {
+                        let lp = Pos2::new(cell.center().x, cell.top() + 52.0 + li as f32 * 13.0);
+                        p.text(
+                            lp + Vec2::new(1.0, 1.0),
+                            Align2::CENTER_TOP,
+                            line,
+                            FontId::proportional(11.0),
+                            Color32::from_black_alpha(190),
+                        );
+                        p.text(
+                            lp,
+                            Align2::CENTER_TOP,
+                            line,
+                            FontId::proportional(11.0),
+                            Color32::WHITE,
+                        );
+                    }
+                }
+            });
+    }
+
+    /// Interactions souris sur le bureau : sélection / drag des icônes et tracé
+    /// du rectangle de création au clic gauche maintenu sur une zone vide.
+    fn desktop_pointer(
+        &mut self,
+        ctx: &egui::Context,
+        on_overlay_ui: bool,
+        menus_open: bool,
+        pointer: Pos2,
+        sw: f32,
+        sh: f32,
+    ) {
+        let (pressed, released, down, pos, ctrl) = ctx.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_released(),
+                i.pointer.primary_down(),
+                i.pointer.latest_pos().unwrap_or(pointer),
+                i.modifiers.ctrl || i.modifiers.command,
+            )
+        });
+        if pressed && !self.suspended {
+            if !on_overlay_ui && !menus_open {
+                if let Some(icon_idx) = self.desktop_icon_at(pos) {
+                    let path = self.desktop_icons[icon_idx].path.clone();
+                    let now = Instant::now();
+                    let double = self
+                        .desktop_last_click
+                        .as_ref()
+                        .map(|(p, t)| *p == path && t.elapsed() < Duration::from_millis(450))
+                        .unwrap_or(false);
+                    if ctrl {
+                        if self.desktop_selected.contains(&path) {
+                            self.desktop_selected.remove(&path);
+                        } else {
+                            self.desktop_selected.insert(path.clone());
+                        }
+                    } else if !self.desktop_selected.contains(&path) {
+                        self.desktop_selected.clear();
+                        self.desktop_selected.insert(path.clone());
+                    }
+                    if double {
+                        self.desktop_last_click = None;
+                        let item = self.desktop_icons[icon_idx].item.clone();
+                        shell::launch(&item.launch_path());
+                    } else {
+                        self.desktop_last_click = Some((path, now));
+                        let originals: Vec<(usize, Pos2)> = self
+                            .desktop_icons
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, i)| self.desktop_selected.contains(&i.path))
+                            .map(|(i, ic)| (i, ic.pos))
+                            .collect();
+                        self.desktop_drag = Some(DesktopDrag {
+                            start: pos,
+                            originals,
+                            moved: false,
+                        });
+                    }
+                } else {
+                    if !ctrl {
+                        self.desktop_selected.clear();
+                    }
+                    self.draw_rect = Some((pos, pos));
+                }
+            }
+        }
+        if down {
+            if let Some(drag) = self.desktop_drag.as_mut() {
+                let delta = pos - drag.start;
+                if delta.length() > 4.0 {
+                    drag.moved = true;
+                }
+                for (idx, orig) in &drag.originals {
+                    if let Some(ic) = self.desktop_icons.get_mut(*idx) {
+                        ic.pos = Pos2::new(
+                            (orig.x + delta.x).clamp(0.0, (sw - DESKTOP_ICON_W).max(0.0)),
+                            (orig.y + delta.y).clamp(0.0, (sh - DESKTOP_ICON_H).max(0.0)),
+                        );
+                    }
+                }
+            }
+            if let Some((start, _)) = self.draw_rect {
+                let end = Pos2::new(pos.x.clamp(0.0, sw), pos.y.clamp(0.0, sh));
+                self.draw_rect = Some((start, end));
+            }
+        }
+        if released {
+            if let Some(drag) = self.desktop_drag.take() {
+                if drag.moved {
+                    // Dépôt sur un container ?
+                    let target = (0..self.config.containers.len()).find(|&i| {
+                        let c = &self.config.containers[i];
+                        if !c.is_visible || c.is_curtain_mode {
+                            return false;
+                        }
+                        let open = self.open_curtains.contains(&c.id);
+                        let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
+                        let full_h = if c.is_expanded { c.height } else { rh };
+                        let r = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh)));
+                        r.contains(pos)
+                    });
+                    if let Some(ci) = target {
+                        let moved: Vec<String> = self.desktop_selected.iter().cloned().collect();
+                        let mut removed = false;
+                        for path in &moved {
+                            if let Some(idx) = self.desktop_icons.iter().position(|i| &i.path == path) {
+                                let item = self.desktop_icons.remove(idx).item;
+                                self.config.containers[ci].shortcuts.push(item);
+                                removed = true;
+                            }
+                        }
+                        if removed {
+                            self.desktop_selected.clear();
+                            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                            self.mark_dirty();
+                        }
+                    } else {
+                        // Snap léger (grille 8 px) + mémorise la position.
+                        for idx in self.desktop_selected.clone() {
+                            if let Some(ic) = self.desktop_icons.iter_mut().find(|i| i.path == idx) {
+                                ic.pos.x = (ic.pos.x / 8.0).round() * 8.0;
+                                ic.pos.y = (ic.pos.y / 8.0).round() * 8.0;
+                                self.config
+                                    .desktop_icon_positions
+                                    .insert(ic.path.clone(), [ic.pos.x, ic.pos.y]);
+                            }
+                        }
+                        self.mark_dirty();
+                    }
+                }
+            } else if let Some((start, end)) = self.draw_rect.take() {
+                let r = Rect::from_two_pos(start, end);
+                if r.width() >= 5.0 || r.height() >= 5.0 {
+                    let hit: Vec<String> = self
+                        .desktop_icons
+                        .iter()
+                        .filter(|i| Self::desktop_icon_rect(i.pos).intersects(r))
+                        .map(|i| i.path.clone())
+                        .collect();
+                    if !hit.is_empty() {
+                        for p in hit {
+                            self.desktop_selected.insert(p);
+                        }
+                    } else if r.width() >= 50.0 && r.height() >= 50.0 {
+                        self.draw_rect_menu = Some((pos, r));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Crée un container ou un widget à partir du rectangle tracé sur le bureau.
+    fn create_from_rect(&mut self, id: &str, rect: Rect, sw: f32, sh: f32) {
+        let x = rect.left().clamp(0.0, (sw - 60.0).max(0.0));
+        let y = rect.top().clamp(0.0, (sh - 50.0).max(0.0));
+        let w = rect.width().clamp(160.0, sw);
+        let h = rect.height().clamp(110.0, sh);
+        if let Some(kind) = id.strip_prefix("w:") {
+            let (kind, title, dw, dh) = match kind {
+                "Clock" => (GadgetKind::Clock, "Clock Gadget", 270.0, 100.0),
+                "Sysmon" => (GadgetKind::Sysmon, "System Monitor", 240.0, 96.0),
+                "PostIt" => (GadgetKind::PostIt, "Post-it Note", 260.0, 190.0),
+                "NowPlaying" => (GadgetKind::NowPlaying, "Now Playing", 300.0, 110.0),
+                "Radio" => (GadgetKind::Radio, "Radio", 380.0, 300.0),
+                _ => (GadgetKind::Football, "Football", 380.0, 300.0),
+            };
+            let mut g = GadgetInstance::new(kind, title, x, y);
+            g.width = w.max(dw);
+            g.height = h.max(dh);
+            match kind {
+                GadgetKind::PostIt => {
+                    g.custom = serde_json::json!({ "text": "Note...", "font_size": 16.0 })
+                }
+                GadgetKind::Clock => {
+                    g.custom =
+                        serde_json::json!({ "show_seconds": true, "font_size": 36.0, "text_color": "#7DD3FC" })
+                }
+                _ => {}
+            }
+            self.config.gadgets.push(g);
+            self.selected_gadget = Some(self.config.gadgets.len() - 1);
+            self.selected_container = None;
+            self.mark_dirty();
+            return;
+        }
+        let mut base = self.config.defaults.clone();
+        base.id = crate::core::container::new_id();
+        if base.name.is_empty() || base.name == "Nouveau container" {
+            base.name = "New Container".to_string();
+        }
+        base.x = x;
+        base.y = y;
+        base.width = w;
+        base.height = h;
+        base.is_expanded = true;
+        base.is_visible = true;
+        base.is_curtain_mode = false;
+        base.auto_hide = false;
+        match id {
+            "svg" => {
+                base.is_svg_button_container = true;
+                base.name = "SVG Buttons".to_string();
+            }
+            "android" => {
+                base.is_android_folder = true;
+                base.name = "Android Folder".to_string();
+            }
+            "portal" => {
+                base.folder_portal_path = Self::desktop_dirs()
+                    .into_iter()
+                    .next()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "C:\\".to_string());
+                base.name = "Folder Portal".to_string();
+            }
+            _ => {}
+        }
+        self.config.containers.push(base);
+        let idx = self.config.containers.len() - 1;
+        self.sync_screen_profile(idx);
+        self.selected_container = Some(idx);
+        self.selected_gadget = None;
+        self.mark_dirty();
+        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
     }
 
     /// Profils par résolution/écran (comme le .NET sur DisplaySettingsChanged) :
@@ -1531,7 +2021,8 @@ impl PalisadesApp {
         let any_menu_open = self.menu_for.is_some()
             || self.ctx_menu_for.is_some()
             || self.item_menu.is_some()
-            || self.widget_menu.is_some();
+            || self.widget_menu.is_some()
+            || self.draw_rect_menu.is_some();
         if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
             if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.interact_pos()), self.menu_rect) {
                 if !r.contains(p) {
@@ -1539,6 +2030,7 @@ impl PalisadesApp {
                     self.ctx_menu_for = None;
                     self.item_menu = None;
                     self.widget_menu = None;
+                    self.draw_rect_menu = None;
                 }
             }
         }
@@ -1559,52 +2051,44 @@ impl PalisadesApp {
             pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
         });
         let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh);
-        let interactive = self.dragging || gadget_hit || container_hit || any_menu_open;
-        let want_passthrough = !interactive;
+        // Couche bureau : l'overlay reste cliquable sur tout l'ecran (il est en bas
+        // du z-order, donc les fenetres au-dessus gardent leurs clics) pour le trace
+        // de rectangle au clic gauche et les icones du bureau.
+        let want_passthrough = false;
         if want_passthrough != self.passthrough {
             self.passthrough = want_passthrough;
-            // Clic-traversant via WM_NCHITTEST (HTTRANSPARENT) sur l'overlay :
-            // WS_EX_LAYERED reste pose (necessaire a la transparence OpenGL,
-            // voir ADR-016) et on ne passe pas par MousePassthrough qui pose
-            // aussi WS_EX_TRANSPARENT sur toute la fenetre.
             dwm::set_mouse_passthrough(want_passthrough);
         }
-        // Zones interactives publiées au hook souris (pixels physiques) : le hook
-        // ne réveille l'UI que lorsque le curseur entre ou sort de ces zones,
-        // remplaçant le polling 100 ms en passthrough.
-        let phys = |(x, y, w, h): (f32, f32, f32, f32)| -> (i32, i32, i32, i32) {
-            let x1 = (x * ppp).floor() as i32;
-            let y1 = (y * ppp).floor() as i32;
-            let x2 = ((x + w) * ppp).ceil() as i32;
-            let y2 = ((y + h) * ppp).ceil() as i32;
-            (x1, y1, x2, y2)
-        };
-        let mut hit_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
-        if self.dragging || any_menu_open {
-            // Interaction en cours (drag ou menu ouvert) : tout l'écran reste
-            // interactif, le hook n'a aucune bascule à déclencher.
-            hit_rects.push((0, 0, (sw * ppp).ceil() as i32, (sh * ppp).ceil() as i32));
-        } else {
-            for c in self.config.containers.iter().filter(|c| c.is_visible) {
-                let open = self.open_curtains.contains(&c.id);
-                if c.is_curtain_mode && !c.is_curtain_pinned && !open {
-                    // Couvre aussi le panneau ouvert pour détecter le survol de
-                    // l'onglet et l'entrée dans la zone dépliée.
-                    let (ox, oy, ow, oh) = overlay::container_rect(c, true, sw, sh);
-                    hit_rects.push(phys((ox, oy, ow, oh)));
-                }
-                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh);
-                hit_rects.push(phys((rx, ry, rw, rh)));
-            }
-            for g in self.config.gadgets.iter() {
-                hit_rects.push(phys((g.x, g.y, g.width, g.height.max(80.0))));
-            }
+        // Tout l'ecran est interactif : le hook souris n'a plus de bascule a faire.
+        dwm::set_interactive_rects(&[(0, 0, (sw * ppp).ceil() as i32, (sh * ppp).ceil() as i32)]);
+
+        if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
+            self.refresh_desktop_icons(sw, sh);
         }
-        dwm::set_interactive_rects(&hit_rects);
+        self.desktop_pointer(ctx, container_hit || gadget_hit, any_menu_open, pointer, sw, sh);
 
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
+        self.draw_desktop_icons(ctx, pointer, sw, sh);
+        if let Some((a, b)) = self.draw_rect {
+            let r = Rect::from_two_pos(a, b);
+            let p = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                Id::new("draw_rect_visual"),
+            ));
+            p.rect_filled(
+                r,
+                CornerRadius::same(0),
+                Color32::from_rgba_unmultiplied(125, 211, 252, 26),
+            );
+            p.rect_stroke(
+                r,
+                CornerRadius::same(0),
+                Stroke::new(1.5, Color32::from_rgba_unmultiplied(125, 211, 252, 235)),
+                egui::StrokeKind::Inside,
+            );
+        }
 
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();
@@ -1708,6 +2192,7 @@ impl PalisadesApp {
                 let mut clicked_open = false;
                 egui::Area::new(Id::new(("curtain_tab", idx)))
                     .fixed_pos(Pos2::new(rx, ry))
+                    .constrain(false)
                     .order(egui::Order::Background)
                     .show(ctx, |ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(rw, rh), Sense::hover());
@@ -1757,6 +2242,7 @@ impl PalisadesApp {
                 let icons = &mut self.icons;
                 egui::Area::new(Id::new(("android_tile", idx)))
                     .fixed_pos(Pos2::new(rx, ry))
+                    .constrain(false)
                     .order(egui::Order::Background)
                     .show(ctx, |ui| {
                         let (rect, resp) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h), Sense::click());
@@ -1830,6 +2316,8 @@ impl PalisadesApp {
             let icons = &mut self.icons;
             egui::Area::new(Id::new(("container", idx)))
                 .fixed_pos(Pos2::new(rx, ry))
+                // Ne jamais ramener un container d'un autre ecran dans le viewport.
+                .constrain(false)
                 .order(egui::Order::Background)
                 .show(ctx, |ui| {
                     // Pendant une animation de hauteur, le contenu garde sa taille pleine
@@ -2554,6 +3042,7 @@ impl PalisadesApp {
                 let items: Vec<Item> = c.shortcuts.clone();
                 let resp = egui::Area::new(Id::new("android_panel"))
                     .fixed_pos(Pos2::new(px, py))
+                    .constrain(false)
                     .order(egui::Order::Foreground)
                     .show(ctx, |ui| {
                         ui.multiply_opacity(open_t);
@@ -2667,7 +3156,15 @@ impl PalisadesApp {
             let g = self.config.gadgets[gi].clone();
             let mut pos_delta = Vec2::ZERO;
             let mut widget_ctx: Option<Pos2> = None;
-            let mut postit_text = g.custom.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let is_postit = g.kind == GadgetKind::PostIt;
+            // Post-it : le .NET stocke le texte dans XamlText (FlowDocument). Sans
+            // migration, text=None -> cadre vide de 0px de haut qui restait colle au
+            // bord de l'ecran (le fameux "tiret jaune").
+            let mut postit_text = if is_postit {
+                Some(postit_plain_text(&g.custom))
+            } else {
+                g.custom.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
+            };
             let mut postit_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
             let mg = |k: &str| g.custom.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let (ml, mt, mr, mb) = (
@@ -2698,7 +3195,6 @@ impl PalisadesApp {
             let foot_ref = &mut self.football;
             let crest_ref = &mut self.crest_cache;
             let mut bar_local = self.config.settings.now_playing_bar;
-            let is_postit = g.kind == GadgetKind::PostIt;
             let g_alpha = (g.opacity.clamp(0.0, 100.0) / 100.0) * global_alpha;
             let bg_fill = if is_postit {
                 let hex = g.custom.get("bg_color").and_then(|v| v.as_str()).unwrap_or("#F2E394");
@@ -2715,6 +3211,9 @@ impl PalisadesApp {
             let title_color_g = g.custom.get("title_color").and_then(|v| v.as_str()).map(|h| theme::parse_color(h, 1.0)).unwrap_or_else(|| theme::parse_color(th.title, 1.0));
             egui::Area::new(Id::new(("gadget", gi)))
                 .fixed_pos(Pos2::new(g.x + ml, g.y + mt))
+                // Sinon egui ramene le gadget (ex: Post-it sur le 2e ecran) dans le
+                // viewport et le dessine au bord droit de l'ecran principal.
+                .constrain(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     let rect = Rect::from_min_size(
@@ -3017,8 +3516,109 @@ impl PalisadesApp {
             }
         }
 
+        // Menu de création après tracé d'un rectangle au clic gauche sur le bureau.
+        if let Some((mpos, rect)) = self.draw_rect_menu {
+            let entries = vec![
+                menu::Entry::item("palisades", "Palisades"),
+                menu::Entry::sep(),
+                menu::Entry::item("std", "Standard Container"),
+                menu::Entry::item("svg", "SVG Button Container"),
+                menu::Entry::item("portal", "Folder Portal"),
+                menu::Entry::item("android", "Android Folder"),
+                menu::Entry::sub(
+                    "Widgets",
+                    vec![
+                        menu::Entry::item("w:Clock", "Clock Gadget"),
+                        menu::Entry::item("w:Sysmon", "System Monitor"),
+                        menu::Entry::item("w:PostIt", "Post-it Note"),
+                        menu::Entry::item("w:NowPlaying", "Now Playing"),
+                        menu::Entry::item("w:Radio", "Radio"),
+                        menu::Entry::item("w:Football", "Football"),
+                    ],
+                ),
+            ];
+            let (mrect, clicked) = menu::show(ctx, Id::new("draw_create_menu"), mpos, &entries, 218.0);
+            self.menu_rect = Some(mrect);
+            if let Some(id) = clicked {
+                if id == "palisades" {
+                    self.dashboard_open = true;
+                } else {
+                    self.create_from_rect(&id, rect, sw, sh);
+                }
+                self.draw_rect_menu = None;
+            }
+        }
+
         self.frame_stats.record(frame_now, any_anim);
     }
+}
+
+/// Texte d'un Post-it : cle "text" (Rust) sinon "XamlText" (.NET FlowDocument).
+fn postit_plain_text(custom: &serde_json::Value) -> String {
+    if let Some(t) = custom.get("text").and_then(|v| v.as_str()) {
+        return t.to_string();
+    }
+    let raw = custom
+        .get("XamlText")
+        .or_else(|| custom.get("xaml_text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    xaml_plain_text(raw)
+}
+
+fn xaml_plain_text(xml: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut tag = String::new();
+    for ch in xml.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag.clear();
+            continue;
+        }
+        if ch == '>' {
+            in_tag = false;
+            let t = tag.trim().to_ascii_lowercase();
+            if t.starts_with("/paragraph") || t.starts_with("linebreak") {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        if in_tag {
+            tag.push(ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    let out = out
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'");
+    out.lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Découpe le nom d'une icône du bureau en 2 lignes max (14 caractères/ligne).
+fn desktop_label_lines(name: &str) -> Vec<String> {
+    let max = 14usize;
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        return vec![name.to_string()];
+    }
+    let first: String = chars[..max].iter().collect();
+    let rest: String = chars[max..].iter().collect();
+    let mut second: String = rest.chars().take(max - 1).collect();
+    if rest.chars().count() > max - 1 {
+        second.push('…');
+    }
+    vec![first.trim_end().to_string(), second]
 }
 
 fn icons_tmp(_ui: &mut egui::Ui) -> &mut IconCache {
