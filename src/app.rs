@@ -3798,15 +3798,27 @@ impl PalisadesApp {
                                     } else {
                                         let (title_rect, title_resp) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                         if !is_side_curtain {
-                                            let align_center = Pos2::new(title_rect.center().x, title_rect.center().y);
+                                            // WPF : HeaderBar 34 px, titre dans un Grid ColumnSpan=3
+                                            // HorizontalAlignment/VerticalAlignment=Center, SemiBold
+                                            // -> centré horizontalement sur tout le header et
+                                            // verticalement au milieu de la barre (17 px), pas au
+                                            // milieu de la cellule entre les boutons (15 px, décalé).
+                                            let header_cy = if collapsed_header {
+                                                fy + fh.max(34.0) * 0.5
+                                            } else {
+                                                fy + 17.0
+                                            };
+                                            let align_center = Pos2::new(fx + fw * 0.5, header_cy);
                                             // WPF : FontSize = TitleFontSize tel quel (14.7 chez l'utilisateur).
                                             let font_size = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
                                             let display_title = if c.show_counter {
                                                 format!("{} ({})", truncate_name(&c.name, 26), display_items.len())
                                             } else {
-                                                truncate_name(&c.name, 30)
+                                                c.name.clone()
                                             };
-                                            ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
+                                            let tfont = semibold(font_size.clamp(9.0, 20.0));
+                                            let display_title = dashboard::truncate_to_width(ui, &display_title, tfont.clone(), title_w.max(20.0));
+                                            ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, tfont, title_c);
                                             if title_resp.hovered() {
                                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                             }
@@ -6363,6 +6375,52 @@ mod tests {
         assert!(
             app.config.containers[0].is_expanded,
             "survol après sortie rouvre le conteneur"
+        );
+    }
+
+    #[test]
+    fn container_header_title_centered_in_header_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "Centered".into();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 320.0;
+            c.height = 180.0;
+            c.is_expanded = true;
+            c.auto_hide = false;
+            c.is_curtain_mode = false;
+            c.show_title = true;
+            c.title_font_size = 14.0;
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let mut found = None;
+        for cs in &out.shapes {
+            if let egui::Shape::Text(t) = &cs.shape {
+                if t.angle.abs() < 0.01 && t.galley.text().contains("Centered") {
+                    let center = t.pos + t.galley.rect.center().to_vec2();
+                    found = Some(center);
+                }
+            }
+        }
+        let center = found.expect("titre du header dessiné");
+        // Header 34 px : cadre à y+7, centre vertical = y+7+17 = 124 ; centre
+        // horizontal = x + width/2 = 260.
+        assert!(
+            (center.x - 260.0).abs() < 2.0,
+            "titre centré horizontalement : x={}",
+            center.x
+        );
+        assert!(
+            (center.y - 124.0).abs() < 2.0,
+            "titre centré verticalement dans le header : y={}",
+            center.y
         );
     }
 

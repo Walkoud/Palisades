@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Titres des headers de conteneurs centrés comme le XAML (2026-12-19)
+- **Titre du header** : centré horizontalement sur toute la largeur du header (`Grid ColumnSpan=3 HorizontalAlignment=Center`) et verticalement au milieu de la barre de 34 px (17 px depuis le haut du cadre, au lieu de 15 px dans la cellule entre boutons qui le décalait de 2 px vers le haut et ~15 px vers la droite). Police `semibold` comme le `FontWeight=SemiBold` du XAML (avant : proportionnelle regular), troncature à la largeur disponible entre les boutons (`…`). Test headless `container_header_title_centered_in_header_headless` (42 tests verts).
+
 ### Coins arrondis des conteneurs repliés de la taille du header (2026-12-19)
 - **Collapsed Height ≈ taille du header (ex. 49 px)** : le header replié ne passe plus en coins bas carrés quand sa hauteur visible est proche de 34 px. Une fois l'animation terminée, le header replié remplit la coque visible (`max(34, hauteur visible)`) et arrondit toujours ses 4 coins (fond + bordure), quelle que soit la `Collapsed Height` (30, 49, 55…). Pendant l'animation de repli, le header reste à 34 px pour laisser le contenu visible sous lui. Test headless `collapsed_container_same_height_as_header_keeps_rounded_bottom_headless` (41 tests verts).
 
