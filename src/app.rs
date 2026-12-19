@@ -112,6 +112,7 @@ fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32
 /// Taille d'une cellule d'icône du bureau sur l'overlay.
 const DESKTOP_ICON_W: f32 = 84.0;
 const DESKTOP_ICON_H: f32 = 96.0;
+const DESKTOP_GRID_ORIGIN: f32 = 12.0;
 
 #[derive(Clone)]
 struct DesktopIcon {
@@ -240,7 +241,11 @@ struct PalisadesApp {
     desktop_scan_at: Instant,
     /// Tracé au clic gauche sur le bureau vide → rectangle → menu de création.
     draw_rect: Option<(Pos2, Pos2)>,
-    draw_rect_menu: Option<(Pos2, Rect)>,
+    /// Menu de création : position d'ouverture + rectangle tracé (None = clic droit).
+    draw_rect_menu: Option<(Pos2, Option<Rect>)>,
+    /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
+    menu_outside_since: Option<Instant>,
+    // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
 }
 
 fn hash_bytes(b: &[u8]) -> u64 {
@@ -698,6 +703,7 @@ impl PalisadesApp {
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
             draw_rect_menu: None,
+            menu_outside_since: None,
         }
     }
 
@@ -714,6 +720,16 @@ impl PalisadesApp {
 
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    fn close_overlay_menus(&mut self) {
+        self.menu_for = None;
+        self.ctx_menu_for = None;
+        self.item_menu = None;
+        self.widget_menu = None;
+        self.draw_rect_menu = None;
+        self.menu_outside_since = None;
+        self.menu_rect = None;
     }
 
     fn apply_item_menu(&mut self, id: &str, im: &ItemMenuState, ctx: &egui::Context) {
@@ -922,7 +938,70 @@ impl PalisadesApp {
         }
         scanned.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
 
-        // Cases occupées par les containers et gadgets visibles.
+        let blocked = self.desktop_blocked_rects(sw, sh);
+        let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
+        let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
+
+        // Grille Windows 11 : chaque icône occupe une case, aucun chevauchement.
+        // 1) on garde les icônes qui ont déjà une position (mémorisée ou en session),
+        //    recalée sur la case libre la plus proche si elle est prise par un autre ;
+        let mut occupied: HashSet<(i32, i32)> = HashSet::new();
+        let mut placed: Vec<Option<DesktopIcon>> = Vec::with_capacity(scanned.len());
+        for (path, item) in scanned {
+            let known = old_pos
+                .remove(&path)
+                .or_else(|| {
+                    self.config
+                        .desktop_icon_positions
+                        .get(&path)
+                        .map(|[x, y]| Pos2::new(*x, *y))
+                });
+            if let Some(p) = known {
+                let cell = desktop_pos_cell(p);
+                let cell = if desktop_cell_free(cell, &occupied, &blocked, sw, sh, cols, rows) {
+                    cell
+                } else {
+                    nearest_free_cell(cell, &occupied, &blocked, sw, sh, cols, rows)
+                };
+                occupied.insert(cell);
+                placed.push(Some(DesktopIcon {
+                    path,
+                    item,
+                    pos: desktop_cell_pos(cell.0, cell.1),
+                }));
+            } else {
+                placed.push(Some(DesktopIcon {
+                    path,
+                    item,
+                    pos: Pos2::ZERO,
+                }));
+            }
+        }
+        // 2) les nouvelles icônes remplissent les premières cases libres, colonne
+        //    par colonne de haut en bas (ordre Windows 11), en évitant containers.
+        let mut new_icons: Vec<DesktopIcon> = Vec::with_capacity(placed.len());
+        for slot in placed.into_iter().flatten() {
+            if slot.pos != Pos2::ZERO {
+                new_icons.push(slot);
+            } else {
+                let cell = first_free_cell(&occupied, &blocked, sw, sh, cols, rows)
+                    .unwrap_or(nearest_free_cell((0, 0), &occupied, &blocked, sw, sh, cols, rows));
+                occupied.insert(cell);
+                new_icons.push(DesktopIcon {
+                    path: slot.path,
+                    item: slot.item,
+                    pos: desktop_cell_pos(cell.0, cell.1),
+                });
+            }
+        }
+        let keep: HashSet<String> = new_icons.iter().map(|i| i.path.clone()).collect();
+        self.desktop_selected.retain(|p| keep.contains(p));
+        self.desktop_icons = new_icons;
+        self.desktop_scan_at = Instant::now();
+    }
+
+    /// Rectangles occupés par les containers et gadgets visibles (cases interdites).
+    fn desktop_blocked_rects(&self, sw: f32, sh: f32) -> Vec<Rect> {
         let mut blocked: Vec<Rect> = Vec::new();
         for c in &self.config.containers {
             if !c.is_visible {
@@ -939,45 +1018,7 @@ impl PalisadesApp {
                 Vec2::new(g.width, g.height.max(80.0)),
             ));
         }
-
-        let mut new_icons: Vec<DesktopIcon> = Vec::new();
-        for (path, item) in scanned {
-            let pos = if let Some(p) = old_pos.remove(&path) {
-                p
-            } else if let Some([x, y]) = self.config.desktop_icon_positions.get(&path) {
-                Pos2::new(*x, *y)
-            } else {
-                let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as usize).max(1);
-                let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as usize).max(1);
-                let mut chosen = None;
-                'grid: for row in 0..rows {
-                    for col in 0..cols {
-                        let p = Pos2::new(
-                            12.0 + col as f32 * DESKTOP_ICON_W,
-                            12.0 + row as f32 * DESKTOP_ICON_H,
-                        );
-                        let r = Self::desktop_icon_rect(p);
-                        if blocked.iter().any(|b| b.expand(4.0).intersects(r)) {
-                            continue;
-                        }
-                        if new_icons.iter().any(|i| Self::desktop_icon_rect(i.pos).intersects(r)) {
-                            continue;
-                        }
-                        chosen = Some(p);
-                        break 'grid;
-                    }
-                }
-                chosen.unwrap_or(Pos2::new(
-                    12.0 + (new_icons.len() % 8) as f32 * DESKTOP_ICON_W,
-                    (sh - DESKTOP_ICON_H - 12.0).max(12.0),
-                ))
-            };
-            new_icons.push(DesktopIcon { path, item, pos });
-        }
-        let keep: HashSet<String> = new_icons.iter().map(|i| i.path.clone()).collect();
-        self.desktop_selected.retain(|p| keep.contains(p));
-        self.desktop_icons = new_icons;
-        self.desktop_scan_at = Instant::now();
+        blocked
     }
 
     fn desktop_icon_at(&self, p: Pos2) -> Option<usize> {
@@ -1092,15 +1133,31 @@ impl PalisadesApp {
         sw: f32,
         sh: f32,
     ) {
-        let (pressed, released, down, pos, ctrl) = ctx.input(|i| {
+        let (pressed, released, down, pos, ctrl, secondary_pressed) = ctx.input(|i| {
             (
                 i.pointer.primary_pressed(),
                 i.pointer.primary_released(),
                 i.pointer.primary_down(),
                 i.pointer.latest_pos().unwrap_or(pointer),
                 i.modifiers.ctrl || i.modifiers.command,
+                i.pointer.secondary_pressed(),
             )
         });
+        // Clic droit sur le bureau vide : même menu de création, centré sur le clic.
+        if secondary_pressed && !self.suspended && !on_overlay_ui && !menus_open {
+            if let Some(icon_idx) = self.desktop_icon_at(pos) {
+                let path = self.desktop_icons[icon_idx].path.clone();
+                if !self.desktop_selected.contains(&path) {
+                    self.desktop_selected.clear();
+                    self.desktop_selected.insert(path);
+                }
+            } else {
+                if !self.desktop_selected.is_empty() {
+                    self.desktop_selected.clear();
+                }
+                self.draw_rect_menu = Some((pos, None));
+            }
+        }
         if pressed && !self.suspended {
             if !on_overlay_ui && !menus_open {
                 if let Some(icon_idx) = self.desktop_icon_at(pos) {
@@ -1199,15 +1256,38 @@ impl PalisadesApp {
                             self.mark_dirty();
                         }
                     } else {
-                        // Snap léger (grille 8 px) + mémorise la position.
+                        // Relâchement : aimanté sur la grille, sans chevauchement
+                        // (comme Windows 11 : si la case est prise, la plus proche libre).
+                        let blocked = self.desktop_blocked_rects(sw, sh);
+                        let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
+                        let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
+                        let mut occupied: HashSet<(i32, i32)> = self
+                            .desktop_icons
+                            .iter()
+                            .filter(|i| !self.desktop_selected.contains(&i.path))
+                            .map(|i| desktop_pos_cell(i.pos))
+                            .collect();
+                        let mut chosen: Vec<(String, (i32, i32))> = Vec::new();
                         for idx in self.desktop_selected.clone() {
-                            if let Some(ic) = self.desktop_icons.iter_mut().find(|i| i.path == idx) {
-                                ic.pos.x = (ic.pos.x / 8.0).round() * 8.0;
-                                ic.pos.y = (ic.pos.y / 8.0).round() * 8.0;
-                                self.config
-                                    .desktop_icon_positions
-                                    .insert(ic.path.clone(), [ic.pos.x, ic.pos.y]);
+                            if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == idx) {
+                                let desired = desktop_pos_cell(ic.pos);
+                                let cell = if desktop_cell_free(desired, &occupied, &blocked, sw, sh, cols, rows) {
+                                    desired
+                                } else {
+                                    nearest_free_cell(desired, &occupied, &blocked, sw, sh, cols, rows)
+                                };
+                                occupied.insert(cell);
+                                chosen.push((idx, cell));
                             }
+                        }
+                        for (path, cell) in chosen {
+                            let p = desktop_cell_pos(cell.0, cell.1);
+                            if let Some(ic) = self.desktop_icons.iter_mut().find(|i| i.path == path) {
+                                ic.pos = p;
+                            }
+                            self.config
+                                .desktop_icon_positions
+                                .insert(path, [p.x, p.y]);
                         }
                         self.mark_dirty();
                     }
@@ -1226,7 +1306,7 @@ impl PalisadesApp {
                             self.desktop_selected.insert(p);
                         }
                     } else if r.width() >= 50.0 && r.height() >= 50.0 {
-                        self.draw_rect_menu = Some((pos, r));
+                        self.draw_rect_menu = Some((pos, Some(r)));
                     }
                 }
             }
@@ -1234,11 +1314,13 @@ impl PalisadesApp {
     }
 
     /// Crée un container ou un widget à partir du rectangle tracé sur le bureau.
-    fn create_from_rect(&mut self, id: &str, rect: Rect, sw: f32, sh: f32) {
-        let x = rect.left().clamp(0.0, (sw - 60.0).max(0.0));
-        let y = rect.top().clamp(0.0, (sh - 50.0).max(0.0));
-        let w = rect.width().clamp(160.0, sw);
-        let h = rect.height().clamp(110.0, sh);
+    fn create_from_rect(&mut self, id: &str, origin: Pos2, rect: Option<Rect>, sw: f32, sh: f32) {
+        let (ox, oy) = match rect {
+            Some(r) => (r.left(), r.top()),
+            None => (origin.x, origin.y),
+        };
+        let x = ox.clamp(0.0, (sw - 60.0).max(0.0));
+        let y = oy.clamp(0.0, (sh - 50.0).max(0.0));
         if let Some(kind) = id.strip_prefix("w:") {
             let (kind, title, dw, dh) = match kind {
                 "Clock" => (GadgetKind::Clock, "Clock Gadget", 270.0, 100.0),
@@ -1249,8 +1331,13 @@ impl PalisadesApp {
                 _ => (GadgetKind::Football, "Football", 380.0, 300.0),
             };
             let mut g = GadgetInstance::new(kind, title, x, y);
-            g.width = w.max(dw);
-            g.height = h.max(dh);
+            let (gw, gh) = if let Some(r) = rect {
+                (r.width().clamp(160.0, sw).max(120.0), r.height().clamp(110.0, sh).max(80.0))
+            } else {
+                (dw, dh)
+            };
+            g.width = gw;
+            g.height = gh;
             match kind {
                 GadgetKind::PostIt => {
                     g.custom = serde_json::json!({ "text": "Note...", "font_size": 16.0 })
@@ -1272,6 +1359,11 @@ impl PalisadesApp {
         if base.name.is_empty() || base.name == "Nouveau container" {
             base.name = "New Container".to_string();
         }
+        let (w, h) = if let Some(r) = rect {
+            (r.width().clamp(160.0, sw), r.height().clamp(110.0, sh))
+        } else {
+            (base.width.clamp(220.0, sw), base.height.clamp(140.0, sh))
+        };
         base.x = x;
         base.y = y;
         base.width = w;
@@ -2024,15 +2116,30 @@ impl PalisadesApp {
             || self.widget_menu.is_some()
             || self.draw_rect_menu.is_some();
         if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
-            if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.interact_pos()), self.menu_rect) {
+            if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.latest_pos()), self.menu_rect) {
                 if !r.contains(p) {
-                    self.menu_for = None;
-                    self.ctx_menu_for = None;
-                    self.item_menu = None;
-                    self.widget_menu = None;
-                    self.draw_rect_menu = None;
+                    self.close_overlay_menus();
                 }
             }
+        }
+        // Fermeture automatique quand la souris s'éloigne du menu (grâce 300 ms
+        // pour laisser le temps d'atteindre un sous-menu ou de bouger un peu).
+        if any_menu_open {
+            let ptr = ctx.input(|i| i.pointer.latest_pos());
+            let outside = matches!((ptr, self.menu_rect), (Some(p), Some(r)) if !r.contains(p));
+            if outside {
+                let since = *self.menu_outside_since.get_or_insert_with(Instant::now);
+                let grace = Duration::from_millis(300);
+                if since.elapsed() >= grace {
+                    self.close_overlay_menus();
+                } else {
+                    ctx.request_repaint_after(grace - since.elapsed());
+                }
+            } else {
+                self.menu_outside_since = None;
+            }
+        } else {
+            self.menu_outside_since = None;
         }
 
         let curtain_ids: Vec<String> = self.config.containers.iter().filter(|c| c.is_curtain_mode && !c.is_curtain_pinned).map(|c| c.id.clone()).collect();
@@ -3516,7 +3623,7 @@ impl PalisadesApp {
             }
         }
 
-        // Menu de création après tracé d'un rectangle au clic gauche sur le bureau.
+        // Menu de création après tracé d'un rectangle (clic gauche) ou clic droit.
         if let Some((mpos, rect)) = self.draw_rect_menu {
             let entries = vec![
                 menu::Entry::item("palisades", "Palisades"),
@@ -3543,9 +3650,10 @@ impl PalisadesApp {
                 if id == "palisades" {
                     self.dashboard_open = true;
                 } else {
-                    self.create_from_rect(&id, rect, sw, sh);
+                    self.create_from_rect(&id, mpos, rect, sw, sh);
                 }
                 self.draw_rect_menu = None;
+                self.menu_outside_since = None;
             }
         }
 
@@ -3603,6 +3711,100 @@ fn xaml_plain_text(xml: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Grille des icônes du bureau (comme Windows 11) : origine 12 px, cases 84x96.
+fn desktop_cell_pos(col: i32, row: i32) -> Pos2 {
+    Pos2::new(
+        DESKTOP_GRID_ORIGIN + col as f32 * DESKTOP_ICON_W,
+        DESKTOP_GRID_ORIGIN + row as f32 * DESKTOP_ICON_H,
+    )
+}
+
+fn desktop_pos_cell(pos: Pos2) -> (i32, i32) {
+    (
+        ((pos.x - DESKTOP_GRID_ORIGIN) / DESKTOP_ICON_W).round().max(0.0) as i32,
+        ((pos.y - DESKTOP_GRID_ORIGIN) / DESKTOP_ICON_H).round().max(0.0) as i32,
+    )
+}
+
+fn desktop_cell_free(
+    cell: (i32, i32),
+    occupied: &HashSet<(i32, i32)>,
+    blocked: &[Rect],
+    sw: f32,
+    sh: f32,
+    cols: i32,
+    rows: i32,
+) -> bool {
+    if cell.0 < 0 || cell.1 < 0 || cell.0 >= cols || cell.1 >= rows {
+        return false;
+    }
+    if occupied.contains(&cell) {
+        return false;
+    }
+    let r = Rect::from_min_size(
+        desktop_cell_pos(cell.0, cell.1),
+        Vec2::new(DESKTOP_ICON_W, DESKTOP_ICON_H),
+    );
+    if r.right() > sw || r.bottom() > sh {
+        return false;
+    }
+    !blocked.iter().any(|b| b.expand(4.0).intersects(r))
+}
+
+/// Première case libre en colonne-major (haut → bas puis colonne suivante).
+fn first_free_cell(
+    occupied: &HashSet<(i32, i32)>,
+    blocked: &[Rect],
+    sw: f32,
+    sh: f32,
+    cols: i32,
+    rows: i32,
+) -> Option<(i32, i32)> {
+    for col in 0..cols {
+        for row in 0..rows {
+            let c = (col, row);
+            if desktop_cell_free(c, occupied, blocked, sw, sh, cols, rows) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+/// Case libre la plus proche d'une case désirée (rayons croissants).
+fn nearest_free_cell(
+    desired: (i32, i32),
+    occupied: &HashSet<(i32, i32)>,
+    blocked: &[Rect],
+    sw: f32,
+    sh: f32,
+    cols: i32,
+    rows: i32,
+) -> (i32, i32) {
+    let max_ring = cols.max(rows) + 4;
+    for ring in 0..=max_ring {
+        let mut best: Option<(i32, i32, i32)> = None;
+        for dy in -ring..=ring {
+            for dx in -ring..=ring {
+                if dx.abs().max(dy.abs()) != ring {
+                    continue;
+                }
+                let c = (desired.0 + dx, desired.1 + dy);
+                if desktop_cell_free(c, occupied, blocked, sw, sh, cols, rows) {
+                    let d2 = dx * dx + dy * dy;
+                    if best.map(|b| d2 < b.0).unwrap_or(true) {
+                        best = Some((d2, c.0, c.1));
+                    }
+                }
+            }
+        }
+        if let Some((_, x, y)) = best {
+            return (x, y);
+        }
+    }
+    (desired.0.max(0), desired.1.max(0))
 }
 
 /// Découpe le nom d'une icône du bureau en 2 lignes max (14 caractères/ligne).
