@@ -19,6 +19,7 @@ pub enum RadioEvent {
     Playing(String),
     Stopped,
     Error(String),
+    Icon { url: String, bytes: Vec<u8> },
 }
 
 pub fn spawn_worker(cmd_rx: Receiver<RadioCmd>, ev_tx: Sender<RadioEvent>) {
@@ -29,22 +30,29 @@ pub fn spawn_worker(cmd_rx: Receiver<RadioCmd>, ev_tx: Sender<RadioEvent>) {
         let mut playing_name = String::new();
         loop {
             match cmd_rx.recv_timeout(Duration::from_millis(300)) {
-                Ok(RadioCmd::Search(q)) => match search(&q) {
-                    Ok(stations) => {
-                        let _ = ev_tx.send(RadioEvent::Stations(stations));
-                    }
-                    Err(e) => {
-                        let _ = ev_tx.send(RadioEvent::Error(e));
-                    }
-                },
+                Ok(RadioCmd::Search(q)) => {
+                    // Recherche hors du thread audio pour ne pas bloquer Play/Volume.
+                    let tx = ev_tx.clone();
+                    std::thread::spawn(move || match search(&q) {
+                        Ok(stations) => {
+                            let _ = tx.send(RadioEvent::Stations(stations));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(RadioEvent::Error(format!(
+                                "Offline — cannot reach Radio Browser ({})",
+                                e
+                            )));
+                        }
+                    });
+                }
                 Ok(RadioCmd::Play { url, name }) => {
                     match start_playback(&url, &mut stream, &mut sink, volume) {
                         Ok(()) => {
                             playing_name = name.clone();
                             let _ = ev_tx.send(RadioEvent::Playing(name));
                         }
-                        Err(e) => {
-                            let _ = ev_tx.send(RadioEvent::Error(format!("Playback failed: {}", e)));
+                        Err(_) => {
+                            let _ = ev_tx.send(RadioEvent::Error("Stream error".to_string()));
                         }
                     }
                 }
@@ -96,7 +104,10 @@ impl<R: std::io::Read> std::io::Read for NonSeekReader<R> {
 
 impl<R: std::io::Read> std::io::Seek for NonSeekReader<R> {
     fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "stream radio"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "stream radio",
+        ))
     }
 }
 
@@ -116,7 +127,11 @@ fn start_playback(
         .call()
         .map_err(|e| e.to_string())?;
     let reader = BufReader::new(resp.into_reader());
-    let decoder = rodio::decoder::DecoderBuilder::new().with_data(NonSeekReader(reader)).with_seekable(false).build().map_err(|e| e.to_string())?;
+    let decoder = rodio::decoder::DecoderBuilder::new()
+        .with_data(NonSeekReader(reader))
+        .with_seekable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
     let player = rodio::Player::connect_new(&stream.as_ref().unwrap().mixer());
     player.set_volume(volume);
     player.append(decoder);
@@ -124,9 +139,31 @@ fn start_playback(
     Ok(())
 }
 
+/// Télécharge un favicon de station (borné à 300 Ko, timeout court).
+pub fn download_favicon(url: &str) -> Vec<u8> {
+    use std::io::Read;
+    if url.trim().is_empty() {
+        return Vec::new();
+    }
+    let Ok(resp) = ureq::get(url)
+        .set("User-Agent", "Palisades/1.0 (Windows; desktop-widget)")
+        .timeout(Duration::from_secs(6))
+        .call()
+    else {
+        return Vec::new();
+    };
+    let mut buf = Vec::new();
+    let _ = resp.into_reader().take(300_000).read_to_end(&mut buf);
+    if image::load_from_memory(&buf).is_ok() {
+        buf
+    } else {
+        Vec::new()
+    }
+}
+
 fn fetch_stations(url: &str) -> Result<Vec<Station>, String> {
     let body = ureq::get(url)
-        .set("User-Agent", "PalisadesRust/0.1")
+        .set("User-Agent", "Palisades/1.0 (Windows; desktop-widget)")
         .timeout(Duration::from_secs(15))
         .call()
         .map_err(|e| e.to_string())?
@@ -136,9 +173,15 @@ fn fetch_stations(url: &str) -> Result<Vec<Station>, String> {
     Ok(items
         .iter()
         .map(|v| {
-            let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let get = |k: &str| {
+                v.get(k)
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
             let resolved = get("url_resolved");
             Station {
+                uuid: get("stationuuid"),
                 name: get("name"),
                 url: if resolved.is_empty() { get("url") } else { resolved },
                 country: get("country"),
@@ -146,6 +189,7 @@ fn fetch_stations(url: &str) -> Result<Vec<Station>, String> {
                 bitrate: v.get("bitrate").and_then(|x| x.as_i64()).unwrap_or(0),
                 homepage: get("homepage"),
                 favicon: get("favicon"),
+                codec: get("codec"),
             }
         })
         .filter(|s| !s.url.is_empty())
@@ -173,7 +217,7 @@ pub fn search(query: &str) -> Result<Vec<Station>, String> {
     ))
 }
 
-fn percent_encode(s: &str) -> String {
+pub fn percent_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {

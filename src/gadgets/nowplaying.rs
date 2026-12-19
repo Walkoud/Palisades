@@ -22,6 +22,7 @@ pub enum MediaCmd {
     Next,
     Previous,
     PinSource(Option<String>),
+    Seek(f64),
 }
 
 impl MediaState {

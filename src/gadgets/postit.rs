@@ -80,15 +80,159 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
     ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
         if content.width() > 20.0 && content.height() > 14.0 {
             let rows = ((content.height() / (view.font_size.max(8.0) * 1.3)).floor() as usize).max(2);
-            let _ = ui.add(
-                egui::TextEdit::multiline(view.text)
-                    .id(text_id)
-                    .frame(egui::Frame::NONE)
-                    .font(FontId::proportional(*view.font_size))
-                    .text_color(fg)
-                    .desired_rows(rows)
-                    .desired_width(content.width()),
-            );
+            let mut out = egui::TextEdit::multiline(view.text)
+                .id(text_id)
+                .frame(egui::Frame::NONE)
+                .font(FontId::proportional(*view.font_size))
+                .text_color(fg)
+                .desired_rows(rows)
+                .desired_width(content.width())
+                .show(ui);
+            // ----- Liste de tâches : cases ☐/☑ cliquables + Entrée intelligente -----
+            // (RichTextBox + CheckBox inline du .NET).
+            let chars: Vec<char> = view.text.chars().collect();
+            let line_starts: Vec<usize> = {
+                let mut v = vec![0usize];
+                for (i, c) in chars.iter().enumerate() {
+                    if *c == '\n' {
+                        v.push(i + 1);
+                    }
+                }
+                v
+            };
+            let font_px = view.font_size.max(8.0);
+            let box_size = (font_px * 0.9).clamp(10.0, 20.0);
+            let click_pos = out
+                .response
+                .clicked()
+                .then(|| out.response.interact_pointer_pos())
+                .flatten();
+            let mut toggle_line: Option<usize> = None;
+            let mut hover_box = false;
+            let mut prev_ended_nl = true;
+            let mut line_idx = 0usize;
+            let painter = ui.painter().clone();
+            for (ri, pr) in out.galley.rows.iter().enumerate() {
+                let starts_para = ri == 0 || prev_ended_nl;
+                prev_ended_nl = pr.ends_with_newline;
+                if !starts_para {
+                    continue;
+                }
+                let li = line_idx;
+                line_idx += 1;
+                let start = *line_starts.get(li).unwrap_or(&usize::MAX);
+                if start >= chars.len() {
+                    continue;
+                }
+                let c0 = chars[start];
+                if (c0 != '☐' && c0 != '☑') || chars.get(start + 1) != Some(&' ') {
+                    continue;
+                }
+                let gpos = out
+                    .galley
+                    .rows
+                    .get(ri)
+                    .and_then(|r| r.row.glyphs.first())
+                    .map(|g| g.pos)
+                    .unwrap_or(Pos2::ZERO);
+                let rx = out.galley_pos.x + pr.pos.x + gpos.x;
+                let ry = out.galley_pos.y + pr.pos.y + pr.row.size.y * 0.5;
+                let box_rect = Rect::from_center_size(
+                    Pos2::new(rx + box_size * 0.5, ry),
+                    Vec2::splat(box_size),
+                );
+                // Dessine la case par-dessus le glyphe ☐/☑ du texte.
+                painter.rect_filled(box_rect, CornerRadius::same(2), Color32::WHITE);
+                painter.rect_stroke(
+                    box_rect,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, Color32::from_rgb(0x30, 0x30, 0x30)),
+                    egui::StrokeKind::Inside,
+                );
+                if c0 == '☑' {
+                    let chk = Stroke::new((box_size * 0.14).max(1.4), Color32::from_rgb(0x10, 0x10, 0x10));
+                    painter.line_segment(
+                        [
+                            Pos2::new(box_rect.left() + box_size * 0.20, box_rect.center().y + box_size * 0.02),
+                            Pos2::new(box_rect.left() + box_size * 0.42, box_rect.center().y + box_size * 0.26),
+                        ],
+                        chk,
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(box_rect.left() + box_size * 0.42, box_rect.center().y + box_size * 0.26),
+                            Pos2::new(box_rect.left() + box_size * 0.80, box_rect.center().y - box_size * 0.24),
+                        ],
+                        chk,
+                    );
+                }
+                if let Some(cp) = click_pos {
+                    if box_rect.expand(3.0).contains(cp) {
+                        toggle_line = Some(start);
+                    }
+                }
+                if ui.rect_contains_pointer(box_rect.expand(2.0)) {
+                    hover_box = true;
+                }
+            }
+            if hover_box {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let mut caret_after: Option<usize> = None;
+            if let Some(start) = toggle_line {
+                let repl = if chars[start] == '☐' { '☑' } else { '☐' };
+                let mut nc = chars.clone();
+                nc[start] = repl;
+                *view.text = nc.into_iter().collect();
+                changed = true;
+            } else {
+                let enter = ui
+                    .ctx()
+                    .input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+                if enter && out.response.changed() {
+                    if let Some(range) = out.cursor_range {
+                        let cur = range.primary.index.0;
+                        if cur > 0 && cur <= chars.len() && chars[cur - 1] == '\n' {
+                            let nl = cur - 1;
+                            let prev_start = chars[..nl]
+                                .iter()
+                                .rposition(|c| *c == '\n')
+                                .map(|p| p + 1)
+                                .unwrap_or(0);
+                            let prev = &chars[prev_start..nl];
+                            if prev.len() >= 2
+                                && (prev[0] == '☐' || prev[0] == '☑')
+                                && prev[1] == ' '
+                            {
+                                if prev[2..].iter().all(|c| c.is_whitespace()) {
+                                    // Entrée sur une case vide : retire la case (pas de nouvelle ligne).
+                                    let mut nc: Vec<char> = chars[..prev_start].to_vec();
+                                    nc.extend_from_slice(&chars[cur..]);
+                                    *view.text = nc.into_iter().collect();
+                                    caret_after = Some(prev_start);
+                                } else {
+                                    // Entrée sur une tâche : nouvelle case sur la ligne suivante.
+                                    let mut nc: Vec<char> = chars[..cur].to_vec();
+                                    nc.extend(['☐', ' ']);
+                                    nc.extend_from_slice(&chars[cur..]);
+                                    *view.text = nc.into_iter().collect();
+                                    caret_after = Some(cur + 2);
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(ci) = caret_after {
+                out.state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(ci),
+                    )));
+                out.state.store(ui.ctx(), text_id);
+                ui.ctx().request_repaint();
+            }
             if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                 *view.menu = None;
             }

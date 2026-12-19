@@ -1,11 +1,13 @@
 use crate::gadgets::football::MatchInfo;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::io::Read;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub enum FootballCmd {
-    Refresh { league: String },
+    Refresh { leagues: Vec<String> },
 }
 
 pub fn spawn_worker(
@@ -13,18 +15,109 @@ pub fn spawn_worker(
     ev_tx: Sender<Result<Vec<MatchInfo>, String>>,
 ) {
     std::thread::spawn(move || {
+        let mut cache: HashMap<String, Vec<u8>> = HashMap::new();
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
-                FootballCmd::Refresh { league } => {
-                    let _ = ev_tx.send(fetch(&league));
+                FootballCmd::Refresh { leagues } => {
+                    let res = fetch_leagues(&leagues, &mut cache);
+                    let _ = ev_tx.send(res);
                 }
             }
         }
     });
 }
 
-pub fn fetch(league: &str) -> Result<Vec<MatchInfo>, String> {
-    let slug = if league.trim().is_empty() { "eng.1" } else { league.trim() };
+pub fn fetch_leagues(
+    leagues: &[String],
+    cache: &mut HashMap<String, Vec<u8>>,
+) -> Result<Vec<MatchInfo>, String> {
+    let mut list: Vec<String> = leagues
+        .iter()
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if list.is_empty() {
+        list.push("eng.1".to_string());
+    }
+    {
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        list.retain(|l| seen.insert(l.clone()));
+    }
+    let mut all: Vec<MatchInfo> = Vec::new();
+    let mut last_err: Option<String> = None;
+    // Une ligue morte ne casse pas le widget : comme LoadLeagueAsync du .NET.
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = list
+            .iter()
+            .map(|slug| {
+                let slug = slug.clone();
+                scope.spawn(move || fetch_league(&slug))
+            })
+            .collect();
+        for h in handles {
+            match h.join() {
+                Ok(Ok(mut ms)) => all.append(&mut ms),
+                Ok(Err(e)) => last_err = Some(e),
+                Err(_) => last_err = Some("Football fetch panicked".to_string()),
+            }
+        }
+    });
+    if all.is_empty() {
+        if let Some(e) = last_err {
+            return Err(e);
+        }
+        return Ok(Vec::new());
+    }
+    // Déduplique par ligue/id (comme le .NET).
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|m| seen.insert(format!("{}/{}", m.league_slug, m.id)));
+
+    // Télécharge en parallèle les logos manquants (cache mémoire entre refreshs).
+    let mut urls: Vec<String> = Vec::new();
+    for m in &all {
+        for u in [&m.home_logo, &m.away_logo, &m.league_logo] {
+            if !u.is_empty() && !cache.contains_key(u) && !urls.contains(u) {
+                urls.push(u.clone());
+            }
+        }
+    }
+    for chunk in urls.chunks(12) {
+        let fetched: Vec<(String, Vec<u8>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|u| {
+                    let u = u.clone();
+                    scope.spawn(move || {
+                        let b = download_image(&u);
+                        (u, b)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .filter(|(_, b)| !b.is_empty())
+                .collect()
+        });
+        for (u, b) in fetched {
+            cache.insert(u, b);
+        }
+    }
+    for m in all.iter_mut() {
+        if let Some(b) = cache.get(&m.home_logo) {
+            m.home_logo_bytes = b.clone();
+        }
+        if let Some(b) = cache.get(&m.away_logo) {
+            m.away_logo_bytes = b.clone();
+        }
+        if let Some(b) = cache.get(&m.league_logo) {
+            m.league_logo_bytes = b.clone();
+        }
+    }
+    Ok(all)
+}
+
+fn fetch_league(slug: &str) -> Result<Vec<MatchInfo>, String> {
     let url = format!(
         "https://cdn.espn.com/core/soccer/scoreboard?league={}&xhr=1",
         slug
@@ -37,50 +130,70 @@ pub fn fetch(league: &str) -> Result<Vec<MatchInfo>, String> {
         .into_string()
         .map_err(|e| e.to_string())?;
     let root: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let data = root.get("content").and_then(|c| c.get("sbData")).unwrap_or(&root);
+    let data = root
+        .get("content")
+        .and_then(|c| c.get("sbData"))
+        .unwrap_or(&root);
+    let league_obj = data
+        .get("leagues")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first());
+    let league_name = league_obj
+        .and_then(|l| l.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(slug)
+        .to_string();
+    let league_logo = league_obj
+        .and_then(|l| l.get("logos"))
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|l| l.get("href"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let mut out = Vec::new();
     if let Some(events) = data.get("events").and_then(|v| v.as_array()) {
         for event in events {
-            if let Some(m) = parse_event(event, slug) {
+            if let Some(m) = parse_event(event, slug, &league_name, &league_logo) {
                 out.push(m);
             }
-            if out.len() >= 30 {
-                break;
-            }
         }
-    }
-    let mut out = out;
-    for m in out.iter_mut() {
-        if !m.home_logo.is_empty() { m.home_logo_bytes = download_image(&m.home_logo); }
-        if !m.away_logo.is_empty() { m.away_logo_bytes = download_image(&m.away_logo); }
     }
     Ok(out)
 }
 
 fn download_image(url: &str) -> Vec<u8> {
-    use std::io::Read;
-    let Ok(resp) = ureq::get(url).timeout(Duration::from_secs(5)).call() else { return Vec::new() };
+    if url.is_empty() {
+        return Vec::new();
+    }
+    let Ok(resp) = ureq::get(url)
+        .set("User-Agent", "Mozilla/5.0 PalisadesRust/0.1")
+        .timeout(Duration::from_secs(5))
+        .call()
+    else {
+        return Vec::new();
+    };
     let mut buf = Vec::new();
-    let _ = resp.into_reader().take(300_000).read_to_end(&mut buf);
+    let _ = resp.into_reader().take(400_000).read_to_end(&mut buf);
     buf
 }
 
-fn score_str(v: &Value) -> String {
+fn score_opt(v: &Value) -> Option<String> {
     match v {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                i.to_string()
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() || t == "-" {
+                None
             } else {
-                n.to_string()
+                Some(t.to_string())
             }
         }
+        Value::Number(n) => Some(n.to_string()),
         Value::Object(_) => v
             .get("displayValue")
             .or_else(|| v.get("value"))
-            .map(score_str)
-            .unwrap_or_else(|| "-".to_string()),
-        _ => "-".to_string(),
+            .and_then(score_opt),
+        _ => None,
     }
 }
 
@@ -95,66 +208,170 @@ fn team_field(team: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
-fn parse_event(event: &Value, slug: &str) -> Option<MatchInfo> {
+fn str_field(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(s) = v.get(*k).and_then(|x| x.as_str()) {
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Convertit "YYYY-MM-DDTHH:MM[:SS][Z|±HH:MM]" en secondes Unix UTC.
+pub fn parse_iso_utc(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 16 {
+        return None;
+    }
+    let num = |a: usize, b2: usize| -> Option<i64> {
+        std::str::from_utf8(&b[a..b2]).ok()?.parse::<i64>().ok()
+    };
+    let y = num(0, 4)?;
+    let mo = num(5, 7)?;
+    let d = num(8, 10)?;
+    let hh = num(11, 13)?;
+    let mi = num(14, 16)?;
+    let mut sec = 0i64;
+    let mut pos = 16usize;
+    if b.get(pos) == Some(&b':') && b.len() >= pos + 3 {
+        sec = num(pos + 1, pos + 3)?;
+        pos += 3;
+    }
+    let mut offset = 0i64;
+    let rest = &s[pos.min(s.len())..];
+    if rest.starts_with('+') || rest.starts_with('-') {
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let rb = rest.as_bytes();
+        let mut oh = 0i64;
+        let mut om = 0i64;
+        if rb.len() >= 6 && rb[3] == b':' {
+            oh = std::str::from_utf8(&rb[1..3]).ok()?.parse().ok()?;
+            om = std::str::from_utf8(&rb[4..6]).ok()?.parse().ok()?;
+        } else if rb.len() >= 5 {
+            oh = std::str::from_utf8(&rb[1..3]).ok()?.parse().ok()?;
+            om = std::str::from_utf8(&rb[3..5]).ok()?.parse().ok()?;
+        }
+        offset = sign * (oh * 3600 + om * 60);
+    }
+    let days = days_from_civil(y, mo, d);
+    Some(days * 86400 + hh * 3600 + mi * 60 + sec - offset)
+}
+
+/// Jours depuis 1970-01-01 (algorithme civil de Hinnant).
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn parse_event(
+    event: &Value,
+    slug: &str,
+    league_name: &str,
+    league_logo: &str,
+) -> Option<MatchInfo> {
     let comp = event.get("competitions")?.get(0)?;
     let competitors = comp.get("competitors")?.as_array()?;
     let mut home = String::new();
     let mut away = String::new();
-    let mut home_score = "-".to_string();
-    let mut away_score = "-".to_string();
+    let mut home_id = String::new();
+    let mut away_id = String::new();
+    let mut home_abbr = String::new();
+    let mut away_abbr = String::new();
+    let mut home_score = None;
+    let mut away_score = None;
     let mut home_logo = String::new();
     let mut away_logo = String::new();
     for c in competitors {
         let side = c.get("homeAway").and_then(|v| v.as_str()).unwrap_or("");
         let team = c.get("team");
-        let (name_v, logo_v, score_v) = match team {
+        let (name_v, id_v, abbr_v, logo_v) = match team {
             Some(t) => (
                 team_field(t, &["displayName", "shortDisplayName", "name"]),
+                str_field(t, &["id"]),
+                team_field(t, &["abbreviation", "abbr"]),
                 team_field(t, &["logo", "href"]),
-                c.get("score").cloned().unwrap_or(Value::Null),
             ),
-            None => (String::new(), String::new(), Value::Null),
+            None => (String::new(), String::new(), String::new(), String::new()),
         };
+        let score_v = c.get("score").map(score_opt).unwrap_or(None);
         if side == "home" {
             home = name_v;
+            home_id = c
+                .get("id")
+                .and_then(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id_v);
+            home_abbr = abbr_v;
             home_logo = logo_v;
-            home_score = score_str(&score_v);
+            home_score = score_v;
         } else if side == "away" {
             away = name_v;
+            away_id = c
+                .get("id")
+                .and_then(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id_v);
+            away_abbr = abbr_v;
             away_logo = logo_v;
-            away_score = score_str(&score_v);
+            away_score = score_v;
         }
     }
     if home.is_empty() && away.is_empty() {
         return None;
     }
-    let status_type = comp.get("status").and_then(|s| s.get("type"));
-    let status = status_type
+    let status_obj = comp.get("status").or_else(|| event.get("status"));
+    let type_obj = status_obj.and_then(|s| s.get("type"));
+    let state = type_obj
+        .and_then(|t| t.get("state"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("pre")
+        .to_string();
+    let status_detail = type_obj
         .and_then(|t| t.get("shortDetail").or_else(|| t.get("detail")))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let clock = comp
-        .get("status")
+    let clock = status_obj
         .and_then(|s| s.get("displayClock"))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let league_name = event
-        .get("leagues")
-        .and_then(|v| v.get(0))
-        .and_then(|l| l.get("name"))
+    let id = event
+        .get("id")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .or_else(|| event.get("id").and_then(|v| v.as_u64().map(|n| n.to_string())))
+        .unwrap_or_default();
+    let date_str = event
+        .get("date")
         .and_then(|v| v.as_str())
-        .unwrap_or(slug)
-        .to_string();
+        .or_else(|| comp.get("date").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let utc_secs = parse_iso_utc(date_str);
     Some(MatchInfo {
-        league: league_name,
+        id,
+        league_slug: slug.to_string(),
+        league: league_name.to_string(),
+        league_logo: league_logo.to_string(),
+        league_logo_bytes: Vec::new(),
         home,
         away,
+        home_id,
+        away_id,
+        home_abbr,
+        away_abbr,
         home_score,
         away_score,
-        status,
-        detail: clock,
+        state,
+        clock,
+        status_detail,
+        utc_secs,
         home_logo,
         away_logo,
         home_logo_bytes: Vec::new(),

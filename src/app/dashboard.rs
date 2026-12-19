@@ -30,6 +30,64 @@ fn paint_minus(p: &egui::Painter, c: Pos2, w: f32, color: Color32, stroke_w: f32
     );
 }
 
+/// Tronque un texte pour tenir dans `max_w` pixels (ellipse …).
+fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, max_w: f32) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let measure = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_string(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    if measure(text) <= max_w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut n = chars.len();
+    while n > 1 {
+        n -= 1;
+        let mut s: String = chars.iter().take(n).collect();
+        s.push('…');
+        if measure(&s) <= max_w {
+            return s;
+        }
+    }
+    "…".to_string()
+}
+
+/// Formate des secondes en "m:ss" (ou "h:mm:ss").
+fn fmt_secs(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, sec)
+    } else {
+        format!("{}:{:02}", m, sec)
+    }
+}
+
+/// Glyphe précédent/suivant dessiné (triangle + barre verticale).
+fn draw_skip_glyph(p: &egui::Painter, c: Pos2, prev: bool, color: egui::Color32) {
+    let dir = if prev { -1.0f32 } else { 1.0f32 };
+    // Triangle.
+    let a = Pos2::new(c.x - 4.5 * dir, c.y - 5.5);
+    let b = Pos2::new(c.x - 4.5 * dir, c.y + 5.5);
+    let d = Pos2::new(c.x + 3.5 * dir, c.y);
+    p.add(egui::Shape::convex_polygon(vec![a, b, d], color, Stroke::NONE));
+    // Barre verticale du côté opposé à la pointe.
+    p.line_segment(
+        [
+            Pos2::new(c.x + 4.5 * dir, c.y - 5.5),
+            Pos2::new(c.x + 4.5 * dir, c.y + 5.5),
+        ],
+        Stroke::new(1.6, color),
+    );
+}
+
 /// Style global de la fenêtre dashboard, calqué sur Ressources/ArcticShelterTheme.xaml :
 /// coins carrés (CornerRadius=0 partout), boutons transparents à bordure 1 px,
 /// survol = fond accent + texte sombre, champs #0B0F13.
@@ -847,14 +905,17 @@ impl PalisadesApp {
     fn page_dashboard(&mut self, ui: &mut Ui, remove_c: &std::cell::Cell<Option<usize>>, remove_g: &std::cell::Cell<Option<usize>>) {
         let gap = 16.0;
         let total_w = ui.available_width();
-        let narrow = total_w < 860.0;
-        let right_w = if narrow { total_w } else { 340.0f32.min((total_w * 0.36).max(280.0)) };
-        let left_w = if narrow { total_w } else { (total_w - right_w - gap - 20.0).max(260.0) };
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        // Grille DashboardPanel du XAML : colonne * + colonne fixe 340 px.
+        let right_w = 340.0f32.min(total_w);
+        let left_w = (total_w - right_w - gap).max(220.0);
+        ui.horizontal_top(|ui| {
+            // item_spacing à zéro : les deux colonnes doivent tenir côte à côte
+            // sans jamais passer à la ligne (sinon le panneau de droite disparaît
+            // sous le pli).
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 6.0);
             // -------- Colonne gauche : containers + widgets actifs --------
-            ui.allocate_ui_with_layout(
-                Vec2::new(left_w, ui.available_height()),
+            let left_resp = ui.allocate_ui_with_layout(
+                Vec2::new(left_w, ui.available_height().max(400.0)),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left_w);
@@ -1158,25 +1219,26 @@ impl PalisadesApp {
                     });
                 },
             );
+            let left_h = left_resp.response.rect.height();
             ui.add_space(gap);
             // -------- Colonne droite : Widget Customization (340 px) --------
             ui.allocate_ui_with_layout(
-                Vec2::new(right_w, ui.available_height()),
+                Vec2::new(right_w, ui.available_height().max(400.0)),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(right_w);
-                    let panel_h = ui.available_height().max(240.0);
+                    let panel_h = (left_h - 32.0).max(320.0);
                     Frame::new()
                         .fill(GUI_CARD)
                         .stroke(Stroke::new(1.0, GUI_BORDER))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(16))
-                        .outer_margin(egui::Margin { left: if narrow { 0 } else { 16 }, right: 0, top: 0, bottom: 0 })
+                        .outer_margin(egui::Margin::ZERO)
                         .show(ui, |ui| {
-                            let inner_w = (right_w - if narrow { 32.0 } else { 48.0 }).max(120.0);
+                            let inner_w = (right_w - 32.0).max(120.0);
                             ui.set_width(inner_w);
                             ui.set_max_width(inner_w);
-                            ui.set_min_size(Vec2::new(inner_w, panel_h - 32.0));
+                            ui.set_min_size(Vec2::new(inner_w, panel_h));
                             let widget_sel = self.selected_container.is_none()
                                 && self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false);
                             if widget_sel {
@@ -1887,7 +1949,7 @@ impl PalisadesApp {
                 ui.label(egui::RichText::new("Snapshots").size(16.0).strong().color(ACCENT));
                 {
                     if ui.button("+ Capture Snapshot").clicked() {
-                        let (y, mo, d, h, mi, s, _) = clock::now_parts();
+                        let (y, mo, d, h, mi, _s, _) = clock::now_parts();
                         let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
                         let name = if self.snap_name.is_empty() {
                             format!("Snapshot {}", self.config.snapshots.len() + 1)
@@ -3263,7 +3325,218 @@ impl PalisadesApp {
                     }
                 }
                 if g.kind == GadgetKind::Football {
-                    field_label(ui, "Favorite teams (click a team in the widget to follow)");
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    section_label(ui, "Football Settings");
+                    ui.add_space(4.0);
+                    let fget_u = |g: &GadgetInstance, k: &str, d: f64| {
+                        g.custom
+                            .get(k)
+                            .or_else(|| {
+                                g.custom.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(d)
+                    };
+                    let fget_b = |g: &GadgetInstance, k: &str, d: bool| {
+                        g.custom
+                            .get(k)
+                            .or_else(|| {
+                                g.custom.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(d)
+                    };
+                    let fget_s = |g: &GadgetInstance, k: &str, d: &str| -> String {
+                        g.custom
+                            .get(k)
+                            .or_else(|| {
+                                g.custom.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(d)
+                            .to_string()
+                    };
+                    let mut refresh_m = fget_u(g, "RefreshMinutes", 10.0) as u32;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Refresh");
+                        egui::ComboBox::from_id_salt("fb_refresh_min")
+                            .width(110.0)
+                            .selected_text(format!("{} min", refresh_m))
+                            .show_ui(ui, |ui| {
+                                for m in [5u32, 10, 15, 30, 60] {
+                                    if ui.selectable_label(refresh_m == m, format!("{} min", m)).clicked() {
+                                        refresh_m = m;
+                                    }
+                                }
+                            });
+                    });
+                    if refresh_m != fget_u(g, "RefreshMinutes", 10.0) as u32 {
+                        custom_set(g, "RefreshMinutes", serde_json::json!(refresh_m));
+                        changed = true;
+                    }
+                    let mut max_m = fget_u(g, "MaxMatches", 8.0) as usize;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Max Matches");
+                        egui::ComboBox::from_id_salt("fb_max_matches")
+                            .width(110.0)
+                            .selected_text(format!("{}", max_m))
+                            .show_ui(ui, |ui| {
+                                for m in [4usize, 6, 8, 10, 15, 20] {
+                                    if ui.selectable_label(max_m == m, format!("{}", m)).clicked() {
+                                        max_m = m;
+                                    }
+                                }
+                            });
+                    });
+                    if max_m != fget_u(g, "MaxMatches", 8.0) as usize {
+                        custom_set(g, "MaxMatches", serde_json::json!(max_m));
+                        changed = true;
+                    }
+                    let mut show_crests = fget_b(g, "ShowCrests", true);
+                    if arctic_switch(ui, &mut show_crests, "Show Crests") {
+                        custom_set(g, "ShowCrests", serde_json::json!(show_crests));
+                        changed = true;
+                    }
+                    let mut fin_h = fget_u(g, "FinishedHours", 24.0) as i64;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Finished (hours)");
+                        egui::ComboBox::from_id_salt("fb_finished_hours")
+                            .width(110.0)
+                            .selected_text(format!("{} h", fin_h))
+                            .show_ui(ui, |ui| {
+                                for h in [0i64, 6, 12, 24, 48, 168] {
+                                    if ui.selectable_label(fin_h == h, format!("{} h", h)).clicked() {
+                                        fin_h = h;
+                                    }
+                                }
+                            });
+                    });
+                    if fin_h != fget_u(g, "FinishedHours", 24.0) as i64 {
+                        custom_set(g, "FinishedHours", serde_json::json!(fin_h));
+                        changed = true;
+                    }
+                    let mut fin_pos = fget_s(g, "FinishedPosition", "top").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Finished Position");
+                        egui::ComboBox::from_id_salt("fb_finished_pos")
+                            .width(110.0)
+                            .selected_text(if fin_pos == "top" { "Top" } else { "Bottom" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(fin_pos == "top", "Top").clicked() {
+                                    fin_pos = "top".to_string();
+                                }
+                                if ui.selectable_label(fin_pos == "bottom", "Bottom").clicked() {
+                                    fin_pos = "bottom".to_string();
+                                }
+                            });
+                    });
+                    if fin_pos != fget_s(g, "FinishedPosition", "top").to_lowercase() {
+                        custom_set(g, "FinishedPosition", serde_json::json!(fin_pos));
+                        changed = true;
+                    }
+                    field_label(ui, "Finished Text Color");
+                    let mut fin_col = fget_s(g, "FinishedTextColor", "#808080");
+                    if hex_field(ui, "", &mut fin_col) {
+                        custom_set(g, "FinishedTextColor", serde_json::json!(fin_col));
+                        changed = true;
+                    }
+                    let mut show_fin_hdr = fget_b(g, "ShowFinishedHeader", true);
+                    if arctic_switch(ui, &mut show_fin_hdr, "Finished Header") {
+                        custom_set(g, "ShowFinishedHeader", serde_json::json!(show_fin_hdr));
+                        changed = true;
+                    }
+                    let mut show_fin_dates = fget_b(g, "ShowFinishedDates", true);
+                    if arctic_switch(ui, &mut show_fin_dates, "Finished Dates") {
+                        custom_set(g, "ShowFinishedDates", serde_json::json!(show_fin_dates));
+                        changed = true;
+                    }
+                    let mut card_theme = fget_s(g, "CardTheme", "classic").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Theme");
+                        egui::ComboBox::from_id_salt("fb_card_theme")
+                            .width(110.0)
+                            .selected_text(if card_theme == "dark" { "Dark" } else { "Classic" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(card_theme == "classic", "Classic").clicked() {
+                                    card_theme = "classic".to_string();
+                                }
+                                if ui.selectable_label(card_theme == "dark", "Dark").clicked() {
+                                    card_theme = "dark".to_string();
+                                }
+                            });
+                    });
+                    if card_theme != fget_s(g, "CardTheme", "classic").to_lowercase() {
+                        custom_set(g, "CardTheme", serde_json::json!(card_theme));
+                        changed = true;
+                    }
+                    let mut date_fmt = fget_s(g, "DateFormat", "text").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Date Format");
+                        let fmt_lbl = match date_fmt.as_str() {
+                            "numeric" => "Numeric",
+                            "daynumeric" => "Day + Numeric",
+                            _ => "Text",
+                        };
+                        egui::ComboBox::from_id_salt("fb_date_fmt")
+                            .width(110.0)
+                            .selected_text(fmt_lbl)
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [("text", "Text"), ("numeric", "Numeric"), ("daynumeric", "Day + Numeric")] {
+                                    if ui.selectable_label(date_fmt == v, l).clicked() {
+                                        date_fmt = v.to_string();
+                                    }
+                                }
+                            });
+                    });
+                    if date_fmt != fget_s(g, "DateFormat", "text").to_lowercase() {
+                        custom_set(g, "DateFormat", serde_json::json!(date_fmt));
+                        changed = true;
+                    }
+                    let mut scale = fget_u(g, "CardScale", 1.0) as f32;
+                    if arctic_slider(ui, &mut scale, 0.7, 1.3, "Card Size") {
+                        custom_set(g, "CardScale", serde_json::json!(scale));
+                        changed = true;
+                    }
+                    let mut click_act = fget_s(g, "MatchClickAction", "details").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Match Click");
+                        egui::ComboBox::from_id_salt("fb_click_act")
+                            .width(110.0)
+                            .selected_text(if click_act == "google" { "Google" } else { "Details" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(click_act == "details", "Details").clicked() {
+                                    click_act = "details".to_string();
+                                }
+                                if ui.selectable_label(click_act == "google", "Google").clicked() {
+                                    click_act = "google".to_string();
+                                }
+                            });
+                    });
+                    if click_act != fget_s(g, "MatchClickAction", "details").to_lowercase() {
+                        custom_set(g, "MatchClickAction", serde_json::json!(click_act));
+                        changed = true;
+                    }
+                    let mut live_dc = fget_b(g, "ShowLiveOnDiscord", true);
+                    if arctic_switch(ui, &mut live_dc, "Show Live on Discord") {
+                        custom_set(g, "ShowLiveOnDiscord", serde_json::json!(live_dc));
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    field_label(ui, "Favorite teams (click a star in the widget to follow)");
                     let favs = self.football.favorites.clone();
                     if favs.is_empty() {
                         ui.label(egui::RichText::new("None").size(11.0).color(SMALL));
@@ -3370,8 +3643,6 @@ impl PalisadesApp {
         let fg = theme::parse_color(th.fg, 1.0);
         let muted = theme::parse_color(th.muted, 1.0);
         let accent = theme::parse_color(th.accent, 1.0);
-        // Le contenu bascule quand la fenêtre est presque à sa taille finale
-        // (pilule repliée <-> panneau étendu) ; progression mise à jour dans update_impl.
         let anim_t = self.island.anim_t().clamp(0.0, 1.0);
         let expanded = island::layout_is_expanded(anim_t);
         let widgets: Vec<String> = self.config.settings.island_widgets.clone();
@@ -3381,173 +3652,658 @@ impl PalisadesApp {
         let label_for = |k: &str| -> &'static str {
             match k {
                 "Clock" => "Clock",
-                "System" => "System",
+                "System" | "SystemMonitor" => "System Monitor",
                 "NowPlaying" => "Now Playing",
                 "Radio" => "Radio",
                 "Football" => "Football",
-                "PostIt" => "Post-it",
+                "PostIt" => "Post-it Note",
                 "Portal" => "Portal",
                 _ => "Widget",
             }
         };
-        let np_layout = self.config.settings.nowplaying_layout.clone();
-        let np_dark = self.config.settings.nowplaying_dark_mode;
-        let np_bg_c = if np_dark {
-            Color32::from_rgb(8, 12, 18)
-        } else {
-            theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
+        let glyph_for = |k: &str| -> &'static str {
+            match k {
+                "Clock" => "◷",
+                "System" | "SystemMonitor" => "▦",
+                "NowPlaying" => "♪",
+                "Radio" => "◉",
+                "Football" => "⚽",
+                "PostIt" => "✎",
+                "Portal" => "▣",
+                _ => "◈",
+            }
         };
-        let np_fg_c = if np_dark {
-            Color32::WHITE
-        } else {
-            theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
-        };
-        let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
-        let np_opts = nowplaying::NpOptions {
-            show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
-            show_controls: self.config.settings.nowplaying_show_controls,
-            show_app_label: self.config.settings.nowplaying_show_app_label,
-            show_cover: self.config.settings.nowplaying_show_cover,
-            buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
-        };
+        let np_pinned = widgets.iter().any(|w| w.eq_ignore_ascii_case("NowPlaying"));
+        let current_is_np = active_key.eq_ignore_ascii_case("NowPlaying");
+        let np_summary = expanded && !current_is_np;
+        let (ly, lmo, ld, lh, lmi, _ls, ldow) = clock::now_parts();
+        let clock_text = format!("{:02}:{:02}", lh, lmi);
+        const DAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const MONTH_SHORT: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let date_text = format!(
+            "{} {} {}",
+            DAY_SHORT.get(ldow as usize).copied().unwrap_or(""),
+            ld,
+            MONTH_SHORT.get(lmo.saturating_sub(1) as usize).copied().unwrap_or("")
+        );
+        let _ = ly;
         let ctx = ui.ctx().clone();
-        let radius_i = (self.config.settings.island_corner_radius.clamp(0.0, 64.0) - 10.0 * anim_t).max(0.0);
+        let radius_root = self.config.settings.island_corner_radius.clamp(0.0, 64.0) as u8;
+        let widget_height = self
+            .config
+            .settings
+            .island_widget_heights
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&active_key))
+            .map(|(_, v)| (*v).clamp(120.0, 700.0))
+            .unwrap_or(260.0);
+        let media_playing = self.media.playing;
+        let media_title = self.media.title.clone();
+        let media_artist = self.media.artist.clone();
+        let media_pos = self.media.position_s;
+        let media_dur = self.media.duration_s;
+
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
-                Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, border))
-                    .corner_radius(CornerRadius::same(radius_i.round() as u8))
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        if expanded {
-                            ui.horizontal_wrapped(|ui| {
-                                for (i, key) in widgets.iter().enumerate() {
-                                    let sel = i == idx;
-                                    let btn = egui::Button::new(egui::RichText::new(label_for(key)).color(if sel { accent } else { muted }))
-                                        .fill(if sel { Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 45) } else { Color32::TRANSPARENT });
-                                    if ui.add(btn).clicked() {
-                                        self.island.index = i;
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            match active_key.as_str() {
-                                "Clock" => clock::draw(ui, true, true, 30.0, accent),
-                                "System" => self.sysmon.draw(ui, true, true),
-                                "NowPlaying" => {
-                                    let mc = self.media_cmd.clone();
-                                    let thumb = self.media_tex.clone();
-                                    let mut bar = self.config.settings.now_playing_bar;
-                                    let media_clone = self.media.clone();
-                                    nowplaying::draw_styled(
-                                        ui,
-                                        &media_clone,
-                                        &mc,
-                                        thumb.as_ref(),
-                                        &mut bar,
-                                        &np_layout,
-                                        np_bg_c,
-                                        np_fg_c,
-                                        np_accent_c,
-                                        &np_opts,
-                                    );
-                                    if bar != self.config.settings.now_playing_bar {
-                                        self.config.settings.now_playing_bar = bar;
-                                        self.mark_dirty();
-                                    }
-                                }
-                                "Radio" => {
-                                    ui.label(egui::RichText::new("Radio").color(fg).strong());
-                                    ui.label(egui::RichText::new(&self.radio.now_playing).color(fg));
-                                    ui.small(&self.radio.status);
-                                }
-                                "Football" => {
-                                    ui.label(egui::RichText::new("Football").color(fg).strong());
-                                    match self.football.matches.first() {
-                                        Some(m) => { ui.label(egui::RichText::new(format!("{} {}-{} {}", m.home, m.home_score, m.away_score, m.away)).color(fg)); }
-                                        None => { ui.label(egui::RichText::new(&self.football.status).color(muted)); }
-                                    }
-                                }
-                                "PostIt" => {
-                                    if let Some(g) = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt) {
-                                        ui.label(egui::RichText::new(if g.title.is_empty() { "Post-it" } else { g.title.as_str() }).color(fg).strong());
-                                        let text = g.custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                                        ui.label(egui::RichText::new(text).color(fg));
-                                    } else {
-                                        ui.label(egui::RichText::new("No Post-it widget").color(muted));
-                                    }
-                                }
-                                "Portal" => {
-                                    if let Some(c) = self.config.containers.iter().find(|c| c.is_visible).cloned() {
-                                        ui.label(egui::RichText::new(format!("{} ({} items)", c.name, c.filtered_items().len())).color(fg).strong());
-                                        let items: Vec<Item> = c.filtered_items().into_iter().take(8).cloned().collect();
-                                        ui.horizontal_wrapped(|ui| {
-                                            for it in &items {
-                                                if ui.small_button(truncate_name(&it.display_name(), 14)).clicked() {
-                                                    shell::launch(&it.launch_path());
-                                                }
-                                            }
-                                        });
-                                    } else {
-                                        ui.label(egui::RichText::new("No visible container").color(muted));
-                                    }
-                                }
-                                _ => {
-                                    ui.label(egui::RichText::new("No widgets in the island (Dashboard > Dynamic Island).").color(muted));
+                let full = ui.max_rect();
+                // Pilule repliée : 340×44 (padding 6,4 + CompactRow 34) centrée
+                // dans le viewport 340×56. Étendue : la racine occupe tout 380×300.
+                let root = if expanded {
+                    full
+                } else {
+                    Rect::from_min_size(
+                        Pos2::new(full.left(), full.top() + 6.0),
+                        Vec2::new(full.width(), 44.0),
+                    )
+                };
+                let p = ui.painter_at(root);
+                p.rect_filled(root, CornerRadius::same(radius_root), bg);
+                p.rect_stroke(
+                    root,
+                    CornerRadius::same(radius_root),
+                    Stroke::new(1.0, border),
+                    egui::StrokeKind::Inside,
+                );
+                let inner = Rect::from_min_max(
+                    Pos2::new(root.left() + 6.0, root.top() + 4.0),
+                    Pos2::new(root.right() - 6.0, root.bottom() - 4.0),
+                );
+                let compact = Rect::from_min_size(
+                    Pos2::new(inner.left(), inner.top()),
+                    Vec2::new(inner.width(), 34.0),
+                );
+                let cy = compact.center().y;
+
+                // ---------- CompactRow ----------
+                // Indicateur + horloge (colonne 0 auto).
+                let dot_c = Pos2::new(inner.left() + 4.0 + 4.0, cy);
+                p.circle_filled(
+                    dot_c,
+                    4.0,
+                    if media_playing {
+                        accent
+                    } else {
+                        Color32::from_rgb(0x40, 0x40, 0x40)
+                    },
+                );
+                let clock_x = inner.left() + 4.0 + 8.0 + 6.0;
+                let clock_font = semibold(12.0);
+                p.text(
+                    Pos2::new(clock_x, cy),
+                    Align2::LEFT_CENTER,
+                    &clock_text,
+                    clock_font.clone(),
+                    fg,
+                );
+                let clock_w = p
+                    .layout_no_wrap(clock_text.clone(), clock_font, fg)
+                    .size()
+                    .x;
+                // Boutons de droite (seulement si Now Playing est épinglé).
+                let mut chev_rect = Rect::NOTHING;
+                let mut play_rect = Rect::NOTHING;
+                if np_pinned {
+                    chev_rect = Rect::from_center_size(
+                        Pos2::new(inner.right() - 2.0 - 13.0, cy),
+                        Vec2::new(26.0, 26.0),
+                    );
+                    play_rect = Rect::from_center_size(
+                        Pos2::new(chev_rect.left() - 13.0, cy),
+                        Vec2::new(26.0, 26.0),
+                    );
+                }
+                // Centre : artiste (Now Playing épinglé) ou nom du widget courant.
+                let center_x = clock_x + clock_w + 6.0;
+                let center_right_limit = if np_pinned {
+                    (play_rect.left() - 4.0 - 130.0 - 4.0 - 17.0).max(center_x + 10.0)
+                } else {
+                    inner.right() - 4.0
+                };
+                let center_txt = if np_pinned {
+                    if media_artist.is_empty() {
+                        media_title.clone()
+                    } else {
+                        media_artist.clone()
+                    }
+                } else {
+                    label_for(&active_key).to_string()
+                };
+                let center_font = FontId::proportional(11.0);
+                let center_txt = truncate_to_width(ui, &center_txt, center_font.clone(), (center_right_limit - center_x).max(10.0));
+                p.text(
+                    Pos2::new(center_x, cy),
+                    Align2::LEFT_CENTER,
+                    center_txt,
+                    center_font,
+                    muted,
+                );
+                // Clic sur la pilule (zone texte/fond) : toggle expand/collapse.
+                let r_compact = ui.interact(compact, ui.id().with("island_compact"), Sense::click());
+                let mut toggled_compact = false;
+                let mut toggle_play = false;
+                let mut toggle_chev = false;
+                if np_pinned {
+                    let r_play = ui.interact(play_rect, ui.id().with("island_compact_play"), Sense::click());
+                    let r_chev = ui.interact(chev_rect, ui.id().with("island_compact_chev"), Sense::click());
+                    if r_play.hovered() {
+                        p.circle_filled(play_rect.center(), 13.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if r_chev.hovered() {
+                        p.circle_filled(chev_rect.center(), 13.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    // Égaliseur animé (3 barres accent 3 px) + titre 130 px.
+                    if media_playing {
+                        let t = ui.input(|i| i.time) as f32;
+                        let bars = [5.0 + 4.0 * (t * 5.0).sin().abs(), 8.0 + 4.0 * (t * 4.1 + 1.0).sin().abs(), 6.0 + 4.0 * (t * 6.0 + 2.0).sin().abs()];
+                        let mut bx = play_rect.left() - 4.0 - 130.0 - 4.0 - 15.0 + 1.0;
+                        for h in bars {
+                            let r = Rect::from_center_size(
+                                Pos2::new(bx + 1.5, cy),
+                                Vec2::new(3.0, h.clamp(4.0, 13.0)),
+                            );
+                            p.rect_filled(r, CornerRadius::same(2), accent);
+                            bx += 5.0;
+                        }
+                    }
+                    let title_x = play_rect.left() - 4.0 - 130.0;
+                    let title = truncate_to_width(ui, &media_title, FontId::proportional(11.0), 130.0);
+                    p.text(
+                        Pos2::new(title_x, cy),
+                        Align2::LEFT_CENTER,
+                        title,
+                        FontId::proportional(11.0),
+                        muted,
+                    );
+                    // Glyphe play/pause (dessiné : triangle ou deux barres).
+                    if media_playing {
+                        let c = play_rect.center();
+                        for dx in [-3.5f32, 1.5] {
+                            p.rect_filled(
+                                Rect::from_center_size(Pos2::new(c.x + dx, c.y), Vec2::new(3.0, 11.0)),
+                                CornerRadius::same(1),
+                                fg,
+                            );
+                        }
+                    } else {
+                        let c = play_rect.center();
+                        p.add(egui::Shape::convex_polygon(
+                            vec![
+                                Pos2::new(c.x - 4.0, c.y - 6.0),
+                                Pos2::new(c.x + 6.0, c.y),
+                                Pos2::new(c.x - 4.0, c.y + 6.0),
+                            ],
+                            fg,
+                            Stroke::NONE,
+                        ));
+                    }
+                    // Chevron (vers le bas replié, vers le haut étendu).
+                    let c = chev_rect.center();
+                    let dir = if expanded { -1.0f32 } else { 1.0f32 };
+                    let s = Stroke::new(1.4, muted);
+                    p.line_segment([Pos2::new(c.x - 4.5, c.y - 2.5 * dir), Pos2::new(c.x, c.y + 2.5 * dir)], s);
+                    p.line_segment([Pos2::new(c.x, c.y + 2.5 * dir), Pos2::new(c.x + 4.5, c.y - 2.5 * dir)], s);
+                    if r_play.clicked() {
+                        toggle_play = true;
+                    }
+                    if r_chev.clicked() {
+                        toggle_chev = true;
+                    }
+                }
+                if r_compact.clicked() && !toggle_play && !toggle_chev {
+                    if let Some(pp) = r_compact.interact_pointer_pos() {
+                        if !(np_pinned && (play_rect.contains(pp) || chev_rect.contains(pp))) {
+                            toggled_compact = true;
+                        }
+                    }
+                }
+                if r_compact.hovered() && !(np_pinned && ui.rect_contains_pointer(play_rect)) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if toggle_play {
+                    let _ = self.media_cmd.send(nowplaying::MediaCmd::Toggle);
+                }
+                if toggled_compact || toggle_chev {
+                    if expanded {
+                        self.island.expanded = false;
+                        self.island.pinned = false;
+                    } else {
+                        self.island.expanded = true;
+                        self.island.pinned = true;
+                    }
+                    ui.ctx().request_repaint();
+                }
+
+                // ---------- ExpandedPanel ----------
+                if expanded {
+                    let panel = Rect::from_min_max(
+                        Pos2::new(root.left() + 8.0, compact.bottom() + 4.0),
+                        Pos2::new(root.right() - 8.0, root.bottom() - 6.0),
+                    );
+                    if panel.height() > 20.0 {
+                        let p2 = ui.painter_at(panel);
+                        p2.rect_filled(panel, CornerRadius::same(16), Color32::from_rgba_unmultiplied(255, 255, 255, 0x0D));
+                        let pin = panel.shrink(10.0);
+
+                        let mut y = pin.top();
+
+                        // 1) Sélecteur de widgets (cartes horizontales 24 px).
+                        let cards_h = 24.0f32;
+                        let mut cx = pin.left();
+                        let mut pick_idx: Option<usize> = None;
+                        let mut collapse_dbl = false;
+                        for (i, key) in widgets.iter().enumerate() {
+                            let sel = i == idx;
+                            let label = truncate_to_width(ui, label_for(key), FontId::proportional(12.0), 90.0);
+                            let tw = p
+                                .layout_no_wrap(label.clone(), FontId::proportional(12.0), fg)
+                                .size()
+                                .x;
+                            let glyph_w = 19.0f32;
+                            let cw = 8.0 + glyph_w + tw + 8.0;
+                            if cx + cw > pin.right() && cx > pin.left() {
+                                break;
+                            }
+                            let cr = Rect::from_min_size(Pos2::new(cx + 3.0, y), Vec2::new(cw, cards_h));
+                            let resp = ui.interact(
+                                cr,
+                                ui.id().with(("island_wcard", i)),
+                                Sense::click(),
+                            );
+                            if sel {
+                                p.rect_filled(cr, CornerRadius::same(14), Color32::from_rgba_unmultiplied(255, 255, 255, 0x26));
+                                p.rect_stroke(
+                                    cr,
+                                    CornerRadius::same(14),
+                                    Stroke::new(1.0, accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else if resp.hovered() {
+                                p.rect_filled(cr, CornerRadius::same(14), Color32::from_rgba_unmultiplied(255, 255, 255, 0x1A));
+                            }
+                            p.text(
+                                Pos2::new(cr.left() + 8.0, cr.center().y),
+                                Align2::LEFT_CENTER,
+                                glyph_for(key),
+                                FontId::proportional(13.0),
+                                accent,
+                            );
+                            p.text(
+                                Pos2::new(cr.left() + 8.0 + glyph_w, cr.center().y),
+                                Align2::LEFT_CENTER,
+                                label,
+                                FontId::proportional(12.0),
+                                fg,
+                            );
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                if resp.double_clicked() {
+                                    collapse_dbl = true;
+                                } else {
+                                    pick_idx = Some(i);
                                 }
                             }
-                            ui.label(egui::RichText::new("Scroll: switch widget • v: pin").small().color(muted));
+                            cx += cw + 6.0;
+                        }
+                        if let Some(i) = pick_idx {
+                            self.island.index = i;
+                            ui.ctx().request_repaint();
+                        }
+                        if collapse_dbl {
+                            self.island.expanded = false;
+                            self.island.pinned = false;
+                        }
+                        y += cards_h + 8.0;
+
+                        // 2) En-tête widget courant : pochette 44×44 | titre | nom+date.
+                        let box_r = Rect::from_min_size(Pos2::new(pin.left(), y), Vec2::new(44.0, 44.0));
+                        p.rect_filled(box_r, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                        p.text(
+                            box_r.center(),
+                            Align2::CENTER_CENTER,
+                            glyph_for(&active_key),
+                            FontId::proportional(22.0),
+                            muted,
+                        );
+                        if np_summary {
+                            let tx = box_r.right() + 10.0;
+                            let maxw = (pin.right() - tx).max(20.0);
+                            let f1 = semibold(13.0);
+                            let title = if media_title.is_empty() {
+                                "Now Playing".to_string()
+                            } else {
+                                media_title.clone()
+                            };
+                            let title = truncate_to_width(ui, &title, f1.clone(), maxw);
+                            p.text(
+                                Pos2::new(tx, box_r.center().y - 8.0),
+                                Align2::LEFT_CENTER,
+                                title,
+                                f1,
+                                fg,
+                            );
+                            let artist = truncate_to_width(ui, &media_artist, FontId::proportional(11.0), maxw);
+                            p.text(
+                                Pos2::new(tx, box_r.center().y + 8.0),
+                                Align2::LEFT_CENTER,
+                                artist,
+                                FontId::proportional(11.0),
+                                muted,
+                            );
                         } else {
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.small_button("<").clicked() && n_widgets > 0 {
-                                    self.island.prev(n_widgets);
+                            let name = truncate_to_width(ui, label_for(&active_key), semibold(13.0), 140.0);
+                            p.text(
+                                Pos2::new(pin.right(), box_r.center().y - 8.0),
+                                Align2::RIGHT_CENTER,
+                                name,
+                                semibold(13.0),
+                                fg,
+                            );
+                            p.text(
+                                Pos2::new(pin.right(), box_r.center().y + 8.0),
+                                Align2::RIGHT_CENTER,
+                                &date_text,
+                                FontId::proportional(11.0),
+                                muted,
+                            );
+                        }
+                        y += 44.0 + 6.0;
+
+                        // 3) Contrôles média (si le widget courant n'est pas Now Playing).
+                        if np_summary {
+                            let row_h = 18.0f32;
+                            let pos_t = fmt_secs(media_pos);
+                            let dur_t = fmt_secs(media_dur);
+                            let pos_w = p
+                                .layout_no_wrap(pos_t.clone(), FontId::proportional(10.0), muted)
+                                .size()
+                                .x;
+                            let dur_w = p
+                                .layout_no_wrap(dur_t.clone(), FontId::proportional(10.0), muted)
+                                .size()
+                                .x;
+                            let s_left = pin.left() + pos_w + 6.0;
+                            let s_right = pin.right() - dur_w - 6.0;
+                            let slide_r = Rect::from_min_max(
+                                Pos2::new(s_left, y),
+                                Pos2::new(s_right.max(s_left + 20.0), y + row_h),
+                            );
+                            p.text(
+                                Pos2::new(pin.left(), y + row_h * 0.5),
+                                Align2::LEFT_CENTER,
+                                &pos_t,
+                                FontId::proportional(10.0),
+                                muted,
+                            );
+                            p.text(
+                                Pos2::new(pin.right(), y + row_h * 0.5),
+                                Align2::RIGHT_CENTER,
+                                &dur_t,
+                                FontId::proportional(10.0),
+                                muted,
+                            );
+                            let r_slide = ui.interact(
+                                slide_r,
+                                ui.id().with("island_seek"),
+                                Sense::click_and_drag(),
+                            );
+                            let track = Rect::from_center_size(
+                                slide_r.center(),
+                                Vec2::new(slide_r.width(), 4.0),
+                            );
+                            p.rect_filled(track, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 0x30));
+                            let frac = if media_dur > 0.0 {
+                                (media_pos / media_dur).clamp(0.0, 1.0) as f32
+                            } else {
+                                0.0
+                            };
+                            let fx = track.left() + track.width() * frac;
+                            p.rect_filled(
+                                Rect::from_min_size(track.min, Vec2::new((fx - track.left()).max(0.0), 4.0)),
+                                CornerRadius::same(2),
+                                accent,
+                            );
+                            p.circle_filled(Pos2::new(fx, slide_r.center().y), 5.0, fg);
+                            if r_slide.clicked() || r_slide.drag_stopped() {
+                                if let Some(pp) = r_slide.interact_pointer_pos() {
+                                    let nf = ((pp.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+                                    let _ = self
+                                        .media_cmd
+                                        .send(nowplaying::MediaCmd::Seek(nf as f64 * media_dur));
                                 }
+                            }
+                            y += row_h + 6.0;
+
+                            // Précédent / Play / Suivant centrés.
+                            let ctrl_h = 32.0f32;
+                            let total_w = 34.0 + 8.0 + 40.0 + 8.0 + 34.0;
+                            let start_x = pin.center().x - total_w * 0.5;
+                            let prev_r = Rect::from_min_size(Pos2::new(start_x, y), Vec2::new(34.0, ctrl_h));
+                            let play_r = Rect::from_min_size(Pos2::new(start_x + 42.0, y), Vec2::new(40.0, ctrl_h));
+                            let next_r = Rect::from_min_size(Pos2::new(start_x + 90.0, y), Vec2::new(34.0, ctrl_h));
+                            let r_prev = ui.interact(prev_r, ui.id().with("island_prev"), Sense::click());
+                            let r_play = ui.interact(play_r, ui.id().with("island_play"), Sense::click());
+                            let r_next = ui.interact(next_r, ui.id().with("island_next"), Sense::click());
+                            if r_prev.hovered() {
+                                p.circle_filled(prev_r.center(), 13.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                            }
+                            if r_next.hovered() {
+                                p.circle_filled(next_r.center(), 13.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                            }
+                            // Glyphes précédent/suivant dessinés.
+                            draw_skip_glyph(&p, prev_r.center(), true, muted);
+                            draw_skip_glyph(&p, next_r.center(), false, muted);
+                            p.rect_filled(
+                                play_r,
+                                CornerRadius::same(16),
+                                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 230),
+                            );
+                            let pc = play_r.center();
+                            if media_playing {
+                                for dx in [-4.0f32, 1.0] {
+                                    p.rect_filled(
+                                        Rect::from_center_size(Pos2::new(pc.x + dx, pc.y), Vec2::new(3.0, 12.0)),
+                                        CornerRadius::same(1),
+                                        fg,
+                                    );
+                                }
+                            } else {
+                                p.add(egui::Shape::convex_polygon(
+                                    vec![
+                                        Pos2::new(pc.x - 4.5, pc.y - 7.0),
+                                        Pos2::new(pc.x + 6.5, pc.y),
+                                        Pos2::new(pc.x - 4.5, pc.y + 7.0),
+                                    ],
+                                    fg,
+                                    Stroke::NONE,
+                                ));
+                            }
+                            if r_prev.clicked() {
+                                let _ = self.media_cmd.send(nowplaying::MediaCmd::Previous);
+                            }
+                            if r_play.clicked() {
+                                let _ = self.media_cmd.send(nowplaying::MediaCmd::Toggle);
+                            }
+                            if r_next.clicked() {
+                                let _ = self.media_cmd.send(nowplaying::MediaCmd::Next);
+                            }
+                            if r_prev.hovered() || r_play.hovered() || r_next.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            y += ctrl_h + 6.0;
+                        }
+
+                        // 4) Hôte du widget courant (MaxHeight = hauteur réglable).
+                        let grip_area = 12.0f32 + 4.0f32;
+                        let host_bottom = (panel.bottom() - 10.0 - grip_area).max(y + 20.0);
+                        let host_h = (host_bottom - y).min(widget_height).max(20.0);
+                        let host = Rect::from_min_size(
+                            Pos2::new(pin.left(), y),
+                            Vec2::new(pin.width(), host_h),
+                        );
+                        if host.height() > 10.0 {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(host), |ui| {
+                                ui.set_clip_rect(host.intersect(ui.clip_rect()));
                                 match active_key.as_str() {
-                                    "Clock" => clock::draw(ui, true, true, 20.0, accent),
-                                    "System" => { ui.label(egui::RichText::new(format!("CPU {:.0}%  RAM {:.0}%", self.sysmon.cpu_percent, self.sysmon.mem_percent)).color(fg)); }
+                                    "Clock" => clock::draw(ui, true, true, 42.0, fg),
+                                    "System" | "SystemMonitor" => self.sysmon.draw(ui, true, true),
                                     "NowPlaying" => {
-                                        if self.media.is_empty() {
-                                            ui.label(egui::RichText::new("No media").color(muted));
+                                        let mc = self.media_cmd.clone();
+                                        let thumb = self.media_tex.clone();
+                                        let mut bar = self.config.settings.now_playing_bar;
+                                        let media_clone = self.media.clone();
+                                        let np_layout = self.config.settings.nowplaying_layout.clone();
+                                        let np_dark = self.config.settings.nowplaying_dark_mode;
+                                        let np_bg_c = if np_dark {
+                                            Color32::from_rgb(8, 12, 18)
                                         } else {
-                                            ui.label(egui::RichText::new(format!("{} — {}", self.media.title, self.media.artist)).color(fg));
-                                            let mc = self.media_cmd.clone();
-                                            let lbl = if self.media.playing { "II" } else { ">" };
-                                            if ui.small_button(lbl).clicked() {
-                                                let _ = mc.send(nowplaying::MediaCmd::Toggle);
+                                            theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
+                                        };
+                                        let np_fg_c = if np_dark {
+                                            Color32::WHITE
+                                        } else {
+                                            theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
+                                        };
+                                        let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+                                        let np_opts = nowplaying::NpOptions {
+                                            show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
+                                            show_controls: self.config.settings.nowplaying_show_controls,
+                                            show_app_label: self.config.settings.nowplaying_show_app_label,
+                                            show_cover: self.config.settings.nowplaying_show_cover,
+                                            buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
+                                        };
+                                        nowplaying::draw_styled(
+                                            ui,
+                                            &media_clone,
+                                            &mc,
+                                            thumb.as_ref(),
+                                            &mut bar,
+                                            &np_layout,
+                                            np_bg_c,
+                                            np_fg_c,
+                                            np_accent_c,
+                                            &np_opts,
+                                        );
+                                        if bar != self.config.settings.now_playing_bar {
+                                            self.config.settings.now_playing_bar = bar;
+                                            self.mark_dirty();
+                                        }
+                                    }
+                                    "Radio" => {
+                                        ui.label(egui::RichText::new("Radio").color(fg).strong());
+                                        ui.label(egui::RichText::new(&self.radio.now_playing).color(fg));
+                                        ui.small(&self.radio.status);
+                                    }
+                                    "Football" => {
+                                        ui.label(egui::RichText::new("Football").color(fg).strong());
+                                        match self.football.matches.first() {
+                                            Some(m) => {
+                                                let sc = m.score_text().unwrap_or_else(|| "vs".to_string());
+                                                ui.label(
+                                                    egui::RichText::new(format!("{} {} {}", m.home, sc, m.away))
+                                                        .color(fg),
+                                                );
+                                            }
+                                            None => {
+                                                ui.label(egui::RichText::new(&self.football.status).color(muted));
                                             }
                                         }
                                     }
-                                    "Radio" => { ui.label(egui::RichText::new(if self.radio.now_playing.is_empty() { self.radio.status.clone() } else { self.radio.now_playing.clone() }).color(fg)); }
-                                    "Football" => match self.football.matches.first() {
-                                        Some(m) => { ui.label(egui::RichText::new(format!("{} {}-{} {}", m.home, m.home_score, m.away_score, m.away)).color(fg)); }
-                                        None => { ui.label(egui::RichText::new("Football").color(muted)); }
-                                    },
                                     "PostIt" => {
-                                        let text = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt)
-                                            .and_then(|g| g.custom.get("text")).and_then(|v| v.as_str()).unwrap_or("Post-it");
-                                        ui.label(egui::RichText::new(truncate_name(text, 30)).color(fg));
+                                        if let Some(g) = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt) {
+                                            ui.label(
+                                                egui::RichText::new(if g.title.is_empty() { "Post-it" } else { g.title.as_str() })
+                                                    .color(fg)
+                                                    .strong(),
+                                            );
+                                            let text = g.custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                                            ui.label(egui::RichText::new(text).color(fg));
+                                        } else {
+                                            ui.label(egui::RichText::new("No Post-it widget").color(muted));
+                                        }
                                     }
                                     "Portal" => {
-                                        let label = self.config.containers.iter().find(|c| c.is_visible)
-                                            .map(|c| format!("{} ({})", c.name, c.filtered_items().len()))
-                                            .unwrap_or_else(|| "Portal".to_string());
-                                        ui.label(egui::RichText::new(label).color(fg));
+                                        if let Some(c) = self.config.containers.iter().find(|c| c.is_visible).cloned() {
+                                            ui.label(
+                                                egui::RichText::new(format!("{} ({} items)", c.name, c.filtered_items().len()))
+                                                    .color(fg)
+                                                    .strong(),
+                                            );
+                                            let items: Vec<Item> = c.filtered_items().into_iter().take(8).cloned().collect();
+                                            ui.horizontal_wrapped(|ui| {
+                                                for it in &items {
+                                                    if ui.small_button(truncate_name(&it.display_name(), 14)).clicked() {
+                                                        shell::launch(&it.launch_path());
+                                                    }
+                                                }
+                                            });
+                                        } else {
+                                            ui.label(egui::RichText::new("No visible container").color(muted));
+                                        }
                                     }
-                                    _ => { ui.label(egui::RichText::new("Palisades").color(muted)); }
-                                }
-                                if ui.small_button(">").clicked() && n_widgets > 0 {
-                                    self.island.next(n_widgets);
-                                }
-                                if ui.small_button("v").clicked() {
-                                    self.island.expanded = true;
-                                    self.island.pinned = true;
+                                    _ => {
+                                        ui.label(
+                                            egui::RichText::new("No widgets in the island (Dashboard > Dynamic Island).")
+                                                .color(muted),
+                                        );
+                                    }
                                 }
                             });
                         }
-                    });
+
+                        // 5) Poignée de resize (44×4, opacité .5, centrée en bas).
+                        let grip_r = Rect::from_center_size(
+                            Pos2::new(panel.center().x, panel.bottom() - 10.0),
+                            Vec2::new(56.0, 14.0),
+                        );
+                        let r_grip = ui.interact(grip_r, ui.id().with("island_grip"), Sense::drag());
+                        p.rect_filled(
+                            Rect::from_center_size(grip_r.center(), Vec2::new(44.0, 4.0)),
+                            CornerRadius::same(2),
+                            Color32::from_rgba_unmultiplied(muted.r(), muted.g(), muted.b(), 128),
+                        );
+                        if r_grip.hovered() || r_grip.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        if r_grip.dragged() {
+                            let nh = (widget_height + r_grip.drag_delta().y).clamp(120.0, 700.0);
+                            self.config
+                                .settings
+                                .island_widget_heights
+                                .insert(active_key.clone(), nh);
+                            self.mark_dirty();
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
             });
+
         let scroll = ui.ctx().input(|i| {
             let mut y = 0.0f32;
             for e in &i.events {
@@ -3594,7 +4350,6 @@ impl PalisadesApp {
                         self.island.expanded = true;
                         ui.ctx().request_repaint();
                     } else {
-                        // Réveille le viewport juste à la fin du délai (souris immobile).
                         ui.ctx().request_repaint_after(wait.saturating_sub(since.elapsed()));
                     }
                 }
@@ -3616,7 +4371,7 @@ impl PalisadesApp {
                 }
             }
         }
-        let repaint = if active_key == "Clock" || active_key == "System" {
+        let repaint = if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
             1000
         } else if self.media.playing {
             500

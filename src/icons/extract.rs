@@ -11,7 +11,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName,
-    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SIIGBF_BIGGERSIZEOK,
+    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SIIGBF_BIGGERSIZEOK,
     SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
@@ -31,14 +31,18 @@ pub fn extract(path: &str) -> Option<IconImage> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let resolved = resolve_lnk(path);
-    if let Some(target) = &resolved {
-        if let Some(img) = extract_highres(target) {
-            return Some(img);
-        }
-    }
+    // Le shell sur le chemin d'origine d'abord : pour un .lnk, il applique
+    // l'IconLocation personnalisé du raccourci (ex. profils TcNo) et l'overlay
+    // de raccourci, comme le PathToImageConverter du .NET. Résoudre la cible
+    // d'abord perdait ces icônes (tous les raccourcis d'un même exe finissaient
+    // avec l'icône générique de l'exe).
     if let Some(img) = extract_highres(path) {
         return Some(img);
+    }
+    if let Some(target) = resolve_lnk(path) {
+        if let Some(img) = extract_highres(&target) {
+            return Some(img);
+        }
     }
     extract_fallback(path)
 }
@@ -184,7 +188,7 @@ fn extract_fallback(path: &str) -> Option<IconImage> {
             FILE_FLAGS_AND_ATTRIBUTES(0),
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
+            SHGFI_ICON | SHGFI_LARGEICON,
         )
     };
     if res == 0 || info.hIcon.is_invalid() {

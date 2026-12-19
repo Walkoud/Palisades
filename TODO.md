@@ -20,6 +20,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Partie 31 — Dashboard responsive (pages pleine largeur, lignes wrap, champs bornés) + Themes Manager / Plugins Manager / App Settings refaits, dialogues Windows natifs, logo fenêtre + tray, UI 100 % anglaise — tests verts
 - [x] Partie 32 — Wrapper widgets fidèle .NET (header 28, ✕, drag header, resize 12×12, menu contextuel, renommage inline) + Post-it/Clock/Sysmon/NowPlaying/Radio/Football anglais — tests verts
 - [x] Partie 33 — Containers : loupe hybride (3 s d'inactivité), chevron exact, curseurs/onglets curtain déplaçables, clic droit fiabilisé — tests headless verts (34 tests)
+- [x] Partie 34 — Post-it cases cochables + Entrée intelligente, Radio fidèle .NET + recherche/favoris/favicons, Football fidèle .NET (config custom héritée, ESPN multi-ligues, thèmes classic/dark, filtres, clics), icônes `.lnk` d'origine, Dynamic Island extérieur fidèle (pilule + panneau étendu + seek média), colonne droite dashboard 340 px — 37 tests headless verts
 
 ### À faire (ordre indicatif)
 - [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)

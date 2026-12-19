@@ -1,34 +1,272 @@
-﻿use crate::icons::cache::texture_from_bytes;
-use crate::net::football_api::FootballCmd;
+﻿use crate::core::theme;
+use crate::icons::cache::texture_from_bytes;
+use crate::net::football_api::{days_from_civil, FootballCmd};
+use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Default)]
 pub struct MatchInfo {
+    pub id: String,
+    pub league_slug: String,
     pub league: String,
+    pub league_logo: String,
+    pub league_logo_bytes: Vec<u8>,
     pub home: String,
     pub away: String,
-    pub home_score: String,
-    pub away_score: String,
-    pub status: String,
-    pub detail: String,
+    pub home_id: String,
+    pub away_id: String,
+    pub home_abbr: String,
+    pub away_abbr: String,
+    pub home_score: Option<String>,
+    pub away_score: Option<String>,
+    /// "pre" | "in" | "post"
+    pub state: String,
+    pub clock: String,
+    pub status_detail: String,
+    pub utc_secs: Option<i64>,
     pub home_logo: String,
     pub away_logo: String,
     pub home_logo_bytes: Vec<u8>,
     pub away_logo_bytes: Vec<u8>,
 }
 
-#[derive(Debug)]
+impl MatchInfo {
+    pub fn is_live(&self) -> bool {
+        self.state == "in"
+    }
+    pub fn is_finished(&self) -> bool {
+        self.state == "post"
+    }
+    pub fn score_text(&self) -> Option<String> {
+        match (&self.home_score, &self.away_score) {
+            (Some(h), Some(a)) => Some(format!("{} - {}", h, a)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FootballConfig {
+    pub leagues: Vec<String>,
+    pub refresh_minutes: u32,
+    pub max_matches: usize,
+    pub show_crests: bool,
+    pub finished_hours: i64,
+    pub finished_position: String,
+    pub finished_text_color: String,
+    pub show_finished_header: bool,
+    pub show_finished_dates: bool,
+    pub card_theme: String,
+    pub match_click_action: String,
+    pub show_live_on_discord: bool,
+    pub card_scale: f32,
+    pub date_format: String,
+}
+
+impl Default for FootballConfig {
+    fn default() -> Self {
+        FootballConfig {
+            leagues: vec![
+                "eng.1".to_string(),
+                "esp.1".to_string(),
+                "ita.1".to_string(),
+                "ger.1".to_string(),
+                "fra.1".to_string(),
+                "tur.1".to_string(),
+            ],
+            refresh_minutes: 10,
+            max_matches: 8,
+            show_crests: true,
+            finished_hours: 24,
+            finished_position: "top".to_string(),
+            finished_text_color: "#808080".to_string(),
+            show_finished_header: true,
+            show_finished_dates: true,
+            card_theme: "classic".to_string(),
+            match_click_action: "details".to_string(),
+            show_live_on_discord: true,
+            card_scale: 1.0,
+            date_format: "text".to_string(),
+        }
+    }
+}
+
+fn ci<'a>(v: &'a serde_json::Value, keys: &[&str]) -> Option<&'a serde_json::Value> {
+    let obj = v.as_object()?;
+    for k in keys {
+        if let Some(x) = obj.get(*k) {
+            return Some(x);
+        }
+    }
+    for (ok, ov) in obj {
+        for k in keys {
+            if ok.eq_ignore_ascii_case(k) {
+                return Some(ov);
+            }
+        }
+    }
+    None
+}
+
+fn ci_str(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    ci(v, keys).and_then(|x| x.as_str().map(|s| s.to_string()))
+}
+
+fn ci_f64(v: &serde_json::Value, keys: &[&str]) -> Option<f64> {
+    ci(v, keys).and_then(|x| x.as_f64())
+}
+
+fn ci_bool(v: &serde_json::Value, keys: &[&str]) -> Option<bool> {
+    ci(v, keys).and_then(|x| x.as_bool())
+}
+
+/// Normalise `custom` (objet ou chaîne JSON héritée du .NET) en objet JSON.
+pub fn custom_object(custom: &serde_json::Value) -> serde_json::Value {
+    if custom.is_object() {
+        return custom.clone();
+    }
+    if let Some(s) = custom.as_str() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(s.trim()) {
+            if v.is_object() {
+                return v;
+            }
+        }
+    }
+    serde_json::json!({})
+}
+
+/// (noms d'équipes favorites, slugs de ligues favorites) depuis custom.Teams.
+pub fn teams_from_custom(custom: &serde_json::Value) -> (Vec<String>, Vec<String>) {
+    let obj = custom_object(custom);
+    let mut teams = Vec::new();
+    let mut leagues = Vec::new();
+    if let Some(arr) = ci(&obj, &["Teams", "teams"]).and_then(|v| v.as_array()) {
+        for t in arr {
+            let kind = ci_str(t, &["Kind", "kind"]).unwrap_or_else(|| "team".to_string());
+            let name = ci_str(t, &["Name", "name"]).unwrap_or_default();
+            let id = ci_str(t, &["Id", "id"]).unwrap_or_default();
+            if kind.eq_ignore_ascii_case("league") {
+                if !id.is_empty() && !leagues.iter().any(|l: &String| l.eq_ignore_ascii_case(&id)) {
+                    leagues.push(id.to_lowercase());
+                }
+            } else if !name.is_empty() && !teams.iter().any(|n: &String| n.eq_ignore_ascii_case(&name)) {
+                teams.push(name);
+            }
+        }
+    }
+    (teams, leagues)
+}
+
+pub fn config_from_custom(
+    custom: &serde_json::Value,
+    legacy_card_style: &str,
+    legacy_crests: bool,
+    legacy_refresh_minutes: u32,
+) -> FootballConfig {
+    let obj = custom_object(custom);
+    let mut cfg = FootballConfig::default();
+    if let Some(arr) = ci(&obj, &["Leagues", "leagues"]).and_then(|v| v.as_array()) {
+        let mut list: Vec<String> = Vec::new();
+        for x in arr {
+            if let Some(s) = x.as_str() {
+                let s = s.trim().to_lowercase();
+                if !s.is_empty() && !list.contains(&s) {
+                    list.push(s);
+                }
+            }
+        }
+        if !list.is_empty() {
+            cfg.leagues = list;
+        }
+    }
+    if legacy_refresh_minutes > 0 {
+        cfg.refresh_minutes = legacy_refresh_minutes;
+    }
+    if let Some(v) = ci_f64(&obj, &["RefreshMinutes", "refresh_minutes"]) {
+        cfg.refresh_minutes = v.clamp(1.0, 60.0) as u32;
+    }
+    if let Some(v) = ci_f64(&obj, &["MaxMatches", "max_matches"]) {
+        cfg.max_matches = v.clamp(1.0, 50.0) as usize;
+    }
+    if let Some(v) = ci_bool(&obj, &["ShowCrests", "show_crests"]) {
+        cfg.show_crests = v;
+    } else {
+        cfg.show_crests = legacy_crests;
+    }
+    if let Some(v) = ci_f64(&obj, &["FinishedHours", "finished_hours"]) {
+        cfg.finished_hours = v.clamp(0.0, 720.0) as i64;
+    }
+    if let Some(v) = ci_str(&obj, &["FinishedPosition", "finished_position"]) {
+        cfg.finished_position = if v.eq_ignore_ascii_case("top") {
+            "top".to_string()
+        } else {
+            "bottom".to_string()
+        };
+    }
+    if let Some(v) = ci_str(&obj, &["FinishedTextColor", "finished_text_color"]) {
+        cfg.finished_text_color = v;
+    }
+    if let Some(v) = ci_bool(&obj, &["ShowFinishedHeader", "show_finished_header"]) {
+        cfg.show_finished_header = v;
+    }
+    if let Some(v) = ci_bool(&obj, &["ShowFinishedDates", "show_finished_dates"]) {
+        cfg.show_finished_dates = v;
+    }
+    if let Some(v) = ci_str(&obj, &["CardTheme", "card_theme"]) {
+        cfg.card_theme = if v.eq_ignore_ascii_case("dark") {
+            "dark".to_string()
+        } else {
+            "classic".to_string()
+        };
+    } else if legacy_card_style.eq_ignore_ascii_case("cards") {
+        cfg.card_theme = "dark".to_string();
+    }
+    if let Some(v) = ci_str(&obj, &["MatchClickAction", "match_click_action"]) {
+        cfg.match_click_action = if v.eq_ignore_ascii_case("google") {
+            "google".to_string()
+        } else {
+            "details".to_string()
+        };
+    }
+    if let Some(v) = ci_bool(&obj, &["ShowLiveOnDiscord", "show_live_on_discord"]) {
+        cfg.show_live_on_discord = v;
+    }
+    if let Some(v) = ci_f64(&obj, &["CardScale", "card_scale"]) {
+        cfg.card_scale = if v <= 0.0 {
+            1.0
+        } else {
+            v.clamp(0.5, 1.5) as f32
+        };
+    }
+    if let Some(v) = ci_str(&obj, &["DateFormat", "date_format"]) {
+        let f = v.to_lowercase();
+        cfg.date_format = if f == "numeric" || f == "daynumeric" {
+            f
+        } else {
+            "text".to_string()
+        };
+    }
+    cfg
+}
+
 pub struct FootballState {
     pub league: String,
     pub matches: Vec<MatchInfo>,
     pub status: String,
+    pub loaded: bool,
     /// Équipes favorites (noms d'affichage ESPN), persistées dans Settings.
     pub favorites: Vec<String>,
     /// Fenêtre « Favorites… » ouverte (menu clic droit du widget).
     pub show_favorites: bool,
     /// Ligues favorites (slugs ESPN) ; vide = toutes les ligues.
     pub favorite_leagues: Vec<String>,
+    pub cfg: FootballConfig,
+    // Filtres rapides (barres au survol).
+    pub filter_finished_only: bool,
+    pub filter_date: Option<String>,
+    pub filter_league: Option<String>,
 }
 
 impl Default for FootballState {
@@ -36,16 +274,205 @@ impl Default for FootballState {
         FootballState {
             league: "eng.1".to_string(),
             matches: Vec::new(),
-            status: "Click Refresh to load matches (ESPN)".to_string(),
+            status: String::new(),
+            loaded: false,
             favorites: Vec::new(),
             show_favorites: false,
             favorite_leagues: Vec::new(),
+            cfg: FootballConfig::default(),
+            filter_finished_only: false,
+            filter_date: None,
+            filter_league: None,
         }
     }
 }
 
-fn is_fav(favorites: &[String], team: &str) -> bool {
+// ---------- date / heure locale ----------
+
+#[derive(Clone, Copy, Debug)]
+struct LocalTime {
+    y: i64,
+    m: i64,
+    d: i64,
+    hh: i64,
+    mm: i64,
+    wd: usize,
+}
+
+const DAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAY_LONG: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+const MONTH_LONG: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const MONTH_SHORT: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn local_offset_secs() -> i64 {
+    let now_utc = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let local_as_utc = days_from_civil(lt.wYear as i64, lt.wMonth as i64, lt.wDay as i64)
+        * 86400
+        + lt.wHour as i64 * 3600
+        + lt.wMinute as i64 * 60
+        + lt.wSecond as i64;
+    local_as_utc - now_utc
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn local_time(utc_secs: i64) -> LocalTime {
+    let secs = utc_secs + local_offset_secs();
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    LocalTime {
+        y,
+        m,
+        d,
+        hh: sod / 3600,
+        mm: (sod % 3600) / 60,
+        wd: (days + 4).rem_euclid(7) as usize,
+    }
+}
+
+fn date_key(lt: LocalTime) -> String {
+    format!("{:04}-{:02}-{:02}", lt.y, lt.m, lt.d)
+}
+
+fn today_key() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    date_key(local_time(now))
+}
+
+fn day_offset_key(secs: i64, days_offset: i64) -> String {
+    // Date locale décalée de N jours (pour Yesterday/Tomorrow).
+    let t = local_time(secs);
+    let day_num = days_from_civil(t.y, t.m, t.d) + days_offset;
+    let (y, m, d) = civil_from_days(day_num);
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
+fn format_short_date(lt: LocalTime, today: &str, cfg: &FootballConfig) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let k = date_key(lt);
+    let hm = format!("{:02}:{:02}", lt.hh, lt.mm);
+    if k == today {
+        return format!("Today {}", hm);
+    }
+    if k == day_offset_key(now, 1) {
+        return format!("Tomorrow {}", hm);
+    }
+    if k == day_offset_key(now, -1) {
+        return format!("Yesterday {}", hm);
+    }
+    match cfg.date_format.as_str() {
+        "numeric" => format!("{:02}/{:02}/{:02}", lt.d, lt.m, lt.y % 100),
+        "daynumeric" => format!(
+            "{} {:02}/{:02}/{:02}",
+            DAY_SHORT[lt.wd],
+            lt.d,
+            lt.m,
+            lt.y % 100
+        ),
+        _ => format!("{} {}", MONTH_SHORT[(lt.m - 1).clamp(0, 11) as usize], lt.d),
+    }
+}
+
+fn format_band_date(lt: LocalTime, cfg: &FootballConfig) -> String {
+    match cfg.date_format.as_str() {
+        "numeric" => format!("{:02}/{:02}/{:04}", lt.d, lt.m, lt.y),
+        "daynumeric" => format!("{} {:02}/{:02}/{:04}", DAY_SHORT[lt.wd], lt.d, lt.m, lt.y),
+        _ => format!(
+            "{} {} {}",
+            DAY_LONG[lt.wd],
+            lt.d,
+            MONTH_LONG[(lt.m - 1).clamp(0, 11) as usize]
+        ),
+    }
+}
+
+fn match_date_key(m: &MatchInfo) -> Option<String> {
+    m.utc_secs.map(|s| date_key(local_time(s)))
+}
+
+fn tri_code(name: &str, abbr: &str) -> String {
+    if abbr.chars().count() == 3 {
+        return abbr.to_uppercase();
+    }
+    let n = name.trim();
+    if n.chars().count() <= 3 {
+        return n.to_uppercase();
+    }
+    n.chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(3)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn trunc(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() > max {
+        let mut out: String = chars.iter().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    } else {
+        s.to_string()
+    }
+}
+
+fn is_fav(favorites: &[String], team: &str, id: &str) -> bool {
+    if !id.is_empty() && favorites.iter().any(|f| f == id) {
+        return true;
+    }
     favorites.iter().any(|f| f.eq_ignore_ascii_case(team))
+}
+
+fn is_league_fav(favorite_leagues: &[String], slug: &str) -> bool {
+    !slug.is_empty()
+        && favorite_leagues
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(slug))
 }
 
 fn toggle_fav(favorites: &mut Vec<String>, team: &str) {
@@ -59,215 +486,1400 @@ fn toggle_fav(favorites: &mut Vec<String>, team: &str) {
     }
 }
 
-fn crest(
-    ui: &mut egui::Ui,
-    cache: &mut HashMap<String, egui::TextureHandle>,
-    key: &str,
-    bytes: &[u8],
-    fallback_name: &str,
-) {
-    let tex = if bytes.is_empty() {
-        None
+fn toggle_league_fav(favorite_leagues: &mut Vec<String>, slug: &str) {
+    if slug.is_empty() {
+        return;
+    }
+    if let Some(pos) = favorite_leagues
+        .iter()
+        .position(|l| l.eq_ignore_ascii_case(slug))
+    {
+        favorite_leagues.remove(pos);
     } else {
-        texture_from_bytes(ui.ctx(), key, bytes, cache)
-    };
-    match tex {
-        Some(t) => {
-            let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(&t))
-                .fit_to_exact_size(egui::vec2(22.0, 22.0));
-            ui.add(img);
-        }
-        None => {
-            let initials: String = fallback_name.chars().take(2).collect::<String>().to_uppercase();
-            ui.label(egui::RichText::new(if initials.is_empty() { "?" } else { &initials }).size(10.0).strong());
+        favorite_leagues.push(slug.to_lowercase());
+    }
+}
+
+fn finished_color(cfg: &FootballConfig) -> Color32 {
+    let c = cfg.finished_text_color.trim();
+    if c.is_empty() {
+        Color32::TRANSPARENT
+    } else {
+        theme::parse_color(c, 1.0)
+    }
+}
+
+fn font_w(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_string(), font, Color32::WHITE)
+        .size()
+        .x
+}
+
+fn crest_tex(
+    ctx: &egui::Context,
+    cache: &mut HashMap<String, egui::TextureHandle>,
+    url: &str,
+    bytes: &[u8],
+) -> Option<egui::TextureHandle> {
+    if url.is_empty() || bytes.is_empty() {
+        return None;
+    }
+    texture_from_bytes(ctx, url, bytes, cache)
+}
+
+fn draw_crest(
+    ui: &Ui,
+    cache: &mut HashMap<String, egui::TextureHandle>,
+    rect: Rect,
+    url: &str,
+    bytes: &[u8],
+    abbr: &str,
+    show_image: bool,
+) {
+    let p = ui.painter();
+    if !abbr.is_empty() {
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            abbr,
+            FontId::proportional((rect.height() * 0.39).max(6.0)),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 0x80),
+        );
+    }
+    if show_image {
+        if let Some(t) = crest_tex(ui.ctx(), cache, url, bytes) {
+            // Le bitmap masque le texte TLA de secours.
+            ui.painter().image(
+                t.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
     }
 }
 
+#[derive(Default)]
+struct FbActions {
+    refresh: bool,
+    toggle_team: Option<String>,
+    toggle_league: Option<String>,
+    open_url: Option<String>,
+    set_finished_only: Option<bool>,
+    set_date_filter: Option<Option<String>>,
+    set_league_filter: Option<Option<String>>,
+}
+
 impl FootballState {
-    pub fn draw(
-        &mut self,
-        ui: &mut egui::Ui,
-        cmd: &Sender<FootballCmd>,
-        crest_cache: &mut HashMap<String, egui::TextureHandle>,
-    ) {
-        self.draw_styled(ui, cmd, crest_cache, "Default", true);
+    pub fn refresh(&mut self, cmd: &Sender<FootballCmd>) {
+        self.status = "Loading...".to_string();
+        let _ = cmd.send(FootballCmd::Refresh {
+            leagues: self.cfg.leagues.clone(),
+        });
     }
 
-    /// Styles de cartes : Default, Cards (cadres arrondis), Compact (une ligne
-    /// sans crests) + sections Favoris / Autres + filtre ligues favorites.
-    pub fn draw_styled(
+    pub fn draw(
         &mut self,
-        ui: &mut egui::Ui,
+        ui: &mut Ui,
         cmd: &Sender<FootballCmd>,
         crest_cache: &mut HashMap<String, egui::TextureHandle>,
-        card_style: &str,
-        show_crests: bool,
+        cfg: &FootballConfig,
+        show_filters: bool,
     ) {
-        ui.horizontal(|ui| {
-            ui.label("League:");
-            ui.add(egui::TextEdit::singleline(&mut self.league).desired_width(80.0));
-            if ui.button("Refresh").clicked() {
-                self.status = "Loading...".to_string();
-                let _ = cmd.send(FootballCmd::Refresh { league: self.league.clone() });
-            }
-        });
-        ui.small(format!("ESPN slug e.g. eng.1, fra.1, esp.1, uefa.champions - {}", self.status));
-        ui.small(if self.favorites.is_empty() {
-            "Favorites: none (click ☆ on a team)".to_string()
-        } else {
-            format!("Favorites: {}", self.favorites.join(", "))
-        });
-        // Les matchs des équipes favorites passent en tête (ordre stable).
-        let mut order: Vec<usize> = (0..self.matches.len())
+        let full = ui.available_rect_before_wrap();
+        let _ = ui.allocate_rect(full, Sense::hover());
+        let rect = Rect::from_min_max(
+            Pos2::new(full.left() + 10.0, full.top() + 8.0),
+            Pos2::new(full.right() - 10.0, full.bottom() - 8.0),
+        );
+        if rect.width() < 40.0 || rect.height() < 40.0 {
+            return;
+        }
+        const TEXT: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
+        let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
+        let faint = Color32::from_rgba_unmultiplied(255, 255, 255, 0x50);
+        let live_c = Color32::from_rgb(0xFF, 0x5F, 0x56);
+        let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+        let semibold = FontId::new(13.0, egui::FontFamily::Name("semibold".into()));
+        let mut actions = FbActions::default();
+
+        let hovered = ui.rect_contains_pointer(full);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let today = today_key();
+
+        // -------- filtrage (favoris, rétention, filtres rapides) --------
+        let all_indices: Vec<usize> = (0..self.matches.len()).collect();
+        let base: Vec<usize> = all_indices
+            .into_iter()
             .filter(|&i| {
-                self.favorite_leagues.is_empty()
-                    || self.matches[i].league.is_empty()
-                    || self.favorite_leagues.iter().any(|l| l.eq_ignore_ascii_case(&self.matches[i].league))
-            })
-            .collect();
-        {
-            let favorites = &self.favorites;
-            let matches = &self.matches;
-            order.sort_by_key(|&i| {
-                let m = &matches[i];
-                !(is_fav(favorites, &m.home) || is_fav(favorites, &m.away))
-            });
-        }
-        let mut toggles: Vec<String> = Vec::new();
-        {
-            let favorites = &self.favorites;
-            let matches = &self.matches;
-            egui::ScrollArea::vertical()
-                .id_salt("football_matches")
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    let mut last_section: Option<bool> = None;
-                    for &i in order.iter().take(30) {
-                        let m = &matches[i];
-                        let home_fav = is_fav(favorites, &m.home);
-                        let away_fav = is_fav(favorites, &m.away);
-                        let is_favorite_match = home_fav || away_fav;
-                        if !favorites.is_empty() && last_section != Some(is_favorite_match) {
-                            last_section = Some(is_favorite_match);
-                            ui.label(egui::RichText::new(if is_favorite_match { "★ Favorites" } else { "Other matches" }).small().strong());
-                        }
-                        let st = if m.status.is_empty() { m.detail.clone() } else { m.status.clone() };
-                        if card_style == "Compact" {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(format!("{} {} - {} {}", truncate(&m.home, 14), m.home_score, m.away_score, truncate(&m.away, 14))).small());
-                                if !st.is_empty() {
-                                    ui.small(st);
-                                }
-                            });
-                            continue;
-                        }
-                        let mut draw_row = |ui: &mut egui::Ui, toggles: &mut Vec<String>| {
-                            ui.horizontal(|ui| {
-                                if show_crests {
-                                    crest(ui, crest_cache, &format!("crest-h-{}", m.home), &m.home_logo_bytes, &m.home);
-                                }
-                                let hcol = if home_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
-                                ui.label(egui::RichText::new(truncate(&m.home, 16)).color(hcol));
-                                if ui.add(egui::Button::new(egui::RichText::new(if home_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Follow this team").clicked() {
-                                    toggles.push(m.home.clone());
-                                }
-                                ui.label(egui::RichText::new(format!("{} - {}", m.home_score, m.away_score)).strong());
-                                if ui.add(egui::Button::new(egui::RichText::new(if away_fav { "★" } else { "☆" }).small()).frame(false)).on_hover_text("Follow this team").clicked() {
-                                    toggles.push(m.away.clone());
-                                }
-                                let acol = if away_fav { egui::Color32::from_rgb(250, 204, 21) } else { egui::Color32::from_rgb(226, 241, 255) };
-                                ui.label(egui::RichText::new(truncate(&m.away, 16)).color(acol));
-                                if show_crests {
-                                    crest(ui, crest_cache, &format!("crest-a-{}", m.away), &m.away_logo_bytes, &m.away);
-                                }
-                                if !st.is_empty() {
-                                    let live = st.contains('\'') || st.to_lowercase().contains("live");
-                                    let color = if live { egui::Color32::from_rgb(74, 222, 128) } else { egui::Color32::from_rgb(170, 185, 200) };
-                                    ui.label(egui::RichText::new(&st).small().color(color));
-                                }
-                            });
-                        };
-                        if card_style == "Cards" {
-                            egui::Frame::new()
-                                .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14))
-                                .corner_radius(egui::CornerRadius::same(6))
-                                .inner_margin(egui::Margin::symmetric(6, 4))
-                                .show(ui, |ui| draw_row(ui, &mut toggles));
-                        } else {
-                            draw_row(ui, &mut toggles);
-                        }
-                    }
-                });
-        }
-        for t in toggles {
-            toggle_fav(&mut self.favorites, &t);
-        }
-        // Dialogue « Favorite teams » (Widget_Ctx_FootballFavorites).
-        if self.show_favorites {
-            let ctx = ui.ctx().clone();
-            let mut open = true;
-            let mut favs = self.favorites.clone();
-            let mut teams: Vec<String> = Vec::new();
-            for m in &self.matches {
-                for t in [&m.home, &m.away] {
-                    if !t.is_empty() && !teams.iter().any(|x| x.eq_ignore_ascii_case(t)) {
-                        teams.push(t.clone());
+                let m = &self.matches[i];
+                // Favoris configurés : filtre équipes/ligues comme le .NET.
+                if !self.favorites.is_empty() || !self.favorite_leagues.is_empty() {
+                    let ok = is_league_fav(&self.favorite_leagues, &m.league_slug)
+                        || is_fav(&self.favorites, &m.home, &m.home_id)
+                        || is_fav(&self.favorites, &m.away, &m.away_id);
+                    if !ok {
+                        return false;
                     }
                 }
-            }
-            egui::Window::new("Favorite teams")
-                .collapsible(false)
-                .resizable(false)
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    ui.label("Click a team to follow / unfollow:");
-                    if teams.is_empty() {
-                        ui.label("Refresh matches first to list teams.");
+                if m.is_finished() {
+                    if cfg.finished_hours <= 0 {
+                        return false;
                     }
+                    if let Some(u) = m.utc_secs {
+                        let end = u + 115 * 60;
+                        if (now - end) as f64 / 3600.0 > cfg.finished_hours as f64 {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect();
+        let mut filtered = base.clone();
+        if self.filter_finished_only {
+            filtered.retain(|&i| self.matches[i].is_finished());
+        }
+        if let Some(d) = &self.filter_date {
+            filtered.retain(|&i| match_date_key(&self.matches[i]).as_deref() == Some(d.as_str()));
+        }
+        if let Some(l) = &self.filter_league {
+            filtered.retain(|&i| self.matches[i].league_slug.eq_ignore_ascii_case(l));
+        }
+        let mut upcoming: Vec<usize> = filtered
+            .iter()
+            .copied()
+            .filter(|&i| !self.matches[i].is_finished())
+            .collect();
+        upcoming.sort_by(|&a, &b| {
+            let ma = &self.matches[a];
+            let mb = &self.matches[b];
+            let l = (!ma.is_live()).cmp(&(!mb.is_live()));
+            if l != std::cmp::Ordering::Equal {
+                return l;
+            }
+            ma.utc_secs.unwrap_or(i64::MAX).cmp(&mb.utc_secs.unwrap_or(i64::MAX))
+        });
+        let mut finished: Vec<usize> = filtered
+            .iter()
+            .copied()
+            .filter(|&i| self.matches[i].is_finished())
+            .collect();
+        finished.sort_by(|&a, &b| {
+            self.matches[b]
+                .utc_secs
+                .unwrap_or(0)
+                .cmp(&self.matches[a].utc_secs.unwrap_or(0))
+        });
+        let ordered: Vec<usize> = if cfg.finished_position == "top" {
+            finished.iter().chain(upcoming.iter()).copied().collect()
+        } else {
+            upcoming.iter().chain(finished.iter()).copied().collect()
+        };
+        let max_m = cfg.max_matches.max(1);
+        let shown: Vec<usize> = ordered.into_iter().take(max_m).collect();
+        let shown_up = shown
+            .iter()
+            .filter(|&&i| !self.matches[i].is_finished())
+            .count();
+        let shown_fin = shown.len() - shown_up;
+        let live_count = shown
+            .iter()
+            .filter(|&&i| self.matches[i].is_live())
+            .count();
+        let show_header = cfg.show_finished_header && shown_fin > 0 && shown_up > 0;
+
+        // -------- construction des puces de filtre (sur l'ensemble de base) --------
+        let mut chips_date: Vec<Chip> = Vec::new();
+        let mut chips_league: Vec<Chip> = Vec::new();
+        let mut has_day_row = false;
+        let mut has_league_row = false;
+        if show_filters && hovered {
+            let fin_total = base
+                .iter()
+                .filter(|&&i| self.matches[i].is_finished())
+                .count();
+            let mut days: Vec<String> = base
+                .iter()
+                .filter_map(|&i| match_date_key(&self.matches[i]))
+                .collect();
+            days.sort();
+            days.dedup();
+            days.truncate(8);
+            let today_d = today.clone();
+            let yest = day_offset_key(now, -1);
+            let tomo = day_offset_key(now, 1);
+            if fin_total > 0 {
+                chips_date.push(Chip {
+                    key: "__finished".to_string(),
+                    label: format!("Finished ({})", fin_total),
+                    logo: String::new(),
+                    active: self.filter_finished_only,
+                });
+            }
+            for d in &days {
+                // Reconstruit un LocalTime depuis la clé yyyy-MM-dd pour le label.
+                let label = if d == &today_d {
+                    "Today".to_string()
+                } else if d == &yest {
+                    "Yesterday".to_string()
+                } else if d == &tomo {
+                    "Tomorrow".to_string()
+                } else {
+                    let parts: Vec<i64> = d
+                        .split('-')
+                        .filter_map(|x| x.parse::<i64>().ok())
+                        .collect();
+                    if parts.len() == 3 {
+                        let dn = days_from_civil(parts[0], parts[1], parts[2]);
+                        let wd = (dn + 4).rem_euclid(7) as usize;
+                        format!("{} {}", DAY_SHORT[wd], parts[2])
+                    } else {
+                        d.clone()
+                    }
+                };
+                chips_date.push(Chip {
+                    key: d.clone(),
+                    label,
+                    logo: String::new(),
+                    active: self.filter_date.as_deref() == Some(d.as_str()),
+                });
+            }
+            let mut leagues_seen: Vec<(String, String, String)> = Vec::new();
+            for &i in &base {
+                let m = &self.matches[i];
+                let slug = m.league_slug.to_lowercase();
+                if !leagues_seen.iter().any(|(s, _, _)| s == &slug) {
+                    let name = if m.league.is_empty() {
+                        slug.clone()
+                    } else {
+                        m.league.clone()
+                    };
+                    leagues_seen.push((slug, name, m.league_logo.clone()));
+                }
+            }
+            leagues_seen.sort_by(|a, b| {
+                let fa = is_league_fav(&self.favorite_leagues, &a.0);
+                let fb = is_league_fav(&self.favorite_leagues, &b.0);
+                fb.cmp(&fa).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+            });
+            for (slug, name, logo) in &leagues_seen {
+                chips_league.push(Chip {
+                    key: slug.clone(),
+                    label: name.clone(),
+                    logo: logo.clone(),
+                    active: self.filter_league.as_deref() == Some(slug.as_str()),
+                });
+            }
+            has_day_row = days.len() > 1;
+            has_league_row = leagues_seen.len() > 1;
+            if !has_day_row {
+                chips_date.clear();
+            }
+            if !has_league_row {
+                chips_league.clear();
+            }
+        }
+        // -------- géométrie --------
+        let header_h = 26.0f32;
+        let header_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
+        let status_h = 16.0f32;
+        // Les chips peuvent wrapper : on calcule les lignes réelles pour réserver
+        // la hauteur du panneau de filtres avant de dimensionner la liste.
+        let mut chip_layout_date: Vec<(Rect, usize)> = Vec::new();
+        let mut chip_layout_league: Vec<(Rect, usize)> = Vec::new();
+        let mut filt_h = 0.0f32;
+        if has_day_row || has_league_row {
+            let fw = rect.width();
+            let mut y = 2.0f32;
+            if has_day_row {
+                let (pos, h) = layout_chips(ui, fw, &chips_date, y);
+                chip_layout_date = pos;
+                y = h + 2.0;
+            }
+            if has_league_row {
+                let (pos, h) = layout_chips(ui, fw, &chips_league, y);
+                chip_layout_league = pos;
+                y = h + 2.0;
+            }
+            filt_h = y;
+        }
+        let status_y = rect.bottom() - status_h;
+        let filter_y = status_y - filt_h;
+        let list_rect = Rect::from_min_max(
+            Pos2::new(rect.left(), header_rect.bottom() + 6.0),
+            Pos2::new(rect.right(), filter_y.max(rect.top() + 30.0)),
+        );
+
+        // -------- header --------
+        ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
+            ui.set_clip_rect(header_rect.intersect(ui.clip_rect()));
+            let p = ui.painter();
+            p.text(
+                Pos2::new(header_rect.left(), header_rect.center().y),
+                Align2::LEFT_CENTER,
+                "⚽ Football",
+                semibold.clone(),
+                TEXT,
+            );
+            // Label LIVE + bouton refresh 26x26.
+            let refresh_rect = Rect::from_center_size(
+                Pos2::new(header_rect.right() - 13.0, header_rect.center().y),
+                Vec2::new(26.0, 26.0),
+            );
+            let r_ref = ui.interact(refresh_rect, ui.id().with("fb_refresh_btn"), Sense::click());
+            p.text(
+                refresh_rect.center(),
+                Align2::CENTER_CENTER,
+                "⟳",
+                FontId::proportional(12.0),
+                if r_ref.hovered() { TEXT } else { dim },
+            );
+            if r_ref.clicked() {
+                actions.refresh = true;
+            }
+            if r_ref.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if live_count > 0 {
+                let live_txt = format!("● {} LIVE", live_count);
+                p.text(
+                    Pos2::new(refresh_rect.left() - 6.0, header_rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    live_txt,
+                    FontId::new(11.0, egui::FontFamily::Name("semibold".into())),
+                    live_c,
+                );
+            }
+        });
+
+        // -------- zone scroll : matchs --------
+        if list_rect.height() > 12.0 {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(list_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_width(list_rect.width());
+                    ui.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+                    egui::ScrollArea::vertical()
+                        .id_salt(("football_scroll", ui.id()))
+                        .max_height(list_rect.height())
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(list_rect.width());
+                            if shown.is_empty() {
+                                return;
+                            }
+                            let dark = cfg.card_theme == "dark";
+                            if dark {
+                                let mut last_day: Option<String> = None;
+                                let mut emitted_up = false;
+                                let mut emitted_fin = false;
+                                let parts: Vec<(bool, &Vec<usize>)> =
+                                    if cfg.finished_position == "top" {
+                                        vec![(true, &finished), (false, &upcoming)]
+                                    } else {
+                                        vec![(false, &upcoming), (true, &finished)]
+                                    };
+                                for (is_fin, list) in parts {
+                                    let count = if is_fin { shown_fin } else { shown_up };
+                                    if count == 0 {
+                                        continue;
+                                    }
+                                    if show_header {
+                                        let done = if is_fin { emitted_fin } else { emitted_up };
+                                        if !done {
+                                            if is_fin {
+                                                emitted_fin = true;
+                                            } else {
+                                                emitted_up = true;
+                                            }
+                                            let text = if is_fin {
+                                                format!("Finished ({})", shown_fin)
+                                            } else {
+                                                format!("Upcoming ({})", shown_up)
+                                            };
+                                            draw_section_header(ui, &text, accent);
+                                        }
+                                    }
+                                    let take_n = count.min(list.len());
+                                    for idx in list.iter().take(take_n) {
+                                        let m = &self.matches[*idx];
+                                        let day = match_date_key(m).unwrap_or_else(|| "?".to_string());
+                                        if last_day.as_deref() != Some(day.as_str()) {
+                                            last_day = Some(day);
+                                            draw_date_band(ui, m, cfg, &today);
+                                        }
+                                        draw_dark_card(
+                                            ui,
+                                            m,
+                                            cfg,
+                                            &self.favorites,
+                                            &self.favorite_leagues,
+                                            crest_cache,
+                                            &mut actions,
+                                            &today,
+                                        );
+                                    }
+                                }
+                            } else {
+                                let mut emitted_up = false;
+                                let mut emitted_fin = false;
+                                let parts: Vec<(bool, &Vec<usize>)> =
+                                    if cfg.finished_position == "top" {
+                                        vec![(true, &finished), (false, &upcoming)]
+                                    } else {
+                                        vec![(false, &upcoming), (true, &finished)]
+                                    };
+                                for (is_fin, list) in parts {
+                                    let count = if is_fin { shown_fin } else { shown_up };
+                                    if count == 0 {
+                                        continue;
+                                    }
+                                    if show_header {
+                                        let done = if is_fin { emitted_fin } else { emitted_up };
+                                        if !done {
+                                            if is_fin {
+                                                emitted_fin = true;
+                                            } else {
+                                                emitted_up = true;
+                                            }
+                                            let text = if is_fin {
+                                                format!("Finished ({})", shown_fin)
+                                            } else {
+                                                format!("Upcoming ({})", shown_up)
+                                            };
+                                            draw_section_header(ui, &text, accent);
+                                        }
+                                    }
+                                    let take_n = count.min(list.len());
+                                    for idx in list.iter().take(take_n) {
+                                        let m = &self.matches[*idx];
+                                        draw_classic_row(
+                                            ui,
+                                            m,
+                                            cfg,
+                                            &self.favorites,
+                                            &self.favorite_leagues,
+                                            crest_cache,
+                                            &mut actions,
+                                            &today,
+                                            live_c,
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                },
+            );
+        }
+
+        // -------- statut (bas) --------
+        let status_text = if !self.status.is_empty() {
+            self.status.clone()
+        } else if self.loaded && shown.is_empty() {
+            "No live or upcoming matches right now.".to_string()
+        } else {
+            String::new()
+        };
+        if !status_text.is_empty() && status_y >= rect.top() {
+            let sr = Rect::from_min_size(Pos2::new(rect.left(), status_y), Vec2::new(rect.width(), status_h));
+            let gal = ui.painter().layout(
+                status_text,
+                FontId::proportional(10.0),
+                faint,
+                sr.width().max(20.0),
+            );
+            ui.painter().galley(Pos2::new(sr.left(), sr.top() + 4.0), gal, faint);
+        }
+
+        // -------- filtres rapides au survol --------
+        if has_day_row || has_league_row {
+            let filter_rect = Rect::from_min_size(
+                Pos2::new(rect.left(), filter_y),
+                Vec2::new(rect.width(), filt_h),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(filter_rect), |ui| {
+                ui.set_clip_rect(filter_rect.intersect(ui.clip_rect()));
+                for (rects, chips, is_league) in [
+                    (&chip_layout_date, &chips_date, false),
+                    (&chip_layout_league, &chips_league, true),
+                ] {
+                    for (idx, (r, key)) in rects.iter().enumerate() {
+                        let chip = &chips[*key];
+                        let abs = Rect::from_min_size(
+                            Pos2::new(filter_rect.left() + r.left(), filter_rect.top() + r.top()),
+                            r.size(),
+                        );
+                        let resp = ui.interact(
+                            abs,
+                            ui.id().with(("fb_chip", &chip.key, idx)),
+                            Sense::click(),
+                        );
+                        let bg = if chip.active {
+                            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x40)
+                        } else {
+                            Color32::from_rgb(0x1E, 0x1F, 0x22)
+                        };
+                        ui.painter().rect_filled(abs, CornerRadius::same(10), bg);
+                        ui.painter().rect_stroke(
+                            abs,
+                            CornerRadius::same(10),
+                            Stroke::new(
+                                1.0,
+                                if chip.active {
+                                    accent
+                                } else {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 0x30)
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        let mut tx = abs.left() + 8.0;
+                        if !chip.logo.is_empty() {
+                            // Logo de ligue 12x12 si ses bytes sont connus.
+                            if let Some(sample) = self
+                                .matches
+                                .iter()
+                                .find(|m| m.league_slug.eq_ignore_ascii_case(&chip.key))
+                            {
+                                if let Some(t) = crest_tex(
+                                    ui.ctx(),
+                                    crest_cache,
+                                    &sample.league_logo,
+                                    &sample.league_logo_bytes,
+                                ) {
+                                    ui.painter().image(
+                                        t.id(),
+                                        Rect::from_center_size(
+                                            Pos2::new(tx + 6.0, abs.center().y),
+                                            Vec2::splat(12.0),
+                                        ),
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                }
+                            }
+                            tx += 15.0;
+                        }
+                        ui.painter().text(
+                            Pos2::new(tx, abs.center().y),
+                            Align2::LEFT_CENTER,
+                            &chip.label,
+                            FontId::proportional(10.0),
+                            if chip.active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(0x8A, 0x8E, 0x96)
+                            },
+                        );
+                        if resp.double_clicked() {
+                            if is_league {
+                                actions.set_league_filter = Some(None);
+                            } else if chip.key == "__finished" {
+                                actions.set_finished_only = Some(false);
+                            } else {
+                                actions.set_date_filter = Some(None);
+                            }
+                        } else if resp.clicked() {
+                            if is_league {
+                                actions.set_league_filter = Some(if chip.active {
+                                    None
+                                } else {
+                                    Some(chip.key.clone())
+                                });
+                            } else if chip.key == "__finished" {
+                                actions.set_finished_only = Some(!chip.active);
+                            } else {
+                                actions.set_date_filter = Some(if chip.active {
+                                    None
+                                } else {
+                                    Some(chip.key.clone())
+                                });
+                            }
+                        }
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                    }
+                }
+            });
+        }
+
+        // -------- applique actions --------
+        if actions.refresh {
+            self.refresh(cmd);
+        }
+        if let Some(t) = actions.toggle_team.take() {
+            toggle_fav(&mut self.favorites, &t);
+        }
+        if let Some(l) = actions.toggle_league.take() {
+            toggle_league_fav(&mut self.favorite_leagues, &l);
+        }
+        if let Some(lo) = actions.open_url.take() {
+            let _ = crate::platform::shell::launch(&lo);
+        }
+        if let Some(v) = actions.set_finished_only {
+            self.filter_finished_only = v;
+        }
+        if let Some(v) = actions.set_date_filter {
+            self.filter_date = v;
+        }
+        if let Some(v) = actions.set_league_filter {
+            self.filter_league = v;
+        }
+
+        // -------- fenêtre Favorites… --------
+        if self.show_favorites {
+            self.draw_favorites_window(ui.ctx());
+        }
+    }
+
+    fn draw_favorites_window(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut teams: Vec<String> = Vec::new();
+        for m in &self.matches {
+            for t in [&m.home, &m.away] {
+                if !t.is_empty() && !teams.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                    teams.push(t.clone());
+                }
+            }
+        }
+        let mut favs = self.favorites.clone();
+        egui::Window::new("Favorite teams")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label("Click a team to follow / unfollow:");
+                if teams.is_empty() {
+                    ui.label("Refresh matches first to list teams.");
+                }
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for t in &teams {
                             let fav = favs.iter().any(|f| f.eq_ignore_ascii_case(t));
                             let label = format!("{} {}", if fav { "★" } else { "☆" }, t);
                             if ui.selectable_label(fav, label).clicked() {
-                                if let Some(pos) = favs.iter().position(|f| f.eq_ignore_ascii_case(t)) {
-                                    favs.remove(pos);
-                                } else {
-                                    favs.push(t.clone());
-                                }
+                                toggle_fav(&mut favs, t);
                             }
                         }
                     });
-                    if !favs.is_empty() {
-                        ui.separator();
-                        ui.label("Following:");
-                        for f in favs.clone() {
-                            ui.horizontal(|ui| {
-                                ui.label(&f);
-                                if ui.small_button("✕").clicked() {
-                                    if let Some(pos) = favs.iter().position(|x| x.eq_ignore_ascii_case(&f)) {
-                                        favs.remove(pos);
-                                    }
-                                }
-                            });
-                        }
-                    }
                 });
-            self.favorites = favs;
-            if !open {
-                self.show_favorites = false;
-            }
+                if !favs.is_empty() {
+                    ui.separator();
+                    ui.label("Following:");
+                    for f in favs.clone() {
+                        ui.horizontal(|ui| {
+                            ui.label(&f);
+                            if ui.small_button("✕").clicked() {
+                                if let Some(pos) = favs.iter().position(|x| x.eq_ignore_ascii_case(&f)) {
+                                    favs.remove(pos);
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        self.favorites = favs;
+        if !open {
+            self.show_favorites = false;
         }
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() > max {
-        let mut out: String = chars.iter().take(max).collect();
-        out.push('…');
-        out
+struct Chip {
+    key: String,
+    label: String,
+    logo: String,
+    active: bool,
+}
+
+fn layout_chips(
+    ui: &Ui,
+    width: f32,
+    chips: &[Chip],
+    start_y: f32,
+) -> (Vec<(Rect, usize)>, f32) {
+    let mut out = Vec::new();
+    let mut x = 0.0f32;
+    let mut y = start_y;
+    let h = 22.0f32;
+    let gap = 4.0f32;
+    for (i, c) in chips.iter().enumerate() {
+        let tw = font_w(ui, &c.label, FontId::proportional(10.0));
+        let icon = if c.logo.is_empty() { 0.0 } else { 15.0 };
+        let w = 8.0 + icon + tw + 8.0;
+        if x + w > width && x > 0.0 {
+            x = 0.0;
+            y += h + gap;
+        }
+        out.push((Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)), i));
+        x += w + gap;
+    }
+    (out, y + h)
+}
+
+fn draw_section_header(ui: &mut Ui, text: &str, accent: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(
+        Pos2::new(rect.left() + 2.0, rect.top() + 9.0),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::new(11.0, egui::FontFamily::Name("semibold".into())),
+        accent,
+    );
+}
+
+fn draw_date_band(ui: &mut Ui, m: &MatchInfo, cfg: &FootballConfig, today: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
+    let dark_date = Color32::from_rgb(0x8A, 0x8E, 0x96);
+    let text = match m.utc_secs {
+        None => "—".to_string(),
+        Some(s) => {
+            let lt = local_time(s);
+            let k = date_key(lt);
+            if &k == today {
+                "Today".to_string()
+            } else if k == day_offset_key(s, 1) {
+                "Tomorrow".to_string()
+            } else {
+                format_band_date(lt, cfg)
+            }
+        }
+    };
+    ui.painter().text(
+        Pos2::new(rect.left() + 2.0, rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(12.0),
+        dark_date,
+    );
+    let _ = ui.allocate_space(Vec2::new(0.0, 0.0));
+    // marge basse (4) + haut (6) : le bandeau complet fait ~28 px ; on a déjà 24.
+    ui.add_space(4.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_classic_row(
+    ui: &mut Ui,
+    m: &MatchInfo,
+    cfg: &FootballConfig,
+    favorites: &[String],
+    favorite_leagues: &[String],
+    crest_cache: &mut HashMap<String, egui::TextureHandle>,
+    actions: &mut FbActions,
+    today: &str,
+    live_c: Color32,
+) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0), Sense::hover());
+    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0));
+    let p = ui.painter().clone();
+    let text_c = Color32::from_rgb(0xF0, 0xF0, 0xF0);
+    let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
+    let faint = Color32::from_rgba_unmultiplied(255, 255, 255, 0x50);
+    let live = live_c;
+    let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+    let fin_brush = if m.is_finished() {
+        let c = finished_color(cfg);
+        if c == Color32::TRANSPARENT {
+            None
+        } else {
+            Some(c)
+        }
     } else {
-        s.to_string()
+        None
+    };
+    let top_y = row.top() + 7.0;
+    // Statut (gauche).
+    if m.is_live() {
+        let clock = if m.clock.is_empty() { "LIVE" } else { &m.clock };
+        p.text(
+            Pos2::new(row.left(), top_y),
+            Align2::LEFT_CENTER,
+            format!("● {}", clock),
+            FontId::new(10.0, egui::FontFamily::Name("semibold".into())),
+            live,
+        );
+    } else if m.is_finished() {
+        let label = if cfg.show_finished_dates {
+            if let Some(u) = m.utc_secs {
+                format!("{} · FT", format_short_date(local_time(u), today, cfg))
+            } else {
+                "FT".to_string()
+            }
+        } else {
+            "FT".to_string()
+        };
+        p.text(
+            Pos2::new(row.left(), top_y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(10.0),
+            fin_brush.unwrap_or(faint),
+        );
+    } else {
+        let when = if let Some(u) = m.utc_secs {
+            let lt = local_time(u);
+            let k = date_key(lt);
+            let hm = format!("{:02}:{:02}", lt.hh, lt.mm);
+            if k == today {
+                format!("Today {}", hm)
+            } else if k == day_offset_key(u, 1) {
+                format!("Tomorrow {}", hm)
+            } else {
+                match cfg.date_format.as_str() {
+                    "numeric" => format!("{:02}/{:02}/{:02} {}", lt.d, lt.m, lt.y % 100, hm),
+                    "daynumeric" => format!(
+                        "{} {:02}/{:02}/{:02} {}",
+                        DAY_SHORT[lt.wd],
+                        lt.d,
+                        lt.m,
+                        lt.y % 100,
+                        hm
+                    ),
+                    _ => format!("{} {}", DAY_SHORT[lt.wd], hm),
+                }
+            }
+        } else {
+            "—".to_string()
+        };
+        p.text(
+            Pos2::new(row.left(), top_y),
+            Align2::LEFT_CENTER,
+            when,
+            FontId::proportional(10.0),
+            dim,
+        );
+    }
+    // Ligue (droite) : ★ + logo 12 + nom 9.
+    let league_fav = is_league_fav(favorite_leagues, &m.league_slug);
+    let lname = if m.league.is_empty() {
+        m.league_slug.as_str()
+    } else {
+        m.league.as_str()
+    };
+    let star_txt = if league_fav { "★ " } else { "☆ " };
+    let star_f = FontId::proportional(9.0);
+    let name_f = FontId::proportional(9.0);
+    let sw = font_w(ui, star_txt, star_f.clone());
+    let nw = font_w(ui, lname, name_f.clone());
+    let has_llogo = !m.league_logo.is_empty() && !m.league_logo_bytes.is_empty();
+    let lig_w = sw + if has_llogo { 15.0 } else { 0.0 } + nw;
+    let lig_rect = Rect::from_min_size(
+        Pos2::new(row.right() - lig_w, row.top() + 1.0),
+        Vec2::new(lig_w, 16.0),
+    );
+    let r_lig = ui.interact(
+        lig_rect,
+        ui.id().with(("fb_row_league", &m.league_slug, &m.id)),
+        Sense::click(),
+    );
+    let mut lx = lig_rect.left();
+    p.text(
+        Pos2::new(lx, lig_rect.center().y),
+        Align2::LEFT_CENTER,
+        star_txt,
+        star_f,
+        if league_fav { accent } else { faint },
+    );
+    lx += sw;
+    if has_llogo {
+        if let Some(t) = crest_tex(ui.ctx(), crest_cache, &m.league_logo, &m.league_logo_bytes) {
+            p.image(
+                t.id(),
+                Rect::from_center_size(Pos2::new(lx + 6.0, lig_rect.center().y), Vec2::splat(12.0)),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        lx += 15.0;
+    }
+    p.text(
+        Pos2::new(lx, lig_rect.center().y),
+        Align2::LEFT_CENTER,
+        lname,
+        name_f,
+        faint,
+    );
+    if r_lig.clicked() {
+        actions.toggle_league = Some(m.league_slug.clone());
+    }
+    if r_lig.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    // Ligne équipes : home (aligné à droite) | score | away (aligné à gauche).
+    let score_txt = if (m.is_live() || m.is_finished()) && m.score_text().is_some() {
+        m.score_text().unwrap()
+    } else {
+        "vs".to_string()
+    };
+    let score_font = FontId::new(13.0, egui::FontFamily::Name("semibold".into()));
+    let score_w = font_w(ui, &score_txt, score_font.clone());
+    let mid_y = row.top() + 30.0;
+    let score_rect = Rect::from_center_size(
+        Pos2::new(row.center().x, mid_y),
+        Vec2::new(score_w + 16.0, 22.0),
+    );
+    let r_score = ui.interact(
+        score_rect,
+        ui.id().with(("fb_row_score", &m.id)),
+        Sense::click(),
+    );
+    let score_col = if m.is_live() {
+        live
+    } else if let Some(fc) = fin_brush {
+        fc
+    } else {
+        text_c
+    };
+    p.text(
+        score_rect.center(),
+        Align2::CENTER_CENTER,
+        &score_txt,
+        score_font,
+        score_col,
+    );
+    if r_score.clicked() {
+        open_match(m, cfg, actions);
+    }
+    if r_score.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    let mid_gap = score_w * 0.5 + 16.0;
+    let home_fav = is_fav(favorites, &m.home, &m.home_id);
+    let away_fav = is_fav(favorites, &m.away, &m.away_id);
+    // On ne peut pas emprunter `crest_cache` dans deux closures simultanément :
+    // on peint les blocs directement ici.
+    let draw_block = |ui: &mut Ui,
+                      team_name: &str,
+                      abbr: &str,
+                      logo: &str,
+                      bytes: &[u8],
+                      fav: bool,
+                      align_right: bool,
+                      crest_cache: &mut HashMap<String, egui::TextureHandle>,
+                      actions: &mut FbActions,
+                      id_key: &str| {
+        let name = if team_name.is_empty() { "?" } else { team_name };
+        let name_short = trunc(name, 16);
+        let name_f = FontId::proportional(12.0);
+        let star_txt = if fav { "★ " } else { "☆ " };
+        let star_f = FontId::proportional(11.0);
+        let sw = font_w(ui, star_txt, star_f.clone());
+        let nw = font_w(ui, &name_short, name_f.clone());
+        let crest_w = 8.0 + 14.0 + 4.0; // glyphe étoile ~ sw incluse dans sw
+        let _ = crest_w;
+        let total = sw + 18.0 + 4.0 + nw;
+        let (start_x, cream_x) = if align_right {
+            ((row.center().x - mid_gap - total).max(row.left()),
+             row.center().x - mid_gap - nw - 4.0 - 9.0)
+        } else {
+            (row.center().x + mid_gap, row.center().x + mid_gap + sw + 9.0)
+        };
+        let block_rect = Rect::from_min_size(
+            Pos2::new(start_x, mid_y - 11.0),
+            Vec2::new(total.max(10.0), 22.0),
+        );
+        let r_block = ui.interact(
+            block_rect,
+            ui.id().with(("fb_team", id_key, &m.id)),
+            Sense::click(),
+        );
+        let star_rect = Rect::from_min_size(block_rect.min, Vec2::new(sw.max(10.0), 22.0));
+        let p = ui.painter();
+        let name_col = fin_brush.unwrap_or(text_c);
+        if align_right {
+            p.text(
+                Pos2::new(row.center().x - mid_gap, mid_y),
+                Align2::RIGHT_CENTER,
+                &name_short,
+                name_f,
+                name_col,
+            );
+            draw_crest(
+                ui,
+                crest_cache,
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::new(18.0, 18.0)),
+                logo,
+                bytes,
+                abbr,
+                cfg.show_crests,
+            );
+            p.text(
+                Pos2::new(start_x, mid_y),
+                Align2::LEFT_CENTER,
+                star_txt,
+                star_f.clone(),
+                if fav { accent } else { faint },
+            );
+        } else {
+            p.text(
+                Pos2::new(start_x, mid_y),
+                Align2::LEFT_CENTER,
+                star_txt,
+                star_f.clone(),
+                if fav { accent } else { faint },
+            );
+            draw_crest(
+                ui,
+                crest_cache,
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::new(18.0, 18.0)),
+                logo,
+                bytes,
+                abbr,
+                cfg.show_crests,
+            );
+            p.text(
+                Pos2::new(start_x + sw + 18.0 + 4.0, mid_y),
+                Align2::LEFT_CENTER,
+                &name_short,
+                name_f,
+                name_col,
+            );
+        }
+        if r_block.clicked() {
+            if let Some(pp) = r_block.interact_pointer_pos() {
+                if star_rect.contains(pp) {
+                    actions.toggle_team = Some(team_name.to_string());
+                } else {
+                    open_google_team(team_name, actions);
+                }
+            }
+        }
+        if r_block.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    };
+    {
+        // Les deux blocs sont peints séquentiellement (pas de double borrow).
+        draw_block(
+            ui,
+            &m.home,
+            &m.home_abbr,
+            &m.home_logo,
+            &m.home_logo_bytes,
+            home_fav,
+            true,
+            crest_cache,
+            actions,
+            "h",
+        );
+        draw_block(
+            ui,
+            &m.away,
+            &m.away_abbr,
+            &m.away_logo,
+            &m.away_logo_bytes,
+            away_fav,
+            false,
+            crest_cache,
+            actions,
+            "a",
+        );
+    }
+}
+
+fn open_match(m: &MatchInfo, cfg: &FootballConfig, actions: &mut FbActions) {
+    if cfg.match_click_action == "google" {
+        let q = format!("{} vs {}", m.home, m.away);
+        let enc = crate::net::radio_browser::percent_encode(&q);
+        actions.open_url = Some(format!("https://www.google.com/search?q={}", enc));
+    } else if !m.id.is_empty() && m.id.chars().all(|c| c.is_ascii_digit()) {
+        actions.open_url = Some(format!(
+            "https://www.espn.com/soccer/match/_/gameId/{}",
+            m.id
+        ));
+    }
+}
+
+fn open_google_team(name: &str, actions: &mut FbActions) {
+    let enc = crate::net::radio_browser::percent_encode(name);
+    actions.open_url = Some(format!("https://www.google.com/search?q={}", enc));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_dark_card(
+    ui: &mut Ui,
+    m: &MatchInfo,
+    cfg: &FootballConfig,
+    favorites: &[String],
+    favorite_leagues: &[String],
+    crest_cache: &mut HashMap<String, egui::TextureHandle>,
+    actions: &mut FbActions,
+    today: &str,
+) {
+    let s = cfg.card_scale.clamp(0.5, 1.5);
+    let h = 96.0 * s + 6.0;
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), 96.0 * s));
+    let p = ui.painter().clone();
+    let dark_card = Color32::from_rgb(0x18, 0x19, 0x1C);
+    let dark_date = Color32::from_rgb(0x8A, 0x8E, 0x96);
+    let white = Color32::WHITE;
+    let live = Color32::from_rgb(0xFF, 0x5F, 0x56);
+    let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+    let fin_brush = if m.is_finished() {
+        let c = finished_color(cfg);
+        if c == Color32::TRANSPARENT {
+            None
+        } else {
+            Some(c)
+        }
+    } else {
+        None
+    };
+    p.rect_filled(card, CornerRadius::same(8), dark_card);
+    let pad_x = 10.0 * s;
+    let pad_top = 8.0 * s;
+    let crest_sz = 28.0 * s;
+    let center_w = 64.0 * s + 20.0 * s;
+    let col_w = ((card.width() - pad_x * 2.0 - center_w) * 0.5).max(40.0);
+    let home_cx = card.left() + pad_x + col_w * 0.5;
+    let away_cx = card.right() - pad_x - col_w * 0.5;
+    let cx = card.center().x;
+    // Watermark ballon.
+    let ball_a = (0.08 * 255.0) as u8;
+    p.text(
+        Pos2::new(cx, card.top() + pad_top + 32.0 * s),
+        Align2::CENTER_CENTER,
+        "⚽",
+        FontId::proportional(34.0 * s),
+        Color32::from_rgba_unmultiplied(255, 255, 255, ball_a),
+    );
+
+    let draw_team = |ui: &mut Ui,
+                     team_name: &str,
+                     abbr: &str,
+                     logo: &str,
+                     bytes: &[u8],
+                     fav: bool,
+                     cx_team: f32,
+                     crest_cache: &mut HashMap<String, egui::TextureHandle>,
+                     actions: &mut FbActions,
+                     id_key: &str| {
+        let mut y = card.top() + pad_top;
+        if cfg.show_crests && !logo.is_empty() {
+            draw_crest(
+                ui,
+                crest_cache,
+                Rect::from_center_size(
+                    Pos2::new(cx_team, y + crest_sz * 0.5),
+                    Vec2::splat(crest_sz),
+                ),
+                logo,
+                bytes,
+                "",
+                true,
+            );
+            y += crest_sz + 4.0 * s;
+        }
+        let code = tri_code(team_name, abbr);
+        ui.painter().text(
+            Pos2::new(cx_team, y + 8.0 * s),
+            Align2::CENTER_CENTER,
+            code,
+            FontId::new(14.0 * s, egui::FontFamily::Name("semibold".into())),
+            white,
+        );
+        y += 18.0 * s;
+        let star_rect = Rect::from_center_size(
+            Pos2::new(cx_team, y + 4.0 * s),
+            Vec2::new(22.0 * s, 16.0 * s),
+        );
+        ui.painter().text(
+            star_rect.center(),
+            Align2::CENTER_CENTER,
+            if fav { "★" } else { "☆" },
+            FontId::proportional(9.0 * s),
+            if fav { accent } else { dark_date },
+        );
+        let col_rect = Rect::from_min_size(
+            Pos2::new(cx_team - col_w * 0.5, card.top() + pad_top),
+            Vec2::new(col_w, (y + 14.0 * s).max(40.0 * s) - (card.top() + pad_top)),
+        );
+        let r_col = ui.interact(col_rect, ui.id().with(("fb_dark_team", id_key, &m.id)), Sense::click());
+        if r_col.clicked() {
+            if let Some(pp) = r_col.interact_pointer_pos() {
+                if star_rect.contains(pp) {
+                    actions.toggle_team = Some(team_name.to_string());
+                } else {
+                    open_google_team(team_name, actions);
+                }
+            }
+        }
+        if r_col.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    };
+
+    let main_cy = card.top() + pad_top + 30.0 * s;
+    let home_fav = is_fav(favorites, &m.home, &m.home_id);
+    let away_fav = is_fav(favorites, &m.away, &m.away_id);
+    // Bloc centre.
+    let center_rect = Rect::from_min_size(
+        Pos2::new(cx - center_w * 0.5, card.top() + pad_top),
+        Vec2::new(center_w, 80.0 * s),
+    );
+    let r_center = ui.interact(
+        center_rect,
+        ui.id().with(("fb_dark_center", &m.id)),
+        Sense::click(),
+    );
+    let main;
+    let mut main_c = white;
+    let mut sub = String::new();
+    let mut sub_c = dark_date;
+    if m.is_live() {
+        main = m.score_text().unwrap_or_else(|| "LIVE".to_string());
+        sub = if m.clock.is_empty() {
+            "LIVE".to_string()
+        } else {
+            m.clock.clone()
+        };
+        sub_c = live;
+    } else if m.is_finished() {
+        main = m.score_text().unwrap_or_else(|| "FT".to_string());
+        sub = "FT".to_string();
+        if let Some(fc) = fin_brush {
+            main_c = fc;
+            sub_c = fc;
+        }
+    } else if let Some(u) = m.utc_secs {
+        let lt = local_time(u);
+        main = format!("{:02}:{:02}", lt.hh, lt.mm);
+    } else {
+        main = "—".to_string();
+    }
+    p.text(
+        Pos2::new(cx, main_cy),
+        Align2::CENTER_CENTER,
+        &main,
+        FontId::new(16.0 * s, egui::FontFamily::Name("semibold".into())),
+        main_c,
+    );
+    if !sub.is_empty() {
+        p.text(
+            Pos2::new(cx, main_cy + 16.0 * s),
+            Align2::CENTER_CENTER,
+            format!("● {}", sub),
+            FontId::new(9.0 * s, egui::FontFamily::Name("semibold".into())),
+            sub_c,
+        );
+    }
+    if r_center.clicked() {
+        open_match(m, cfg, actions);
+    }
+    if r_center.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    draw_team(
+        ui,
+        &m.home,
+        &m.home_abbr,
+        &m.home_logo,
+        &m.home_logo_bytes,
+        home_fav,
+        home_cx,
+        crest_cache,
+        actions,
+        "h",
+    );
+    draw_team(
+        ui,
+        &m.away,
+        &m.away_abbr,
+        &m.away_logo,
+        &m.away_logo_bytes,
+        away_fav,
+        away_cx,
+        crest_cache,
+        actions,
+        "a",
+    );
+
+    // Footer : ligue (centre) + date pour les matchs terminés.
+    let fy = card.bottom() - 14.0 * s;
+    let league_fav = is_league_fav(favorite_leagues, &m.league_slug);
+    let lname = if m.league.is_empty() {
+        m.league_slug.as_str()
+    } else {
+        m.league.as_str()
+    };
+    let star_txt = if league_fav { "★ " } else { "☆ " };
+    let star_f = FontId::proportional(8.0 * s);
+    let name_f = FontId::proportional(9.0 * s);
+    let sw = font_w(ui, star_txt, star_f.clone());
+    let nw = font_w(ui, lname, name_f.clone());
+    let has_logo = !m.league_logo.is_empty() && !m.league_logo_bytes.is_empty();
+    let lw = sw + if has_logo { 15.0 * s } else { 0.0 } + nw;
+    let date_str = if m.is_finished() {
+        m.utc_secs
+            .map(|u| format_short_date(local_time(u), today, cfg))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let date_w = if date_str.is_empty() {
+        0.0
+    } else {
+        font_w(ui, &date_str, FontId::proportional(9.0 * s))
+    };
+    let left_area_w = card.width() - pad_x * 2.0 - date_w;
+    let lx_center = card.left() + pad_x + left_area_w * 0.5;
+    let lig_rect = Rect::from_center_size(Pos2::new(lx_center, fy), Vec2::new(lw, 16.0 * s));
+    let r_lig = ui.interact(
+        lig_rect,
+        ui.id().with(("fb_dark_league", &m.league_slug, &m.id)),
+        Sense::click(),
+    );
+    let mut lx = lig_rect.left();
+    p.text(
+        Pos2::new(lx, fy),
+        Align2::LEFT_CENTER,
+        star_txt,
+        star_f,
+        if league_fav { accent } else { dark_date },
+    );
+    lx += sw;
+    if has_logo {
+        if let Some(t) = crest_tex(ui.ctx(), crest_cache, &m.league_logo, &m.league_logo_bytes) {
+            p.image(
+                t.id(),
+                Rect::from_center_size(Pos2::new(lx + 6.0 * s, fy), Vec2::splat(12.0 * s)),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        lx += 15.0 * s;
+    }
+    p.text(
+        Pos2::new(lx, fy),
+        Align2::LEFT_CENTER,
+        lname,
+        name_f,
+        dark_date,
+    );
+    if !date_str.is_empty() {
+        p.text(
+            Pos2::new(card.right() - pad_x, fy),
+            Align2::RIGHT_CENTER,
+            date_str,
+            FontId::proportional(9.0 * s),
+            dark_date,
+        );
+    }
+    if r_lig.clicked() {
+        actions.toggle_league = Some(m.league_slug.clone());
+    }
+    if r_lig.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }

@@ -596,7 +596,7 @@ impl PalisadesApp {
     }
     /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
     /// thread worker ni icône de tray n'est créé ; rien ne touche au bureau.
-    fn build(config: AppConfig, path: PathBuf, runtime: bool) -> Self {
+    fn build(mut config: AppConfig, path: PathBuf, runtime: bool) -> Self {
         let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
         let (autosort_tx, autosort_rx) = channel::<String>();
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
@@ -604,6 +604,7 @@ impl PalisadesApp {
         let (discord_tx, discord_rx) = channel::<discord_pf::DiscordUpdate>();
         let (radio_cmd, radio_cmd_rx) = channel::<radio_browser::RadioCmd>();
         let (radio_ev_tx, radio_rx) = channel::<radio_browser::RadioEvent>();
+        let radio_icon_tx = radio_ev_tx.clone();
         let (foot_cmd, foot_cmd_rx) = channel::<football_api::FootballCmd>();
         let (foot_ev_tx, foot_rx) = channel::<Result<Vec<football_g::MatchInfo>, String>>();
         if runtime {
@@ -618,11 +619,51 @@ impl PalisadesApp {
         if !config.settings.football_league.is_empty() {
             football.league = config.settings.football_league.clone();
         }
+        if let Some(gi) = config
+            .gadgets
+            .iter()
+            .position(|g| g.kind == GadgetKind::Football)
+        {
+            // Normalise le custom hérité (.NET : chaîne JSON) en objet.
+            let obj = football_g::custom_object(&config.gadgets[gi].custom);
+            config.gadgets[gi].custom = obj.clone();
+            football.cfg = football_g::config_from_custom(
+                &obj,
+                &config.settings.football_card_style,
+                config.settings.football_show_crests,
+                config.settings.football_refresh_minutes,
+            );
+            let (teams, leagues) = football_g::teams_from_custom(&obj);
+            // Migration unique des favoris .NET (custom.Teams) vers Settings.
+            if config.settings.football_favorites.is_empty()
+                && config.settings.football_favorite_leagues.is_empty()
+                && (!teams.is_empty() || !leagues.is_empty())
+            {
+                config.settings.football_favorites = teams;
+                config.settings.football_favorite_leagues = leagues;
+                if let Some(o) = config.gadgets[gi].custom.as_object_mut() {
+                    o.insert("Teams".to_string(), serde_json::json!([]));
+                }
+            }
+        }
         football.favorites = config.settings.football_favorites.clone();
         football.favorite_leagues = config.settings.football_favorite_leagues.clone();
+        let want_football = config.gadgets.iter().any(|g| g.kind == GadgetKind::Football)
+            || config
+                .settings
+                .island_widgets
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case("Football"));
+        if runtime && want_football {
+            football.status = "Loading...".to_string();
+            let _ = foot_cmd.send(football_api::FootballCmd::Refresh {
+                leagues: football.cfg.leagues.clone(),
+            });
+        }
         let mut radio = radio_g::RadioState::default();
         radio.favorites = config.settings.radio_favorites.clone();
         radio.volume = config.settings.radio_volume.clamp(0.0, 1.0);
+        radio.set_icon_tx(radio_icon_tx);
         let _ = radio_cmd.send(radio_browser::RadioCmd::Volume(radio.volume));
         if !config.settings.nowplaying_pinned_source.is_empty()
             && config.settings.nowplaying_pinned_source != "none"
@@ -1174,9 +1215,8 @@ impl PalisadesApp {
                 self.mark_dirty();
             }
             "fb_refresh" => {
-                let league = self.config.settings.football_league.clone();
-                self.football.status = "Loading...".to_string();
-                let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh { league });
+                let cmd = self.foot_cmd.clone();
+                self.football.refresh(&cmd);
             }
             "fb_fav" => {
                 self.football.show_favorites = true;
@@ -2455,12 +2495,13 @@ impl PalisadesApp {
         while let Ok(res) = self.foot_rx.try_recv() {
             match res {
                 Ok(list) => {
-                    let n = list.len();
                     self.football.matches = list;
-                    self.football.status = format!("{} matches (ESPN)", n);
+                    self.football.loaded = true;
+                    self.football.status.clear();
                 }
-                Err(e) => {
-                    self.football.status = format!("Error: {}", e);
+                Err(_e) => {
+                    self.football.loaded = true;
+                    self.football.status = "Offline — cannot reach ESPN.".to_string();
                 }
             }
         }
@@ -2570,12 +2611,11 @@ impl PalisadesApp {
             self.sysmon.update();
             self.last_sysmon_update = Instant::now();
         }
-        let fb_minutes = self.config.settings.football_refresh_minutes;
-        if fb_minutes > 0
-            && self.last_football_refresh.elapsed() >= Duration::from_secs(fb_minutes as u64 * 60)
-        {
-            let league = self.config.settings.football_league.clone();
-            let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh { league });
+        let fb_minutes = self.football.cfg.refresh_minutes.max(1);
+        if self.last_football_refresh.elapsed() >= Duration::from_secs(fb_minutes as u64 * 60) {
+            let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh {
+                leagues: self.football.cfg.leagues.clone(),
+            });
             self.last_football_refresh = Instant::now();
         }
     }
@@ -2796,14 +2836,21 @@ impl PalisadesApp {
                 } else {
                     ""
                 };
-                let exp_h = self
+                let widget_h = self
                     .config
                     .settings
                     .island_widget_heights
-                    .get(active_key)
-                    .copied()
-                    .unwrap_or(300.0)
-                    .clamp(120.0, 600.0);
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(active_key))
+                    .map(|(_, v)| (*v).clamp(120.0, 700.0))
+                    .unwrap_or(260.0);
+                // Hauteur = chrome du panneau (pilule 44 + sélecteur + header +
+                // poignée + paddings) + hauteur du widget + contrôles média si le
+                // widget courant n'est pas Now Playing (comme le window SizeToContent .NET).
+                let np_pinned = widgets.iter().any(|w| w.eq_ignore_ascii_case("NowPlaying"));
+                let current_is_np = active_key.eq_ignore_ascii_case("NowPlaying");
+                let chrome = if np_pinned && !current_is_np { 228.0 } else { 166.0 };
+                let exp_h = (widget_h + chrome).min(sh - 12.0).max(180.0);
                 (
                     exp_h,
                     self.config.settings.island_placement.clone(),
@@ -4382,11 +4429,25 @@ impl PalisadesApp {
                 show_cover: self.config.settings.nowplaying_show_cover,
                 buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
             };
-            let fb_style = self.config.settings.football_card_style.clone();
-            let fb_crests = self.config.settings.football_show_crests;
+            let fb_cfg = football_g::config_from_custom(
+                &g.custom,
+                &self.config.settings.football_card_style,
+                self.config.settings.football_show_crests,
+                self.config.settings.football_refresh_minutes,
+            );
             let radio_cmd = self.radio_cmd.clone();
+            let radio_opts = radio_g::RadioOptions {
+                accent_hex: self.config.settings.radio_accent_color.clone(),
+                card_opacity: g
+                    .custom
+                    .get("card_opacity")
+                    .or_else(|| g.custom.get("CardOpacity"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0) as f32,
+            };
             let foot_cmd = self.foot_cmd.clone();
             let sysmon_ref = &self.sysmon;
+            self.football.cfg = fb_cfg.clone();
             let radio_ref = &mut self.radio;
             let foot_ref = &mut self.football;
             let crest_ref = &mut self.crest_cache;
@@ -4618,8 +4679,8 @@ impl PalisadesApp {
                                 np_accent_c,
                                 &np_opts,
                             ),
-                            GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd),
-                            GadgetKind::Football => foot_ref.draw_styled(ui, &foot_cmd, crest_ref, &fb_style, fb_crests),
+                            GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd, &radio_opts),
+                            GadgetKind::Football => foot_ref.draw(ui, &foot_cmd, crest_ref, &fb_cfg, true),
                         }
                     });
                     // Poignée de resize 12x12 en bas à droite (toujours active même
@@ -5933,4 +5994,87 @@ mod tests {
         let close_pos = Pos2::new(100.0 + 260.0 - 6.0 - 10.0, 100.0 + 4.0 + 10.0);
         click_overlay(&ctx, &mut app, size, close_pos);
         assert!(app.config.gadgets.is_empty(), "clic ✕ supprime le widget");
+    }
+
+    #[test]
+    fn dashboard_right_panel_stays_beside_left_column_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.dash_page = DashPage::Dashboard;
+        let _ = test_frame(&ctx, (1400.0, 800.0), |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, (1400.0, 800.0), |ui| app.draw_dashboard(ui));
+        let mut found = false;
+        for cs in &out.shapes {
+            if let egui::Shape::Text(t) = &cs.shape {
+                if t.galley.text().contains("customize it") {
+                    found = true;
+                    assert!(
+                        t.pos.x > 800.0,
+                        "panneau de droite attendu à droite, texte à x={}",
+                        t.pos.x
+                    );
+                    assert!(
+                        t.pos.y < 780.0,
+                        "panneau de droite visible dans la fenêtre, y={}",
+                        t.pos.y
+                    );
+                }
+            }
+        }
+        assert!(found, "placeholder du panneau de droite rendu");
+    }
+
+    #[test]
+    fn postit_task_checkbox_toggles_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut g = GadgetInstance::new(GadgetKind::PostIt, "Note", 100.0, 100.0);
+        g.width = 320.0;
+        g.height = 320.0;
+        g.custom = serde_json::json!({
+            "text": "Note...\n☐ ",
+            "font_size": 16.0,
+            "bg_color": "#FFE39C",
+            "text_color": "#000000"
+        });
+        cfg.gadgets.push(g);
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let row_h = ctx.fonts_mut(|f| f.row_height(&egui::FontId::proportional(16.0)));
+        // Note à (100,100), header 28, padding texte 10,24, deuxième ligne à +row_h.
+        let pos = Pos2::new(100.0 + 10.0 + 7.0, 100.0 + 28.0 + 24.0 + row_h * 1.5);
+        click_overlay(&ctx, &mut app, size, pos);
+        let txt = app.config.gadgets[0]
+            .custom
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        assert!(txt.contains("☑"), "case cochée après clic : {:?}", txt);
+        click_overlay(&ctx, &mut app, size, pos);
+        let txt = app.config.gadgets[0]
+            .custom
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        assert!(txt.contains("☐"), "case décochée après second clic : {:?}", txt);
+    }
+
+    #[test]
+    fn football_config_parses_legacy_string_and_dates() {
+        let legacy = serde_json::json!("{\"Leagues\":[\"eng.1\",\"fifa.world\"],\"Teams\":[{\"Id\":\"86\",\"Name\":\"Real Madrid\",\"Kind\":\"team\"}],\"MaxMatches\":8,\"CardTheme\":\"classic\",\"DateFormat\":\"daynumeric\",\"FinishedHours\":24}");
+        let cfg = football_g::config_from_custom(&legacy, "Default", true, 10);
+        assert_eq!(cfg.leagues, vec!["eng.1", "fifa.world"]);
+        assert_eq!(cfg.max_matches, 8);
+        assert_eq!(cfg.date_format, "daynumeric");
+        let (teams, leagues) = football_g::teams_from_custom(&legacy);
+        assert_eq!(teams, vec!["Real Madrid"]);
+        assert!(leagues.is_empty());
+        let t = football_api::parse_iso_utc("2026-12-19T17:30Z").unwrap();
+        assert_eq!(t, 1797701400);
     }}

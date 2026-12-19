@@ -57,6 +57,15 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                     pinned = src;
                     last_key.clear();
                 }
+                Ok(MediaCmd::Seek(secs)) => {
+                    if let Ok(session) = manager.GetCurrentSession() {
+                        if let Ok(op) = session
+                            .TryChangePlaybackPositionAsync((secs.max(0.0) * 10_000_000.0) as i64)
+                        {
+                            let _ = pollster::block_on(op);
+                        }
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
