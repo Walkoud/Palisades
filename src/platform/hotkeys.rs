@@ -69,9 +69,9 @@ pub fn parse_hotkey(s: &str) -> Option<(u32, u32)> {
 
 fn parse_key(lower: &str) -> Option<u32> {
     if lower.len() == 1 {
-        let c = lower.chars().next()? as u32;
-        if c.is_ascii_alphanumeric() {
-            return Some(c.to_ascii_uppercase());
+        let ch = lower.chars().next()?;
+        if ch.is_ascii_alphanumeric() {
+            return Some(ch.to_ascii_uppercase() as u32);
         }
         return match lower {
             "-" => Some(0xBD),
