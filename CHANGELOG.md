@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Curseur main sur les contrôles (2026-12-19)
+- Curseur `PointingHand` au survol des boutons du header de container (hamburger, recherche, titre, chevron) et de la bande d'un curtain fermé ; curseur resize (`ResizeNwSe`) sur la poignée de redimensionnement ; curseur main sur les entrées de menus activées. 39 tests verts.
+
 ### Chevron cliquable sur conteneur replié (2026-12-19)
 - **Flèche incliquable (conteneurs repliés AutoHide/collapsed)** : la poignée de resize (18×18 en bas à droite) se superposait au chevron du header quand le conteneur fait ~40 px de haut et volait le clic (drag resize). La poignée n'est plus affichée/active que lorsque le contenu est déployé (`is_expanded && !animating`) ; le chevron tout à droite reçoit bien le clic et rouvre le conteneur. Test headless `collapsed_container_chevron_clickable_not_stolen_by_resize_headless` (39 tests verts).
 

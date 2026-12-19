@@ -3480,6 +3480,13 @@ impl PalisadesApp {
                             }
                         }
                     }
+                    if is_side_curtain && drag_resp.hovered() && !c.is_curtain_pinned {
+                        if let Some(pp) = ctx.input(|i| i.pointer.hover_pos()) {
+                            if strip_rect.contains(pp) {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                        }
+                    }
                     if drag_resp.clicked_by(egui::PointerButton::Secondary) {
                         if let Some(p) = drag_resp.interact_pointer_pos() {
                             ctx_menu_open = Some(p);
@@ -3621,6 +3628,9 @@ impl PalisadesApp {
                                             );
                                         }
                                     }
+                                    if header_controls && menu_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
                                     if header_controls && menu_resp.clicked() {
                                         hamburger_clicked = true;
                                         // marqueur: ouvre le menu hamburger via menu_for (appliqué après Area)
@@ -3635,6 +3645,9 @@ impl PalisadesApp {
                                             [Pos2::new(ctr.x + r * 0.7, ctr.y + r * 0.7), Pos2::new(ctr.x + r + 2.0, ctr.y + r + 2.0)],
                                             Stroke::new(1.4, ctrl_c),
                                         );
+                                    }
+                                    if header_controls && search_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
                                     if header_controls && search_resp.clicked() {
                                         search_toggle = true;
@@ -3722,6 +3735,9 @@ impl PalisadesApp {
                                                 truncate_name(&c.name, 30)
                                             };
                                             ui.painter().text(align_center, Align2::CENTER_CENTER, display_title, FontId::new(font_size.clamp(9.0, 20.0), egui::FontFamily::Proportional), title_c);
+                                            if title_resp.hovered() {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
                                             if title_resp.double_clicked() {
                                                 edit_start = true;
                                             }
@@ -3769,6 +3785,9 @@ impl PalisadesApp {
                                         };
                                         p.line_segment([rot(-5.0, -2.5), rot(0.0, 2.5)], Stroke::new(1.5, ctrl_c));
                                         p.line_segment([rot(0.0, 2.5), rot(5.0, -2.5)], Stroke::new(1.5, ctrl_c));
+                                    }
+                                    if header_controls && chev_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
                                     if header_controls && chev_resp.clicked() {
                                         collapse_toggle = true;
@@ -3879,6 +3898,9 @@ impl PalisadesApp {
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                 p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                 let r = ui.interact(corner, Id::new(("resize", idx)), Sense::drag());
+                                if r.hovered() || r.dragged() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                                }
                                 if r.dragged() {
                                     size_delta += r.drag_delta();
                                 }

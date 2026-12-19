@@ -370,6 +370,9 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                     let r = outer.shrink(1.0);
                                     item_rects[i] = r;
                                     let hovered = resp.hovered() && it.enabled;
+                                    if hovered {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
                                     if resp.hovered() {
                                         hovered_any = Some(i);
                                     }
