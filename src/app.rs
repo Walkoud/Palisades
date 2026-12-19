@@ -172,6 +172,10 @@ struct PalisadesApp {
     island_hover_since: Option<Instant>,
     island_leave_since: Option<Instant>,
     open_curtains: HashSet<String>,
+    /// Curtains venant d'être fermés au clic sur le chevron : restent fermés
+    /// tant que la souris n'a pas quitté leur zone (évite que le survol les
+    /// rouvre immédiatement).
+    curtain_suppressed: HashSet<String>,
     open_android: Option<String>,
     new_name: String,
     new_path: String,
@@ -743,6 +747,7 @@ impl PalisadesApp {
             island_hover_since: None,
             island_leave_since: None,
             open_curtains: HashSet::new(),
+            curtain_suppressed: HashSet::new(),
             open_android: None,
             new_name: String::new(),
             new_path: String::new(),
@@ -3115,6 +3120,15 @@ impl PalisadesApp {
             let c = self.config.containers.iter().find(|c| c.id == id).unwrap().clone();
             let tab = overlay::container_rect(&c, false, sw, sh);
             let open_rect = overlay::container_rect(&c, true, sw, sh);
+            // Vient d'être refermé au clic sur le chevron : ne pas rouvrir tant
+            // que la souris n'a pas quitté la zone du conteneur.
+            if self.curtain_suppressed.contains(&id) {
+                if overlay::point_in_rect(pointer.x, pointer.y, open_rect) {
+                    self.open_curtains.remove(&id);
+                    continue;
+                }
+                self.curtain_suppressed.remove(&id);
+            }
             if overlay::point_in_rect(pointer.x, pointer.y, tab) {
                 self.open_curtains.insert(id.clone());
             } else if !overlay::point_in_rect(pointer.x, pointer.y, open_rect) {
@@ -3288,7 +3302,7 @@ impl PalisadesApp {
                     .show(ctx, |ui| {
                         let (rect, resp) = ui.allocate_exact_size(Vec2::new(rw, rh), Sense::click_and_drag());
                         let painter = ui.painter().clone();
-                        painter.rect_filled(rect, CornerRadius::same(10), header_c);
+                        painter.rect_filled(rect, CornerRadius::same(radius_u8), header_c);
                         let center_x = rect.center().x;
                         let side = overlay::curtain_side(&c.curtain_direction);
                         let (arrow, horizontal) = match side {
@@ -3548,13 +3562,34 @@ impl PalisadesApp {
                             }
                         }
                     }
+                    // Replié (AutoHide/collapsed) : le header occupe toute la hauteur
+                    // visible du conteneur et doit arrondir aussi ses coins du bas.
+                    // Le header est borné à la coque (`frame`) pour ne pas déborder
+                    // sous les coins arrondis du bas.
+                    let collapsed_header =
+                        !is_side_curtain && (fh <= 34.5 || !content_expanded || !c.is_expanded);
+                    let header_fills_frame = 34.0 >= fh - 0.5;
+                    let collapsed_header_rect = if collapsed_header {
+                        Rect::from_min_max(
+                            Pos2::new(fx, fy),
+                            Pos2::new(fx + fw, frame.bottom().min(fy + 34.0)),
+                        )
+                    } else {
+                        Rect::NOTHING
+                    };
                     if (c.show_title || is_side_curtain) && (!is_side_curtain || lw > 12.0) {
                         let header_rect = if is_side_curtain {
                             ctrl_bar_rect
+                        } else if collapsed_header {
+                            collapsed_header_rect
                         } else {
                             Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
                         };
-                        let top_rounding = CornerRadius { nw: radius_u8, ne: radius_u8, sw: 0, se: 0 };
+                        let top_rounding = if collapsed_header && header_fills_frame {
+                            CornerRadius::same(radius_u8)
+                        } else {
+                            CornerRadius { nw: radius_u8, ne: radius_u8, sw: 0, se: 0 }
+                        };
                         match (c.header_gradient_enabled, gradient_end) {
                             (true, Some(end_c)) => {
                                 gradient_rounded_rect(&painter, header_rect, top_rounding, header_c, end_c, c.gradient_angle)
@@ -3912,6 +3947,7 @@ impl PalisadesApp {
                 self.lock_inputs.insert(c.id.clone(), lock_pw);
             }
             if click_strip_open {
+                self.curtain_suppressed.remove(&c.id);
                 self.open_curtains.insert(c.id.clone());
                 ctx.request_repaint();
             }
@@ -4035,6 +4071,18 @@ impl PalisadesApp {
                 let cc = &mut self.config.containers[idx];
                 if cc.is_curtain_mode {
                     cc.is_curtain_pinned = !cc.is_curtain_pinned;
+                    if cc.is_curtain_pinned {
+                        // Épinglé : reste ouvert.
+                        self.curtain_suppressed.remove(&cid);
+                        self.open_curtains.insert(cid.clone());
+                    } else {
+                        // Désépinglé au clic : on referme tout de suite et on
+                        // empêche le survol de le rouvrir tant que la souris
+                        // est encore sur le conteneur.
+                        self.curtain_suppressed.insert(cid.clone());
+                        self.open_curtains.remove(&cid);
+                        ctx.request_repaint();
+                    }
                 } else if cc.auto_hide {
                     cc.auto_hide = false;
                     cc.is_expanded = true;
@@ -6333,11 +6381,18 @@ mod tests {
             1280.0 - 7.0 - 34.0 - 2.0 - 17.0,
             100.0 + 7.0 + 15.0,
         );
+        app.open_curtains.insert(app.config.containers[0].id.clone());
         click_overlay(&ctx, &mut app, size, chev_pos);
         assert!(
             !app.config.containers[0].is_curtain_pinned,
             "clic chevron désépingle le curtain"
         );
+        let cid = app.config.containers[0].id.clone();
+        assert!(
+            !app.open_curtains.contains(&cid) && app.curtain_suppressed.contains(&cid),
+            "désépinglé au clic = refermé et bloqué au survol"
+        );
+        app.curtain_suppressed.remove(&cid);
         // Curtain fermé non épinglé : un clic sur la bande l'ouvre.
         app.config.containers[0].is_curtain_pinned = false;
         app.open_curtains.clear();

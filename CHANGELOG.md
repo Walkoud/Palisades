@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Fermeture au clic des curtains épinglés + coins bas arrondis des conteneurs repliés (2026-12-19)
+- **Curtain épinglé** : cliquer le chevron le désépingle et le referme immédiatement, même si la souris reste sur le conteneur ; le survol ne le rouvre plus tant que la souris n'a pas quitté sa zone (`curtain_suppressed`). Un clic sur la bande ou un nouveau clic chevron rouvre/épingle normalement.
+- **Coins bas des conteneurs repliés** : le header plein de la coque repliée (AutoHide/collapsed, ~40 px) est borné au cadre visible (`frame`) et arrondit ses quatre coins comme le corps, au lieu de déborder de 7 px sous la coque avec des coins carrés.
+
 ### Curseur main sur les contrôles (2026-12-19)
 - Curseur `PointingHand` au survol des boutons du header de container (hamburger, recherche, titre, chevron) et de la bande d'un curtain fermé ; curseur resize (`ResizeNwSe`) sur la poignée de redimensionnement ; curseur main sur les entrées de menus activées. 39 tests verts.
 
