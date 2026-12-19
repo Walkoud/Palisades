@@ -57,6 +57,12 @@ pub struct Settings {
     pub island_widgets: Vec<String>,
     #[serde(default)]
     pub island_widget_heights: HashMap<String, f32>,
+    #[serde(default)]
+    pub island_pin_taskbar: bool,
+    #[serde(default)]
+    pub island_expand_up: bool,
+    #[serde(default = "dtrue2")]
+    pub island_expand_on_hover: bool,
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
@@ -68,6 +74,33 @@ pub struct Settings {
     pub nowplaying_accent_color: String,
     #[serde(default)]
     pub nowplaying_pinned_source: String,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_show_seek_bar: bool,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_show_controls: bool,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_show_app_label: bool,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_show_cover: bool,
+    #[serde(default)]
+    pub nowplaying_dark_mode: bool,
+    #[serde(default = "d_np_buttons")]
+    pub nowplaying_buttons_color: String,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_bar_show_resize_handle: bool,
+    #[serde(default)]
+    pub nowplaying_bar_full_width: bool,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_bar_hide_fullscreen: bool,
+    // ---- Radio (menu contextuel .NET) ----
+    #[serde(default = "dtrue2")]
+    pub radio_show_in_nowplaying: bool,
+    #[serde(default = "dtrue2")]
+    pub radio_show_on_discord: bool,
+    #[serde(default = "d_radio_art")]
+    pub radio_artwork_source: String,
+    #[serde(default = "d_np_accent")]
+    pub radio_accent_color: String,
     // ---- Football (partie 22) ----
     #[serde(default)]
     pub football_favorite_leagues: Vec<String>,
@@ -95,10 +128,12 @@ fn d28f() -> f32 { 28.0 }
 fn d_island_widgets() -> Vec<String> {
     ["NowPlaying", "Clock", "System", "Radio", "Football"].into_iter().map(|s| s.to_string()).collect()
 }
-fn d_np_layout() -> String { "Default".to_string() }
+fn d_np_layout() -> String { "Classic".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
 fn d_np_fg() -> String { "#FFFFFF".to_string() }
 fn d_np_accent() -> String { "#7DD3FC".to_string() }
+fn d_np_buttons() -> String { "#A0FFFFFF".to_string() }
+fn d_radio_art() -> String { "favicon".to_string() }
 fn d_fb_refresh() -> u32 { 10 }
 fn d_fb_card() -> String { "Default".to_string() }
 fn d_gui_accent() -> String { "#7DD3FC".to_string() }
@@ -143,11 +178,27 @@ impl Default for Settings {
             island_corner_radius: 28.0,
             island_widgets: d_island_widgets(),
             island_widget_heights: HashMap::new(),
+            island_pin_taskbar: false,
+            island_expand_up: false,
+            island_expand_on_hover: true,
             nowplaying_layout: d_np_layout(),
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),
             nowplaying_accent_color: d_np_accent(),
             nowplaying_pinned_source: String::new(),
+            nowplaying_show_seek_bar: true,
+            nowplaying_show_controls: true,
+            nowplaying_show_app_label: true,
+            nowplaying_show_cover: true,
+            nowplaying_dark_mode: false,
+            nowplaying_buttons_color: d_np_buttons(),
+            nowplaying_bar_show_resize_handle: true,
+            nowplaying_bar_full_width: false,
+            nowplaying_bar_hide_fullscreen: true,
+            radio_show_in_nowplaying: true,
+            radio_show_on_discord: true,
+            radio_artwork_source: d_radio_art(),
+            radio_accent_color: d_np_accent(),
             football_favorite_leagues: Vec::new(),
             football_refresh_minutes: 10,
             football_show_crests: true,

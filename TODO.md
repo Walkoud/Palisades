@@ -13,6 +13,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Partie 4 — Animation repli/dépli des containers (smoothstep, clip sans re-layout, repaint pendant l'animation)
 - [x] Partie 5 — Instrumentation frame time `PALISADES_FRAMESTATS=1` (rafales actives, une ligne par animation dans `%TEMP%\palisades_frames.log`)
 - [x] Partie 26 — Tests headless egui (`cargo test --offline` : overlay, dashboard 9 pages, Island, barre Now Playing, animations collapse/Android, géométrie du viewport Island ; sans fenêtre ni worker ; ne couvre pas `update_impl` ni les vrais viewports)
+- [x] Partie 27 - Menus .NET complets portés dans Rust (inventaire docs/MENUS_DOTNET_RUST.md, widgets/barre Now Playing/Island/multi-sélection bureau, tests verts)
 
 ### À faire (ordre indicatif)
 - [x] Partie 6 — Lier le build release (fermer l'instance qui verrouille `target/release/palisades.exe`)

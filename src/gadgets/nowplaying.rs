@@ -29,10 +29,32 @@ impl MediaState {
     }
 }
 
-/// 5 layouts Now Playing (partie 18).
-pub const LAYOUTS: [&str; 5] = ["Default", "Compact", "Minimal", "Card", "Bar"];
+/// 5 layouts Now Playing (noms du .NET : Classic, Compact, Fluent, Taskbar, TaskbarSlim).
+pub const LAYOUTS: [&str; 5] = ["Classic", "Compact", "Fluent", "Taskbar", "TaskbarSlim"];
 
-/// Wrapper historique (layout Default, couleurs d'origine).
+/// Options d'affichage pilotées par le menu contextuel (Widget_Ctx_Np*).
+#[derive(Clone, Copy)]
+pub struct NpOptions {
+    pub show_seek_bar: bool,
+    pub show_controls: bool,
+    pub show_app_label: bool,
+    pub show_cover: bool,
+    pub buttons: egui::Color32,
+}
+
+impl Default for NpOptions {
+    fn default() -> Self {
+        Self {
+            show_seek_bar: true,
+            show_controls: true,
+            show_app_label: true,
+            show_cover: true,
+            buttons: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
+        }
+    }
+}
+
+/// Wrapper historique (layout Classic, couleurs d'origine).
 pub fn draw(
     ui: &mut egui::Ui,
     state: &MediaState,
@@ -46,10 +68,11 @@ pub fn draw(
         cmd,
         thumb,
         bar_enabled,
-        "Default",
+        "Classic",
         egui::Color32::from_rgb(16, 20, 24),
         egui::Color32::WHITE,
         egui::Color32::from_rgb(125, 211, 252),
+        &NpOptions::default(),
     );
 }
 
@@ -63,6 +86,7 @@ pub fn draw_styled(
     bg: egui::Color32,
     fg: egui::Color32,
     accent: egui::Color32,
+    opts: &NpOptions,
 ) {
     let muted = egui::Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 160);
     if state.is_empty() {
@@ -71,38 +95,62 @@ pub fn draw_styled(
         return;
     }
     let placeholder_bg = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 46);
+    let controls = |ui: &mut egui::Ui, compact: bool| {
+        if !opts.show_controls {
+            return;
+        }
+        let btn = opts.buttons;
+        if compact {
+            let label = if state.playing { "II" } else { ">" };
+            if ctrl_button(ui, label, accent, btn) {
+                let _ = cmd.send(MediaCmd::Toggle);
+            }
+        } else {
+            if ctrl_button(ui, "<<", accent, btn) {
+                let _ = cmd.send(MediaCmd::Previous);
+            }
+            let label = if state.playing { "Pause" } else { "Lecture" };
+            if ctrl_button(ui, label, accent, btn) {
+                let _ = cmd.send(MediaCmd::Toggle);
+            }
+            if ctrl_button(ui, ">>", accent, btn) {
+                let _ = cmd.send(MediaCmd::Next);
+            }
+        }
+    };
     match layout {
         "Compact" => {
             ui.horizontal(|ui| {
-                art(ui, state, thumb, 32.0, placeholder_bg);
+                if opts.show_cover {
+                    art(ui, state, thumb, 32.0, placeholder_bg);
+                }
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(truncate(&state.title, 24)).strong().color(fg));
                     ui.label(egui::RichText::new(truncate(&state.artist, 24)).small().color(muted));
                 });
-                let label = if state.playing { "II" } else { ">" };
-                if ctrl_button(ui, label, accent, bg) {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
+                controls(ui, true);
             });
         }
-        "Minimal" => {
+        "Minimal" | "TaskbarSlim" => {
             ui.horizontal(|ui| {
+                if opts.show_cover {
+                    art(ui, state, thumb, 24.0, placeholder_bg);
+                }
                 let text = if state.artist.is_empty() {
                     state.title.clone()
                 } else {
                     format!("{} — {}", state.title, state.artist)
                 };
                 ui.label(egui::RichText::new(truncate(&text, 42)).color(fg).strong());
-                let label = if state.playing { "II" } else { ">" };
-                if ui.small_button(label).clicked() {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
+                controls(ui, true);
             });
         }
-        "Card" => {
+        "Card" | "Fluent" => {
             ui.vertical_centered(|ui| {
-                art(ui, state, thumb, 96.0, placeholder_bg);
-                ui.add_space(4.0);
+                if opts.show_cover {
+                    art(ui, state, thumb, 96.0, placeholder_bg);
+                    ui.add_space(4.0);
+                }
                 ui.label(egui::RichText::new(truncate(&state.title, 30)).strong().color(fg));
                 if !state.artist.is_empty() {
                     ui.label(egui::RichText::new(truncate(&state.artist, 30)).color(muted));
@@ -110,46 +158,44 @@ pub fn draw_styled(
                 if !state.album.is_empty() {
                     ui.label(egui::RichText::new(truncate(&state.album, 30)).small().color(muted));
                 }
-                progress(ui, state, accent, muted);
+                if opts.show_seek_bar {
+                    progress(ui, state, accent, muted);
+                }
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                        if ctrl_button(ui, "<<", accent, bg) {
-                            let _ = cmd.send(MediaCmd::Previous);
-                        }
-                        let label = if state.playing { "Pause" } else { "Lecture" };
-                        if ctrl_button(ui, label, accent, bg) {
-                            let _ = cmd.send(MediaCmd::Toggle);
-                        }
-                        if ctrl_button(ui, ">>", accent, bg) {
-                            let _ = cmd.send(MediaCmd::Next);
-                        }
+                        controls(ui, false);
                     });
                 });
+                if opts.show_app_label && !state.app.is_empty() {
+                    ui.label(egui::RichText::new(&state.app).small().color(muted));
+                }
             });
         }
-        "Bar" => {
+        "Bar" | "Taskbar" => {
             ui.horizontal(|ui| {
-                art(ui, state, thumb, 34.0, placeholder_bg);
+                if opts.show_cover {
+                    art(ui, state, thumb, 34.0, placeholder_bg);
+                }
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(truncate(&state.title, 30)).strong().color(fg));
-                    ui.label(egui::RichText::new(truncate(&state.artist, 30)).small().color(muted));
-                    progress(ui, state, accent, muted);
+                    if opts.show_app_label && !state.app.is_empty() {
+                        ui.label(egui::RichText::new(&state.app).small().color(muted));
+                    } else {
+                        ui.label(egui::RichText::new(truncate(&state.artist, 30)).small().color(muted));
+                    }
+                    if opts.show_seek_bar {
+                        progress(ui, state, accent, muted);
+                    }
                 });
-                if ctrl_button(ui, "<<", accent, bg) {
-                    let _ = cmd.send(MediaCmd::Previous);
-                }
-                let label = if state.playing { "II" } else { ">" };
-                if ctrl_button(ui, label, accent, bg) {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
-                if ctrl_button(ui, ">>", accent, bg) {
-                    let _ = cmd.send(MediaCmd::Next);
-                }
+                controls(ui, false);
             });
         }
         _ => {
+            // Classic (et ancien nom "Default")
             ui.horizontal(|ui| {
-                art(ui, state, thumb, 54.0, placeholder_bg);
+                if opts.show_cover {
+                    art(ui, state, thumb, 54.0, placeholder_bg);
+                }
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(truncate(&state.title, 28)).strong().color(fg));
                     if !state.artist.is_empty() {
@@ -160,21 +206,14 @@ pub fn draw_styled(
                     }
                 });
             });
-            progress(ui, state, accent, muted);
+            if opts.show_seek_bar {
+                progress(ui, state, accent, muted);
+            }
             ui.horizontal(|ui| {
-                if ctrl_button(ui, "Prev", accent, bg) {
-                    let _ = cmd.send(MediaCmd::Previous);
-                }
-                let label = if state.playing { "Pause" } else { "Lecture" };
-                if ctrl_button(ui, label, accent, bg) {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
-                if ctrl_button(ui, "Next", accent, bg) {
-                    let _ = cmd.send(MediaCmd::Next);
-                }
+                controls(ui, false);
                 ui.checkbox(bar_enabled, "Barre taskbar");
             });
-            if !state.app.is_empty() {
+            if opts.show_app_label && !state.app.is_empty() {
                 ui.label(egui::RichText::new(&state.app).small().color(muted));
             }
         }
@@ -215,9 +254,9 @@ fn art(
     }
 }
 
-fn ctrl_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32, bg: egui::Color32) -> bool {
+fn ctrl_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32, text: egui::Color32) -> bool {
     ui.add(
-        egui::Button::new(egui::RichText::new(label).color(bg).strong()).fill(accent),
+        egui::Button::new(egui::RichText::new(label).color(text).strong()).fill(accent),
     )
     .clicked()
 }

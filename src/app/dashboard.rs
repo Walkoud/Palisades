@@ -2849,9 +2849,26 @@ impl PalisadesApp {
             }
         };
         let np_layout = self.config.settings.nowplaying_layout.clone();
-        let np_bg_c = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
-        let np_fg_c = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
+        let np_dark = self.config.settings.nowplaying_dark_mode;
+        let np_bg_c = if np_dark {
+            Color32::from_rgb(8, 12, 18)
+        } else {
+            theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
+        };
+        let np_fg_c = if np_dark {
+            Color32::WHITE
+        } else {
+            theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
+        };
         let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+        let np_opts = nowplaying::NpOptions {
+            show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
+            show_controls: self.config.settings.nowplaying_show_controls,
+            show_app_label: self.config.settings.nowplaying_show_app_label,
+            show_cover: self.config.settings.nowplaying_show_cover,
+            buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
+        };
+        let ctx = ui.ctx().clone();
         let radius_i = (self.config.settings.island_corner_radius.clamp(0.0, 64.0) - 10.0 * anim_t).max(0.0);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
@@ -2892,6 +2909,7 @@ impl PalisadesApp {
                                         np_bg_c,
                                         np_fg_c,
                                         np_accent_c,
+                                        &np_opts,
                                     );
                                     if bar != self.config.settings.now_playing_bar {
                                         self.config.settings.now_playing_bar = bar;
@@ -3006,14 +3024,28 @@ impl PalisadesApp {
                 self.island_last_switch = Instant::now();
             }
         }
-        let hovered = ui.ctx().input(|i| i.pointer.hover_pos().is_some());
+        // Clic droit sur l'Island (pilule ou widget déployé) : menu affiché dans l'overlay.
+        if ctx.input(|i| i.pointer.secondary_pressed()) {
+            let (cx, cy) = crate::platform::dwm::cursor_pos();
+            let ppp = ctx.pixels_per_point().max(0.01);
+            self.island_menu = Some((
+                Pos2::new(cx / ppp, cy / ppp),
+                expanded,
+                active_key.clone(),
+            ));
+            self.menu_outside_since = None;
+            if let Some(c) = &self.overlay_ctx {
+                c.request_repaint();
+            }
+        }
+        let hovered = ctx.input(|i| i.pointer.hover_pos().is_some());
         let now = Instant::now();
         if hovered {
             self.island_leave_since = None;
             if self.island_hover_since.is_none() {
                 self.island_hover_since = Some(now);
             }
-            if !self.island.expanded {
+            if !self.island.expanded && self.config.settings.island_expand_on_hover {
                 if let Some(since) = self.island_hover_since {
                     let wait = Duration::from_millis(self.config.settings.island_open_delay_ms);
                     if since.elapsed() >= wait {
@@ -3053,12 +3085,30 @@ impl PalisadesApp {
     }
 
     pub(super) fn draw_nowplaying_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let st = &self.config.settings;
+        let show_cover = st.nowplaying_show_cover;
+        let show_controls = st.nowplaying_show_controls;
+        let show_app = st.nowplaying_show_app_label;
+        let show_seek = st.nowplaying_show_seek_bar;
+        let show_resize = st.nowplaying_bar_show_resize_handle;
+        let dark = st.nowplaying_dark_mode;
+        let bar_bg = if dark {
+            Color32::from_rgb(8, 12, 18)
+        } else {
+            theme::parse_color(&st.nowplaying_bg_color, 0.95)
+        };
+        let bar_fg = if dark {
+            Color32::WHITE
+        } else {
+            theme::parse_color(&st.nowplaying_text_color, 1.0)
+        };
+        let bar_accent = theme::parse_color(&st.nowplaying_accent_color, 1.0);
+        let bar_buttons = theme::parse_color(&st.nowplaying_buttons_color, 1.0);
+        let layout = st.nowplaying_layout.to_lowercase();
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
-                let bar_bg = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
-                let bar_fg = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
-                let bar_accent = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
                 Frame::new()
                     .fill(bar_bg)
                     .stroke(Stroke::new(1.0, bar_accent))
@@ -3066,14 +3116,16 @@ impl PalisadesApp {
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            match &self.media_tex {
-                                Some(t) => {
-                                    let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
-                                        .fit_to_exact_size(Vec2::new(34.0, 34.0));
-                                    ui.add(img);
-                                }
-                                None => {
-                                    ui.label(egui::RichText::new(self.media.title.chars().next().unwrap_or('?').to_string()).size(18.0).strong().color(Color32::WHITE));
+                            if show_cover {
+                                match &self.media_tex {
+                                    Some(t) => {
+                                        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
+                                            .fit_to_exact_size(Vec2::new(34.0, 34.0));
+                                        ui.add(img);
+                                    }
+                                    None => {
+                                        ui.label(egui::RichText::new(self.media.title.chars().next().unwrap_or('?').to_string()).size(18.0).strong().color(bar_fg));
+                                    }
                                 }
                             }
                             ui.vertical(|ui| {
@@ -3081,20 +3133,40 @@ impl PalisadesApp {
                                     ui.label(egui::RichText::new("Aucun média").color(Color32::from_rgb(180, 195, 210)));
                                 } else {
                                     ui.label(egui::RichText::new(truncate_name(&self.media.title, 30)).strong().color(bar_fg));
-                                    ui.label(egui::RichText::new(truncate_name(&self.media.artist, 30)).small().color(Color32::from_rgb(160, 175, 190)));
+                                    if layout != "taskbarslim" && layout != "compact" {
+                                        ui.label(egui::RichText::new(truncate_name(&self.media.artist, 30)).small().color(Color32::from_rgb(160, 175, 190)));
+                                    }
+                                    if show_seek && self.media.duration_s > 0.0 {
+                                        let frac = (self.media.position_s / self.media.duration_s).clamp(0.0, 1.0) as f32;
+                                        ui.add(egui::ProgressBar::new(frac).fill(bar_accent).desired_width(220.0));
+                                    }
+                                    if show_app && !self.media.app.is_empty() {
+                                        ui.label(egui::RichText::new(&self.media.app).small().color(bar_accent));
+                                    }
                                 }
                             });
-                            if !self.media.is_empty() {
+                            if show_controls && !self.media.is_empty() {
                                 let mc = self.media_cmd.clone();
-                                if ui.small_button("<<").clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new("<<").color(bar_buttons)).fill(bar_accent)).clicked() {
                                     let _ = mc.send(nowplaying::MediaCmd::Previous);
                                 }
                                 let lbl = if self.media.playing { "II" } else { ">" };
-                                if ui.small_button(lbl).clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new(lbl).color(bar_buttons)).fill(bar_accent)).clicked() {
                                     let _ = mc.send(nowplaying::MediaCmd::Toggle);
                                 }
-                                if ui.small_button(">>").clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new(">>").color(bar_buttons)).fill(bar_accent)).clicked() {
                                     let _ = mc.send(nowplaying::MediaCmd::Next);
+                                }
+                            }
+                            if show_resize {
+                                let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 24.0), Sense::hover());
+                                let p = ui.painter();
+                                for i in 0..3 {
+                                    let y = r.center().y - 6.0 + i as f32 * 6.0;
+                                    p.line_segment(
+                                        [Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)],
+                                        Stroke::new(1.5, bar_accent),
+                                    );
                                 }
                             }
                             if ui.small_button("X").clicked() {
@@ -3104,6 +3176,16 @@ impl PalisadesApp {
                         });
                     });
             });
-        ui.ctx().request_repaint_after(Duration::from_millis(if self.media.playing { 500 } else { 1000 }));
+        // Clic droit : menu de la barre (dessiné dans l'overlay plein écran).
+        if ctx.input(|i| i.pointer.secondary_pressed()) {
+            let (cx, cy) = crate::platform::dwm::cursor_pos();
+            let ppp = ctx.pixels_per_point().max(0.01);
+            self.np_bar_menu = Some(Pos2::new(cx / ppp, cy / ppp));
+            self.menu_outside_since = None;
+            if let Some(c) = &self.overlay_ctx {
+                c.request_repaint();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(if self.media.playing { 500 } else { 1000 }));
     }
 }

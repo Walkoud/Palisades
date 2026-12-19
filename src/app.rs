@@ -114,6 +114,36 @@ const DESKTOP_ICON_W: f32 = 84.0;
 const DESKTOP_ICON_H: f32 = 96.0;
 const DESKTOP_GRID_ORIGIN: f32 = 12.0;
 
+/// 12 couleurs des menus contextuels Media/Radio (Widget_Ctx_Col_* du .NET).
+const NP_COLORS: [(&str, &str); 12] = [
+    ("Ice Blue", "#FF7DD3FC"),
+    ("White", "#FFFFFFFF"),
+    ("Matrix Green", "#FF4AF626"),
+    ("Amber Orange", "#FFFFB000"),
+    ("Cyber Red", "#FFFF3E3E"),
+    ("Kawaii Pink", "#FFFF71CE"),
+    ("Purple", "#FFA855F7"),
+    ("Teal", "#FF2DD4BF"),
+    ("Gold", "#FFFACC15"),
+    ("Sunset Orange", "#FFFB923C"),
+    ("Rose", "#FFFB7185"),
+    ("Lime", "#FFA3E635"),
+];
+const RADIO_COLORS: [(&str, &str); 12] = [
+    ("Ice Blue", "#7DD3FC"),
+    ("White", "#FFFFFF"),
+    ("Matrix Green", "#4AF626"),
+    ("Amber Orange", "#FFB000"),
+    ("Cyber Red", "#FF3E3E"),
+    ("Kawaii Pink", "#FF71CE"),
+    ("Purple", "#A855F7"),
+    ("Teal", "#2DD4BF"),
+    ("Gold", "#FACC15"),
+    ("Sunset Orange", "#FB923C"),
+    ("Rose", "#FB7185"),
+    ("Lime", "#A3E635"),
+];
+
 #[derive(Clone)]
 struct DesktopIcon {
     path: String,
@@ -254,6 +284,12 @@ struct PalisadesApp {
     desktop_menu: Option<(Pos2, String)>,
     /// Renommage inline d'une icône du bureau.
     desktop_rename: Option<DesktopRename>,
+    /// Menu contextuel de la barre Now Playing (dessiné dans l'overlay plein écran).
+    np_bar_menu: Option<Pos2>,
+    /// Menu contextuel de l'Island : (position, déployé, widget actif).
+    island_menu: Option<(Pos2, bool, String)>,
+    /// Contexte egui de l'overlay (pour réveiller le menu depuis les autres viewports).
+    overlay_ctx: Option<egui::Context>,
     /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
     menu_outside_since: Option<Instant>,
     // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
@@ -716,6 +752,9 @@ impl PalisadesApp {
             draw_rect_menu: None,
             desktop_menu: None,
             desktop_rename: None,
+            np_bar_menu: None,
+            island_menu: None,
+            overlay_ctx: None,
             menu_outside_since: None,
         }
     }
@@ -742,6 +781,8 @@ impl PalisadesApp {
         self.widget_menu = None;
         self.draw_rect_menu = None;
         self.desktop_menu = None;
+        self.np_bar_menu = None;
+        self.island_menu = None;
         self.menu_outside_since = None;
         self.menu_rect = None;
     }
@@ -861,7 +902,47 @@ impl PalisadesApp {
         self.mark_dirty();
     }
 
-    fn apply_desktop_icon_menu(&mut self, id: &str, path: &str, ctx: &egui::Context) {
+    /// Crée un container autour d'une sélection d'icônes du bureau (menu multi-sélection).
+    fn create_container_with_paths(&mut self, paths: &[String], origin: Pos2) {
+        let mut base = self.config.defaults.clone();
+        base.id = crate::core::container::new_id();
+        if base.name.is_empty() || base.name == "Nouveau container" {
+            base.name = "New Container".to_string();
+        }
+        base.x = origin.x.clamp(0.0, 1800.0);
+        base.y = origin.y.clamp(0.0, 1000.0);
+        base.width = 320.0;
+        base.height = 220.0;
+        base.is_expanded = true;
+        base.is_visible = true;
+        base.is_curtain_mode = false;
+        base.auto_hide = false;
+        let mut removed: HashSet<String> = HashSet::new();
+        for p in paths {
+            if let Some(idx) = self.desktop_icons.iter().position(|i| &i.path == p) {
+                base.shortcuts.push(self.desktop_icons[idx].item.clone());
+                removed.insert(p.clone());
+            }
+        }
+        if removed.is_empty() {
+            return;
+        }
+        self.desktop_icons.retain(|i| !removed.contains(&i.path));
+        for p in &removed {
+            self.desktop_selected.remove(p);
+            self.config.desktop_icon_positions.remove(p);
+        }
+        self.config.containers.push(base);
+        let idx = self.config.containers.len() - 1;
+        self.sync_screen_profile(idx);
+        self.selected_container = Some(idx);
+        self.selected_gadget = None;
+        self.desktop_last_click = None;
+        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+        self.mark_dirty();
+    }
+
+    fn apply_desktop_icon_menu(&mut self, id: &str, path: &str, ctx: &egui::Context, mpos: Pos2) {
         let targets = self.desktop_menu_targets(path);
         match id {
             "open" => {
@@ -871,6 +952,16 @@ impl PalisadesApp {
                     shell::launch(path);
                 }
             }
+            "openall" => {
+                for p in &targets {
+                    if let Some(ic) = self.desktop_icons.iter().find(|i| &i.path == p) {
+                        shell::launch(&ic.item.launch_path());
+                    } else {
+                        shell::launch(p);
+                    }
+                }
+            }
+            "create_with" => self.create_container_with_paths(&targets, mpos),
             "loc" => shell::open_containing_folder(path),
             "admin" => shell::launch_admin(path),
             "openwith" => shell::open_with(path),
@@ -881,7 +972,17 @@ impl PalisadesApp {
                 let _ = shell::copy_files_to_clipboard(&targets, false);
             }
             "paste" => {
-                if shell::paste_files_into(path) {
+                // Comme le .NET : sur un dossier on colle dedans, sinon sur le bureau.
+                let dest = if std::path::Path::new(path).is_dir() {
+                    path.to_string()
+                } else {
+                    Self::desktop_dirs()
+                        .into_iter()
+                        .next()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                };
+                if !dest.is_empty() && shell::paste_files_into(&dest) {
                     self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                 }
             }
@@ -906,6 +1007,18 @@ impl PalisadesApp {
             "delete" => self.delete_desktop_paths(&targets),
             "props" => shell::show_properties(path),
             "more" => self.open_shell_menu(path.to_string(), false, false),
+            "desk_display" => shell::launch("ms-settings:display"),
+            "desk_personalize" => shell::launch("ms-settings:personalization"),
+            "desk_shell" => {
+                let dir = Self::desktop_dirs()
+                    .into_iter()
+                    .next()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if !dir.is_empty() {
+                    self.open_shell_menu(dir, true, false);
+                }
+            }
             _ => {}
         }
     }
@@ -920,6 +1033,11 @@ impl PalisadesApp {
                 ctx.copy_text(item.launch_path());
             }
             "copy" => {
+                // Presse-papiers interne (coller dans un container) + CF_HDROP Windows.
+                let p = item.launch_path();
+                if !p.is_empty() {
+                    let _ = shell::copy_files_to_clipboard(&[p], false);
+                }
                 self.clipboard = vec![item.clone()];
             }
             "delete" => {
@@ -1032,7 +1150,469 @@ impl PalisadesApp {
                     let cur = g.custom.get(key).and_then(|v| v.as_bool()).unwrap_or(true);
                     set_custom(g, key, serde_json::json!(!cur));
                     self.mark_dirty();
+                } else if let Some(v) = other.strip_prefix("sys_rate:") {
+                    let g = &mut self.config.gadgets[gi];
+                    let v: f64 = v.parse().unwrap_or(1.5);
+                    set_custom(g, "interval", serde_json::json!(v));
+                    self.mark_dirty();
+                } else if let Some(hex) = other.strip_prefix("postit_bg:") {
+                    let g = &mut self.config.gadgets[gi];
+                    set_custom(g, "bg_color", serde_json::json!(hex));
+                    self.mark_dirty();
+                } else if let Some(hex) = other.strip_prefix("postit_fg:") {
+                    let g = &mut self.config.gadgets[gi];
+                    set_custom(g, "text_color", serde_json::json!(hex));
+                    self.mark_dirty();
+                } else {
+                    self.apply_np_global_menu(other);
                 }
+            }
+        }
+    }
+
+    /// Applique une action des menus Now Playing / Radio / barre (réglages globaux).
+    fn apply_np_global_menu(&mut self, id: &str) -> bool {
+        let s = &mut self.config.settings;
+        match id {
+            "pin" | "np_pin" => s.now_playing_bar = !s.now_playing_bar,
+            "np_unpin" => s.now_playing_bar = false,
+            "np_show_seek" => s.nowplaying_show_seek_bar = !s.nowplaying_show_seek_bar,
+            "np_show_controls" => s.nowplaying_show_controls = !s.nowplaying_show_controls,
+            "np_show_app" => s.nowplaying_show_app_label = !s.nowplaying_show_app_label,
+            "np_show_cover" => s.nowplaying_show_cover = !s.nowplaying_show_cover,
+            "np_dark" => s.nowplaying_dark_mode = !s.nowplaying_dark_mode,
+            "np_bar_resize" => s.nowplaying_bar_show_resize_handle = !s.nowplaying_bar_show_resize_handle,
+            "np_bar_full" => s.nowplaying_bar_full_width = !s.nowplaying_bar_full_width,
+            "np_bar_hide_fs" => s.nowplaying_bar_hide_fullscreen = !s.nowplaying_bar_hide_fullscreen,
+            "radio_np" => s.radio_show_in_nowplaying = !s.radio_show_in_nowplaying,
+            "radio_discord" => s.radio_show_on_discord = !s.radio_show_on_discord,
+            "np_edit" => {
+                self.selected_gadget = self
+                    .config
+                    .gadgets
+                    .iter()
+                    .position(|g| g.kind == GadgetKind::NowPlaying)
+                    .or(self.selected_gadget);
+                self.selected_container = None;
+                self.dash_page = DashPage::Dashboard;
+                self.dashboard_open = true;
+            }
+            _ => {
+                if let Some(l) = id.strip_prefix("np_layout:") {
+                    s.nowplaying_layout = l.to_string();
+                } else if let Some(hex) = id.strip_prefix("np_accent:") {
+                    s.nowplaying_accent_color = hex.to_string();
+                } else if let Some(hex) = id.strip_prefix("np_buttons:") {
+                    s.nowplaying_buttons_color = hex.to_string();
+                } else if let Some(hex) = id.strip_prefix("np_text:") {
+                    s.nowplaying_text_color = hex.to_string();
+                } else if let Some(src) = id.strip_prefix("np_src:") {
+                    let target = if src.is_empty() || src == "none" {
+                        None
+                    } else {
+                        Some(src.to_string())
+                    };
+                    self.config.settings.nowplaying_pinned_source = match &target {
+                        Some(v) => v.clone(),
+                        None => "none".to_string(),
+                    };
+                    let _ = self.media_cmd.send(nowplaying::MediaCmd::PinSource(target));
+                } else if let Some(v) = id.strip_prefix("radio_art:") {
+                    s.radio_artwork_source = v.to_string();
+                } else if let Some(hex) = id.strip_prefix("radio_accent:") {
+                    s.radio_accent_color = hex.to_string();
+                } else {
+                    return false;
+                }
+            }
+        }
+        self.mark_dirty();
+        true
+    }
+
+    fn np_layout_entries(&self) -> Vec<menu::Entry> {
+        let cur = self.config.settings.nowplaying_layout.to_lowercase();
+        [
+            ("Classic", "Classic"),
+            ("Compact", "Compact"),
+            ("Fluent", "Fluent"),
+            ("Taskbar", "Taskbar"),
+            ("TaskbarSlim", "Taskbar Slim"),
+        ]
+        .into_iter()
+        .map(|(val, label)| {
+            menu::Entry::check(
+                &format!("np_layout:{}", val),
+                label,
+                cur == val.to_lowercase(),
+            )
+        })
+        .collect()
+    }
+
+    fn np_source_entries(&self) -> Vec<menu::Entry> {
+        let mut v = vec![menu::Entry::check(
+            "np_src:",
+            "Automatic (active app)",
+            self.media.pinned.is_empty(),
+        )];
+        for s in self.media.sources.clone() {
+            let id = format!("np_src:{}", s);
+            let label = short_app_name(&s);
+            let checked = self.media.pinned == s;
+            v.push(menu::Entry::check(&id, &label, checked));
+        }
+        v
+    }
+
+    fn np_media_settings_entries(&self) -> Vec<menu::Entry> {
+        let s = &self.config.settings;
+        let accent_menu: Vec<menu::Entry> = NP_COLORS
+            .iter()
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("np_accent:{}", hex),
+                    label,
+                    s.nowplaying_accent_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        let buttons_menu: Vec<menu::Entry> = std::iter::once(("Default", "#A0FFFFFF"))
+            .chain(NP_COLORS.iter().copied())
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("np_buttons:{}", hex),
+                    label,
+                    s.nowplaying_buttons_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        let text_menu: Vec<menu::Entry> = std::iter::once(("Default", "#FFF0F0F0"))
+            .chain(NP_COLORS.iter().copied())
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("np_text:{}", hex),
+                    label,
+                    s.nowplaying_text_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        vec![
+            menu::Entry::sub("Design", self.np_layout_entries()),
+            menu::Entry::check("np_show_seek", "Show Seek Bar", s.nowplaying_show_seek_bar),
+            menu::Entry::check("np_show_controls", "Show Controls", s.nowplaying_show_controls),
+            menu::Entry::check("np_show_app", "Show App Label", s.nowplaying_show_app_label),
+            menu::Entry::check("np_show_cover", "Show Album Cover", s.nowplaying_show_cover),
+            menu::Entry::check("np_dark", "Dark mode", s.nowplaying_dark_mode),
+            menu::Entry::sub("Accent color", accent_menu),
+            menu::Entry::sub("Buttons color", buttons_menu),
+            menu::Entry::sub("Text color", text_menu),
+        ]
+    }
+
+    fn np_bar_menu_entries(&self) -> Vec<menu::Entry> {
+        let s = &self.config.settings;
+        let mut v = vec![
+            menu::Entry::sub("Design", self.np_layout_entries()),
+            menu::Entry::sub("Media Source", self.np_source_entries()),
+            menu::Entry::sep(),
+        ];
+        v.extend(self.np_media_settings_entries());
+        v.push(menu::Entry::sep());
+        v.push(menu::Entry::check(
+            "np_bar_resize",
+            "Show resize handle",
+            s.nowplaying_bar_show_resize_handle,
+        ));
+        v.push(menu::Entry::check(
+            "np_bar_full",
+            "Full width",
+            s.nowplaying_bar_full_width,
+        ));
+        v.push(menu::Entry::check(
+            "np_bar_hide_fs",
+            "Hide in fullscreen",
+            s.nowplaying_bar_hide_fullscreen,
+        ));
+        v.push(menu::Entry::item("np_unpin", "Unpin from taskbar"));
+        v.push(menu::Entry::item("np_edit", "Edit Properties..."));
+        v
+    }
+
+    fn radio_settings_entries(&self) -> Vec<menu::Entry> {
+        let s = &self.config.settings;
+        let art_cur = s.radio_artwork_source.to_lowercase();
+        let accent_menu: Vec<menu::Entry> = RADIO_COLORS
+            .iter()
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("radio_accent:{}", hex),
+                    label,
+                    s.radio_accent_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        vec![menu::Entry::sub(
+            "Radio Settings...",
+            vec![
+                menu::Entry::check("radio_np", "Show in Now Playing", s.radio_show_in_nowplaying),
+                menu::Entry::check("radio_discord", "Show on Discord", s.radio_show_on_discord),
+                menu::Entry::sub(
+                    "Artwork",
+                    vec![
+                        menu::Entry::check("radio_art:favicon", "Station logo", art_cur == "favicon"),
+                        menu::Entry::check("radio_art:itunes", "iTunes cover", art_cur == "itunes"),
+                    ],
+                ),
+                menu::Entry::sub("Accent color", accent_menu),
+            ],
+        )]
+    }
+
+    fn sysmon_settings_entries(&self, custom: &serde_json::Value) -> Vec<menu::Entry> {
+        let cpu = custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
+        let mem = custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
+        let interval = custom.get("interval").and_then(|v| v.as_f64()).unwrap_or(1.5);
+        let rates = [
+            (0.5, "Fast (0.5s)"),
+            (1.0, "Normal (1.0s)"),
+            (1.5, "Medium (1.5s)"),
+            (2.0, "Slow (2.0s)"),
+            (5.0, "Very Slow (5.0s)"),
+        ];
+        let rate_items: Vec<menu::Entry> = rates
+            .iter()
+            .map(|(r, label)| {
+                menu::Entry::check(
+                    &format!("sys_rate:{}", r),
+                    label,
+                    (interval - r).abs() < 0.05,
+                )
+            })
+            .collect();
+        vec![
+            menu::Entry::check("sys_cpu", "Show CPU Utilization", cpu),
+            menu::Entry::check("sys_mem", "Show Memory Utilization", mem),
+            menu::Entry::sub("Refresh Rate", rate_items),
+        ]
+    }
+
+    /// Sous-menus de réglages spécifiques d'un widget (WidgetSettingsMenu.Build du .NET).
+    fn widget_settings_entries(
+        &self,
+        kind: &GadgetKind,
+        custom: &serde_json::Value,
+    ) -> Vec<menu::Entry> {
+        let mut v = Vec::new();
+        match kind {
+            GadgetKind::NowPlaying => {
+                v.push(menu::Entry::sep());
+                v.push(menu::Entry::sub("Media Source", self.np_source_entries()));
+                v.push(menu::Entry::sub(
+                    "Media Settings...",
+                    self.np_media_settings_entries(),
+                ));
+            }
+            GadgetKind::Radio => {
+                v.push(menu::Entry::sep());
+                v.extend(self.radio_settings_entries());
+            }
+            GadgetKind::Clock => {
+                v.push(menu::Entry::sep());
+                let show_sec = custom.get("show_seconds").and_then(|x| x.as_bool()).unwrap_or(true);
+                let is24 = custom.get("is_24hour").and_then(|x| x.as_bool()).unwrap_or(true);
+                let col = custom
+                    .get("text_color")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("#7DD3FC")
+                    .to_uppercase();
+                let fsz = custom.get("font_size").and_then(|x| x.as_f64()).unwrap_or(36.0);
+                v.push(menu::Entry::sub(
+                    "Clock Settings...",
+                    vec![
+                        menu::Entry::check("clock_sec", "Show Seconds", show_sec),
+                        menu::Entry::check("clock_24", "24-Hour Format", is24),
+                        menu::Entry::sub(
+                            "Clock Color",
+                            vec![
+                                menu::Entry::check("clock_color:#7DD3FC", "Ice Blue", col == "#7DD3FC"),
+                                menu::Entry::check("clock_color:#FFFFFF", "White", col == "#FFFFFF"),
+                                menu::Entry::check("clock_color:#4AF626", "Matrix Green", col == "#4AF626"),
+                                menu::Entry::check("clock_color:#FFB000", "Amber Orange", col == "#FFB000"),
+                                menu::Entry::check("clock_color:#FF3E3E", "Cyber Red", col == "#FF3E3E"),
+                            ],
+                        ),
+                        menu::Entry::sub(
+                            "Font Size",
+                            vec![
+                                menu::Entry::check("clock_size:24", "Small (24pt)", (fsz - 24.0).abs() < 0.1),
+                                menu::Entry::check("clock_size:36", "Medium (36pt)", (fsz - 36.0).abs() < 0.1),
+                                menu::Entry::check("clock_size:48", "Large (48pt)", (fsz - 48.0).abs() < 0.1),
+                                menu::Entry::check("clock_size:64", "Huge (64pt)", (fsz - 64.0).abs() < 0.1),
+                            ],
+                        ),
+                    ],
+                ));
+            }
+            GadgetKind::Sysmon => {
+                v.push(menu::Entry::sep());
+                v.push(menu::Entry::sub(
+                    "System Monitor Settings...",
+                    self.sysmon_settings_entries(custom),
+                ));
+            }
+            GadgetKind::Football => {
+                v.push(menu::Entry::sep());
+                v.push(menu::Entry::item("fb_refresh", "Refresh now"));
+                v.push(menu::Entry::item("fb_fav", "Favorites…"));
+            }
+            GadgetKind::PostIt => {
+                v.push(menu::Entry::sep());
+                let bg_cur = custom
+                    .get("bg_color")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("#F2E394")
+                    .to_uppercase();
+                let fg_cur = custom
+                    .get("text_color")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("#000000")
+                    .to_uppercase();
+                let bg_colors = [
+                    ("Yellow Notes", "#FFE39C"),
+                    ("Pink Notes", "#FFCCD5"),
+                    ("Green Notes", "#D4ECD5"),
+                    ("Blue Notes", "#CFE8FC"),
+                    ("Purple Notes", "#ECD4FC"),
+                    ("Dark Notes", "#FF2B2B2B"),
+                    ("Dark Blue Notes", "#FF1E3A5F"),
+                    ("Dark Purple Notes", "#FF3A1E5F"),
+                    ("Dark Green Notes", "#FF1E4A3A"),
+                ];
+                let fg_colors = [
+                    ("Black Text", "#000000"),
+                    ("Red Text", "#EF4444"),
+                    ("Blue Text", "#3B82F6"),
+                    ("Green Text", "#10B981"),
+                    ("White Text", "#FFFFFF"),
+                ];
+                v.push(menu::Entry::sub(
+                    "Note Color",
+                    bg_colors
+                        .iter()
+                        .map(|(label, hex)| {
+                            menu::Entry::check(
+                                &format!("postit_bg:{}", hex),
+                                label,
+                                bg_cur == hex.to_uppercase(),
+                            )
+                        })
+                        .collect(),
+                ));
+                v.push(menu::Entry::sub(
+                    "Text Color",
+                    fg_colors
+                        .iter()
+                        .map(|(label, hex)| {
+                            menu::Entry::check(
+                                &format!("postit_fg:{}", hex),
+                                label,
+                                fg_cur == hex.to_uppercase(),
+                            )
+                        })
+                        .collect(),
+                ));
+            }
+        }
+        v
+    }
+
+    /// Menu de l'Island déployée : réglages du widget actif + retrait + édition.
+    fn island_widget_menu_entries(&self, key: &str) -> Vec<menu::Entry> {
+        let mut v = Vec::new();
+        let (kind, custom) = match key {
+            "Clock" => (
+                Some(GadgetKind::Clock),
+                self.config
+                    .gadgets
+                    .iter()
+                    .find(|g| g.kind == GadgetKind::Clock)
+                    .map(|g| g.custom.clone())
+                    .unwrap_or(serde_json::json!({})),
+            ),
+            "System" | "Sysmon" => (
+                Some(GadgetKind::Sysmon),
+                self.config
+                    .gadgets
+                    .iter()
+                    .find(|g| g.kind == GadgetKind::Sysmon)
+                    .map(|g| g.custom.clone())
+                    .unwrap_or(serde_json::json!({})),
+            ),
+            "NowPlaying" => (Some(GadgetKind::NowPlaying), serde_json::json!({})),
+            "Radio" => (Some(GadgetKind::Radio), serde_json::json!({})),
+            "Football" => (Some(GadgetKind::Football), serde_json::json!({})),
+            _ => (None, serde_json::json!({})),
+        };
+        if let Some(k) = kind {
+            let mut extras = self.widget_settings_entries(&k, &custom);
+            // Pas de séparateur en tête pour l'Island.
+            if matches!(extras.first(), Some(menu::Entry::Separator)) {
+                extras.remove(0);
+            }
+            v.extend(extras);
+        }
+        v.push(menu::Entry::sep());
+        v.push(menu::Entry::item("island_remove", "Remove from island"));
+        v.push(menu::Entry::item("island_edit", "Edit Properties..."));
+        v
+    }
+
+    fn apply_island_menu(&mut self, id: &str, key: &str) {
+        if id == "island_remove" {
+            self.config.settings.island_widgets.retain(|k| k != key);
+            self.mark_dirty();
+            return;
+        }
+        if id == "island_edit" {
+            self.dash_page = DashPage::Island;
+            self.dashboard_open = true;
+            return;
+        }
+        if id == "island_props" {
+            self.dash_page = DashPage::Island;
+            self.dashboard_open = true;
+            return;
+        }
+        if id == "island_pin" {
+            self.config.settings.island_pin_taskbar = !self.config.settings.island_pin_taskbar;
+            self.mark_dirty();
+            return;
+        }
+        if id == "island_up" {
+            self.config.settings.island_expand_up = !self.config.settings.island_expand_up;
+            self.mark_dirty();
+            return;
+        }
+        if id == "island_hover" {
+            self.config.settings.island_expand_on_hover = !self.config.settings.island_expand_on_hover;
+            self.mark_dirty();
+            return;
+        }
+        // Réglages widget : gadget du même type s'il existe, sinon réglages globaux.
+        let kind = match key {
+            "Clock" => Some(GadgetKind::Clock),
+            "System" | "Sysmon" => Some(GadgetKind::Sysmon),
+            "NowPlaying" => Some(GadgetKind::NowPlaying),
+            "Radio" => Some(GadgetKind::Radio),
+            "Football" => Some(GadgetKind::Football),
+            _ => None,
+        };
+        if let Some(k) = kind {
+            if let Some(gi) = self.config.gadgets.iter().position(|g| g.kind == k) {
+                self.apply_widget_menu(id, gi);
+            } else {
+                self.apply_np_global_menu(id);
             }
         }
     }
@@ -1912,7 +2492,14 @@ impl PalisadesApp {
                 });
             }
         }
-        if self.last_sysmon_update.elapsed() >= Duration::from_secs(1) {
+        let sys_interval = self
+            .config
+            .gadgets
+            .iter()
+            .find(|g| g.kind == GadgetKind::Sysmon)
+            .and_then(|g| g.custom.get("interval").and_then(|v| v.as_f64()))
+            .unwrap_or(1.5);
+        if self.last_sysmon_update.elapsed() >= Duration::from_secs_f64(sys_interval.max(0.25)) {
             self.sysmon.update();
             self.last_sysmon_update = Instant::now();
         }
@@ -2138,7 +2725,7 @@ impl PalisadesApp {
         // progression et la géométrie (taille + position centrée) sont mises à jour
         // avant le rendu de l'overlay pour que les framestats voient l'état exact.
         let island_geom = if self.config.settings.island_enabled {
-            let (exp_h, placement, off_x, off_y) = {
+            let (exp_h, mut placement, off_x, off_y) = {
                 let widgets = &self.config.settings.island_widgets;
                 let n = widgets.len();
                 let active_key = if n > 0 {
@@ -2161,6 +2748,14 @@ impl PalisadesApp {
                     self.config.settings.island_offset_y,
                 )
             };
+            if self.config.settings.island_expand_up {
+                placement = match placement.as_str() {
+                    "TopCenter" => "BottomCenter".to_string(),
+                    "TopLeft" => "BottomLeft".to_string(),
+                    "TopRight" => "BottomRight".to_string(),
+                    _ => placement,
+                };
+            }
             let (size, pos, animating) = self.island.viewport_sized(
                 Instant::now(),
                 self.config.settings.island_expand_duration_ms as f32,
@@ -2232,7 +2827,13 @@ impl PalisadesApp {
         }
         // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
         // app plein écran (jeu, vidéo) a le focus.
-        if self.config.settings.now_playing_bar && !dwm::foreground_is_fullscreen() {
+        let bar_visible = self.config.settings.now_playing_bar
+            && (!self.config.settings.nowplaying_bar_hide_fullscreen
+                || !dwm::foreground_is_fullscreen());
+        if bar_visible {
+            let bar_full = self.config.settings.nowplaying_bar_full_width;
+            let bar_w = if bar_full { sw } else { 580.0 };
+            let bar_x = if bar_full { 0.0 } else { ((sw - 580.0) / 2.0).max(0.0) };
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 bar_id(),
@@ -2242,8 +2843,8 @@ impl PalisadesApp {
                     .with_transparent(true)
                     .with_taskbar(false)
                     .with_always_on_top()
-                    .with_inner_size([580.0, 52.0])
-                    .with_position([((sw - 580.0) / 2.0).max(0.0), (sh - 104.0).max(0.0)]),
+                    .with_inner_size([bar_w, 52.0])
+                    .with_position([bar_x, (sh - 104.0).max(0.0)]),
                 move |ctx2, _class| {
                     app.draw_nowplaying_bar(ctx2);
                 },
@@ -2345,7 +2946,10 @@ impl PalisadesApp {
             || self.item_menu.is_some()
             || self.widget_menu.is_some()
             || self.draw_rect_menu.is_some()
-            || self.desktop_menu.is_some();
+            || self.desktop_menu.is_some()
+            || self.np_bar_menu.is_some()
+            || self.island_menu.is_some();
+        self.overlay_ctx = Some(ctx.clone());
         if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
             if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.latest_pos()), self.menu_rect) {
                 if !r.contains(p) {
@@ -3521,9 +4125,25 @@ impl PalisadesApp {
             let media_cmd = self.media_cmd.clone();
             let thumb_clone = self.media_tex.clone();
             let np_layout = self.config.settings.nowplaying_layout.clone();
-            let np_bg_c = theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95);
-            let np_fg_c = theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0);
+            let np_dark = self.config.settings.nowplaying_dark_mode;
+            let np_bg_c = if np_dark {
+                Color32::from_rgb(8, 12, 18)
+            } else {
+                theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
+            };
+            let np_fg_c = if np_dark {
+                Color32::WHITE
+            } else {
+                theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
+            };
             let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+            let np_opts = nowplaying::NpOptions {
+                show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
+                show_controls: self.config.settings.nowplaying_show_controls,
+                show_app_label: self.config.settings.nowplaying_show_app_label,
+                show_cover: self.config.settings.nowplaying_show_cover,
+                buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
+            };
             let fb_style = self.config.settings.football_card_style.clone();
             let fb_crests = self.config.settings.football_show_crests;
             let radio_cmd = self.radio_cmd.clone();
@@ -3616,6 +4236,7 @@ impl PalisadesApp {
                                     np_bg_c,
                                     np_fg_c,
                                     np_accent_c,
+                                    &np_opts,
                                 ),
                                 GadgetKind::Radio => radio_ref.draw(ui, &radio_cmd),
                                 GadgetKind::Football => foot_ref.draw_styled(ui, &foot_cmd, crest_ref, &fb_style, fb_crests),
@@ -3673,6 +4294,11 @@ impl PalisadesApp {
         if let Some(im) = self.item_menu.clone() {
             let path = im.item.launch_path();
             let is_exe = path.to_lowercase().ends_with(".exe");
+            let is_existing_file = !path.is_empty() && std::path::Path::new(&path).is_file();
+            let is_shortcut_file = {
+                let l = path.to_lowercase();
+                l.ends_with(".lnk") || l.ends_with(".url")
+            };
             let is_svg_container = self
                 .config
                 .containers
@@ -3684,17 +4310,23 @@ impl PalisadesApp {
                 entries.push(menu::Entry::item("editsvg", "Edit SVG Button..."));
                 entries.push(menu::Entry::sep());
             }
-            entries.push(menu::Entry::item("open", "Open"));
-            entries.push(menu::Entry::item("loc", "Open file location"));
-            if is_exe {
-                entries.push(menu::Entry::item("admin", "Run as administrator"));
+            if !path.is_empty() {
+                entries.push(menu::Entry::item("open", "Open"));
+                if is_shortcut_file && is_existing_file {
+                    entries.push(menu::Entry::item("loc", "Open file location"));
+                }
+                if is_existing_file || is_exe {
+                    entries.push(menu::Entry::item("admin", "Run as administrator"));
+                }
+                entries.push(menu::Entry::sep());
+                entries.push(menu::Entry::item("copypath", "Copy path"));
+                entries.push(menu::Entry::item("copy", "Copy"));
             }
-            entries.push(menu::Entry::sep());
-            entries.push(menu::Entry::item("copypath", "Copy path"));
-            entries.push(menu::Entry::item("copy", "Copy"));
             entries.push(menu::Entry::item("delete", "Delete"));
-            entries.push(menu::Entry::sep());
-            entries.push(menu::Entry::item("props", "Properties"));
+            if !path.is_empty() {
+                entries.push(menu::Entry::sep());
+                entries.push(menu::Entry::item("props", "Properties"));
+            }
             let (rect, clicked) = menu::show(
                 ctx,
                 Id::new(("itemmenu", im.container)),
@@ -3716,80 +4348,14 @@ impl PalisadesApp {
                     menu::Entry::check("header", "Show Header Bar", !hide_header),
                     menu::Entry::item("lock", if g.locked { "Unlock Widget" } else { "Lock Widget" }),
                 ];
-                match g.kind {
-                    GadgetKind::NowPlaying => {
-                        entries.push(menu::Entry::check(
-                            "pin",
-                            "Pin to taskbar",
-                            self.config.settings.now_playing_bar,
-                        ));
-                        entries.push(menu::Entry::sep());
-                        let mut src_items = vec![menu::Entry::check("np_src:", "Auto", self.media.pinned.is_empty())];
-                        for s in self.media.sources.clone() {
-                            let id = format!("np_src:{}", s);
-                            let label = short_app_name(&s);
-                            let checked = self.media.pinned == s;
-                            src_items.push(menu::Entry::check(&id, &label, checked));
-                        }
-                        entries.push(menu::Entry::sub("Source", src_items));
-                    }
-                    GadgetKind::Clock => {
-                        let show_sec = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
-                        let is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
-                        let col = g
-                            .custom
-                            .get("text_color")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("#7DD3FC")
-                            .to_uppercase();
-                        let fsz = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0);
-                        entries.push(menu::Entry::sep());
-                        entries.push(menu::Entry::sub(
-                            "Clock Settings...",
-                            vec![
-                                menu::Entry::check("clock_sec", "Show Seconds", show_sec),
-                                menu::Entry::check("clock_24", "24-Hour Format", is24),
-                                menu::Entry::sub(
-                                    "Clock Color",
-                                    vec![
-                                        menu::Entry::check("clock_color:#7DD3FC", "Ice Blue", col == "#7DD3FC"),
-                                        menu::Entry::check("clock_color:#FFFFFF", "White", col == "#FFFFFF"),
-                                        menu::Entry::check("clock_color:#4AF626", "Matrix Green", col == "#4AF626"),
-                                        menu::Entry::check("clock_color:#FFB000", "Amber Orange", col == "#FFB000"),
-                                        menu::Entry::check("clock_color:#FF3E3E", "Cyber Red", col == "#FF3E3E"),
-                                    ],
-                                ),
-                                menu::Entry::sub(
-                                    "Font Size",
-                                    vec![
-                                        menu::Entry::check("clock_size:24", "Small (24pt)", (fsz - 24.0).abs() < 0.1),
-                                        menu::Entry::check("clock_size:36", "Medium (36pt)", (fsz - 36.0).abs() < 0.1),
-                                        menu::Entry::check("clock_size:48", "Large (48pt)", (fsz - 48.0).abs() < 0.1),
-                                        menu::Entry::check("clock_size:64", "Huge (64pt)", (fsz - 64.0).abs() < 0.1),
-                                    ],
-                                ),
-                            ],
-                        ));
-                    }
-                    GadgetKind::Sysmon => {
-                        let cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
-                        let mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
-                        entries.push(menu::Entry::sep());
-                        entries.push(menu::Entry::sub(
-                            "System Monitor Settings...",
-                            vec![
-                                menu::Entry::check("sys_cpu", "Show CPU Utilization", cpu),
-                                menu::Entry::check("sys_mem", "Show Memory Utilization", mem),
-                            ],
-                        ));
-                    }
-                    GadgetKind::Football => {
-                        entries.push(menu::Entry::sep());
-                        entries.push(menu::Entry::item("fb_refresh", "Refresh now"));
-                        entries.push(menu::Entry::item("fb_fav", "Favorites…"));
-                    }
-                    _ => {}
+                if g.kind == GadgetKind::NowPlaying {
+                    entries.push(menu::Entry::check(
+                        "pin",
+                        "Pin to taskbar",
+                        self.config.settings.now_playing_bar,
+                    ));
                 }
+                entries.extend(self.widget_settings_entries(&g.kind, &g.custom));
                 entries.push(menu::Entry::sep());
                 entries.push(menu::Entry::item("edit", "Edit Properties..."));
                 entries.push(menu::Entry::sep());
@@ -3802,6 +4368,43 @@ impl PalisadesApp {
                 }
             } else {
                 self.widget_menu = None;
+            }
+        }
+        // Menu contextuel de la barre Now Playing (affiché dans l'overlay plein écran).
+        if let Some(mpos) = self.np_bar_menu {
+            let entries = self.np_bar_menu_entries();
+            let (rect, clicked) = menu::show(ctx, Id::new("np_bar_menu"), mpos, &entries, 230.0);
+            self.menu_rect = Some(rect);
+            if let Some(id) = clicked {
+                self.apply_np_global_menu(&id);
+                self.np_bar_menu = None;
+                self.menu_outside_since = None;
+            }
+        }
+        // Menu contextuel de l'Island (pilule ou widget déployé).
+        if let Some((mpos, expanded, key)) = self.island_menu.clone() {
+            let entries = if expanded {
+                self.island_widget_menu_entries(&key)
+            } else {
+                let s = &self.config.settings;
+                vec![
+                    menu::Entry::item("island_props", "Edit Properties..."),
+                    menu::Entry::sep(),
+                    menu::Entry::check("island_pin", "Pin to taskbar", s.island_pin_taskbar),
+                    menu::Entry::check("island_up", "Expand upwards", s.island_expand_up),
+                    menu::Entry::check(
+                        "island_hover",
+                        "Expand on mouse hover",
+                        s.island_expand_on_hover,
+                    ),
+                ]
+            };
+            let (rect, clicked) = menu::show(ctx, Id::new("island_menu"), mpos, &entries, 230.0);
+            self.menu_rect = Some(rect);
+            if let Some(id) = clicked {
+                self.apply_island_menu(&id, &key);
+                self.island_menu = None;
+                self.menu_outside_since = None;
             }
         }
 
@@ -3909,7 +4512,8 @@ impl PalisadesApp {
             }
         }
 
-        // Menu contextuel d'une icône du bureau (style Kali, items inspirés de rustyfiles).
+        // Menu contextuel d'une icône du bureau (.NET ShowOverlayIconContextMenu/ShowMultiSelectMenu
+        // + compléments style Kali).
         if let Some((mpos, path)) = self.desktop_menu.clone() {
             let p = std::path::Path::new(&path);
             let is_dir = p.is_dir();
@@ -3917,35 +4521,49 @@ impl PalisadesApp {
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            let is_exe = matches!(
-                ext.as_str(),
-                "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs" | "scr"
-            );
             let has_ext = p.extension().is_some();
-            let can_paste = is_dir && shell::clipboard_has_files();
-            let mut entries = vec![
-                menu::Entry::item("open", "Ouvrir")
-                    .with_icon("open")
-                    .with_hint("Entrée"),
-                menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("folder"),
-            ];
-            if is_exe {
+            let is_lnk = ext == "lnk" || ext == "url";
+            let targets = self.desktop_menu_targets(&path);
+            let multi = targets.len() > 1;
+            let can_paste = shell::clipboard_has_files();
+            let mut entries: Vec<menu::Entry> = Vec::new();
+            if multi {
                 entries.push(
-                    menu::Entry::item("admin", "Exécuter en tant qu'administrateur")
-                        .with_icon("admin"),
+                    menu::Entry::item("openall", &format!("Ouvrir tout ({})", targets.len()))
+                        .with_icon("open"),
                 );
-            }
-            if !is_dir {
                 entries.push(
-                    menu::Entry::sub(
-                        "Ouvrir avec",
-                        vec![menu::Entry::item(
-                            "openwith",
-                            "Choisir une autre application…",
-                        )],
-                    )
-                    .with_icon("openwith"),
+                    menu::Entry::item("create_with", "Créer un conteneur avec la sélection")
+                        .with_icon("folder"),
                 );
+            } else {
+                entries.push(
+                    menu::Entry::item("open", "Ouvrir")
+                        .with_icon("open")
+                        .with_hint("Entrée"),
+                );
+                entries.push(
+                    menu::Entry::item("loc", "Ouvrir l'emplacement du fichier").with_icon("folder"),
+                );
+                // .NET : Run as administrator dès que le chemin est un fichier existant.
+                if p.is_file() || is_lnk {
+                    entries.push(
+                        menu::Entry::item("admin", "Exécuter en tant qu'administrateur")
+                            .with_icon("admin"),
+                    );
+                }
+                if !is_dir {
+                    entries.push(
+                        menu::Entry::sub(
+                            "Ouvrir avec",
+                            vec![menu::Entry::item(
+                                "openwith",
+                                "Choisir une autre application…",
+                            )],
+                        )
+                        .with_icon("openwith"),
+                    );
+                }
             }
             entries.push(menu::Entry::sep());
             entries.push(
@@ -3962,51 +4580,57 @@ impl PalisadesApp {
                 .with_icon("paste")
                 .with_hint("Ctrl+V");
             entries.push(if can_paste { paste } else { paste.disabled() });
-            entries.push(menu::Entry::sep());
-            entries.push(
-                menu::Entry::item("copypath", "Copier le chemin")
-                    .with_icon("copypath")
-                    .with_hint("Ctrl+Maj+C"),
-            );
-            entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("copyname"));
-            if has_ext && !is_dir {
+            if !multi {
+                entries.push(menu::Entry::sep());
                 entries.push(
-                    menu::Entry::item("copynameext", "Copier le nom sans extension")
-                        .with_icon("copyname"),
+                    menu::Entry::item("copypath", "Copier le chemin")
+                        .with_icon("copypath")
+                        .with_hint("Ctrl+Maj+C"),
+                );
+                entries.push(menu::Entry::item("copyname", "Copier le nom").with_icon("copyname"));
+                if has_ext && !is_dir {
+                    entries.push(
+                        menu::Entry::item("copynameext", "Copier le nom sans extension")
+                            .with_icon("copyname"),
+                    );
+                }
+                entries.push(menu::Entry::sep());
+                entries.push(
+                    menu::Entry::item("rename", "Renommer")
+                        .with_icon("rename")
+                        .with_hint("F2"),
                 );
             }
             entries.push(menu::Entry::sep());
-            entries.push(
-                menu::Entry::item("rename", "Renommer")
-                    .with_icon("rename")
-                    .with_hint("F2"),
-            );
             entries.push(
                 menu::Entry::item("delete", "Supprimer")
                     .with_icon("delete")
                     .with_hint("Suppr"),
             );
-            entries.push(menu::Entry::sep());
-            entries.push(
-                menu::Entry::item("props", "Propriétés")
-                    .with_icon("props")
-                    .with_hint("Alt+Entrée"),
-            );
-            entries.push(menu::Entry::sep());
-            entries.push(
-                menu::Entry::item("more", "Afficher plus d'options").with_icon("more"),
-            );
+            if !multi {
+                entries.push(menu::Entry::sep());
+                entries.push(
+                    menu::Entry::item("props", "Propriétés")
+                        .with_icon("props")
+                        .with_hint("Alt+Entrée"),
+                );
+                entries.push(menu::Entry::sep());
+                entries.push(
+                    menu::Entry::item("more", "Afficher plus d'options").with_icon("more"),
+                );
+            }
             let (rect, clicked) =
                 menu::show(ctx, Id::new("desktop_icon_menu"), mpos, &entries, 244.0);
             self.menu_rect = Some(rect);
             if let Some(id) = clicked {
-                self.apply_desktop_icon_menu(&id, &path, ctx);
+                self.apply_desktop_icon_menu(&id, &path, ctx, mpos);
                 self.desktop_menu = None;
                 self.menu_outside_since = None;
             }
         }
 
-        // Menu de création après tracé d'un rectangle (clic gauche) ou clic droit.
+        // Menu de création après tracé d'un rectangle (clic gauche) ou clic droit,
+        // suivi des entrées du menu bureau du .NET (ShowDesktopContextMenu).
         if let Some((mpos, rect)) = self.draw_rect_menu {
             let entries = vec![
                 menu::Entry::item("palisades", "Palisades"),
@@ -4026,14 +4650,29 @@ impl PalisadesApp {
                         menu::Entry::item("w:Football", "Football"),
                     ],
                 ),
+                menu::Entry::sep(),
+                menu::Entry::item("desk_display", "Paramètres d'affichage").with_icon("open"),
+                menu::Entry::item("desk_personalize", "Personnaliser").with_icon("props"),
+                menu::Entry::item("desk_shell", "Menu du bureau").with_icon("more"),
             ];
             let (mrect, clicked) = menu::show(ctx, Id::new("draw_create_menu"), mpos, &entries, 218.0);
             self.menu_rect = Some(mrect);
             if let Some(id) = clicked {
-                if id == "palisades" {
-                    self.dashboard_open = true;
-                } else {
-                    self.create_from_rect(&id, mpos, rect, sw, sh);
+                match id.as_str() {
+                    "palisades" => self.dashboard_open = true,
+                    "desk_display" => shell::launch("ms-settings:display"),
+                    "desk_personalize" => shell::launch("ms-settings:personalization"),
+                    "desk_shell" => {
+                        let dir = Self::desktop_dirs()
+                            .into_iter()
+                            .next()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        if !dir.is_empty() {
+                            self.open_shell_menu(dir, true, false);
+                        }
+                    }
+                    _ => self.create_from_rect(&id, mpos, rect, sw, sh),
                 }
                 self.draw_rect_menu = None;
                 self.menu_outside_since = None;
