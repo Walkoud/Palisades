@@ -176,6 +176,10 @@ struct PalisadesApp {
     /// tant que la souris n'a pas quitté leur zone (évite que le survol les
     /// rouvre immédiatement).
     curtain_suppressed: HashSet<String>,
+    /// Containers auto-hide venant d'être repliés au clic sur le chevron :
+    /// restent repliés tant que la souris n'a pas quitté leur bande (sinon
+    /// `update_auto_hide` les rouvrirait au survol dans la même frame).
+    container_suppressed: HashSet<String>,
     open_android: Option<String>,
     new_name: String,
     new_path: String,
@@ -748,6 +752,7 @@ impl PalisadesApp {
             island_leave_since: None,
             open_curtains: HashSet::new(),
             curtain_suppressed: HashSet::new(),
+            container_suppressed: HashSet::new(),
             open_android: None,
             new_name: String::new(),
             new_path: String::new(),
@@ -2319,6 +2324,7 @@ impl PalisadesApp {
     fn update_auto_hide(&mut self, pointer: Pos2, ctx: &egui::Context) {
         let now = Instant::now();
         let mut changed = false;
+        let ui_hover = ctx.input(|i| i.pointer.hover_pos());
         for idx in 0..self.config.containers.len() {
             let (id, auto, visible, curtain, android, expanded, delay_ms) = {
                 let c = &self.config.containers[idx];
@@ -2332,12 +2338,41 @@ impl PalisadesApp {
                     c.auto_hide_delay_ms,
                 )
             };
-            if !auto || !visible || curtain || android {
+            if !visible || curtain || android {
+                self.auto_hide_leave.remove(&id);
+                self.container_suppressed.remove(&id);
+                continue;
+            }
+            let c_now = &self.config.containers[idx];
+            // Bande repliée du container (indépendante de l'état expanded).
+            let collapsed_rect = (
+                c_now.x,
+                c_now.y,
+                c_now.width,
+                if c_now.is_expanded { c_now.height } else { c_now.collapsed_height.max(36.0) },
+            );
+            // Replié au clic chevron : ne pas rouvrir au survol tant que la
+            // souris n'a pas quitté la bande repliée.
+            if self.container_suppressed.contains(&id) {
+                let still_on = overlay::point_in_rect(pointer.x, pointer.y, collapsed_rect)
+                    || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, collapsed_rect));
+                self.auto_hide_leave.remove(&id);
+                if still_on {
+                    if self.config.containers[idx].is_expanded {
+                        self.config.containers[idx].is_expanded = false;
+                        changed = true;
+                    }
+                    continue;
+                }
+                self.container_suppressed.remove(&id);
+            }
+            if !auto {
                 self.auto_hide_leave.remove(&id);
                 continue;
             }
             let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0);
-            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect);
+            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect)
+                || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
             if hovered {
                 self.auto_hide_leave.remove(&id);
                 if !expanded {
@@ -3569,11 +3604,10 @@ impl PalisadesApp {
                     let collapsed_header =
                         !is_side_curtain && (fh <= 34.5 || !content_expanded || !c.is_expanded);
                     let header_fills_frame = 34.0 >= fh - 0.5;
+                    // Garde la hauteur de header historique (34 px) : borner au
+                    // `frame` (26 px pour collapsed_height=40) rognait 8 px en bas.
                     let collapsed_header_rect = if collapsed_header {
-                        Rect::from_min_max(
-                            Pos2::new(fx, fy),
-                            Pos2::new(fx + fw, frame.bottom().min(fy + 34.0)),
-                        )
+                        Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0))
                     } else {
                         Rect::NOTHING
                     };
@@ -3618,7 +3652,12 @@ impl PalisadesApp {
                         );
                         let hover_bc = Color32::from_rgba_unmultiplied(255, 255, 255, (0x45 as f32 * alpha) as u8);
                         let bc = theme::lerp_color(base_bc, hover_bc, hover_t);
-                        painter.rect(frame, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
+                        let border_rect = if collapsed_header && header_fills_frame {
+                            collapsed_header_rect
+                        } else {
+                            frame
+                        };
+                        painter.rect(border_rect, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
                     }
                     ui.scope_builder(
                         egui::UiBuilder::new()
@@ -4083,13 +4122,21 @@ impl PalisadesApp {
                         self.open_curtains.remove(&cid);
                         ctx.request_repaint();
                     }
-                } else if cc.auto_hide {
+                } else if cc.is_expanded {
+                    // Conteneur ouvert : le clic referme et le maintient replié
+                    // tant que la souris reste dessus (sinon update_auto_hide le
+                    // rouvrirait au survol).
+                    cc.auto_hide = true;
+                    cc.is_expanded = false;
+                    self.auto_hide_leave.remove(&cid);
+                    self.container_suppressed.insert(cid.clone());
+                    ctx.request_repaint();
+                } else {
+                    // Replié : le clic rouvre et désactive l'AutoHide (reste ouvert).
                     cc.auto_hide = false;
                     cc.is_expanded = true;
                     self.auto_hide_leave.remove(&cid);
-                } else {
-                    cc.auto_hide = true;
-                    cc.is_expanded = false;
+                    self.container_suppressed.remove(&cid);
                 }
                 self.mark_dirty();
             }
@@ -6265,6 +6312,63 @@ mod tests {
     }
 
     #[test]
+    fn container_chevron_close_stays_closed_under_pointer_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 320.0;
+            c.height = 180.0;
+            c.collapsed_height = 40.0;
+            c.is_expanded = true;
+            c.auto_hide = false;
+            c.is_curtain_mode = false;
+            c.show_title = true;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let id = app.config.containers[0].id.clone();
+        let fw: f32 = 320.0 - 14.0;
+        let title_w = (fw - 2.0 - 34.0 - 30.0 - 34.0 - 2.0).max(10.0);
+        let chev_pos = Pos2::new(
+            100.0 + 7.0 + 2.0 + 34.0 + 30.0 + title_w + 17.0,
+            100.0 + 7.0 + 15.0,
+        );
+        click_overlay(&ctx, &mut app, size, chev_pos);
+        assert!(app.config.containers[0].auto_hide, "chevron replie");
+        assert!(!app.config.containers[0].is_expanded);
+        assert!(app.container_suppressed.contains(&id));
+        // Souris maintenue sur le conteneur : il reste replié (l'AutoHide
+        // ne doit pas le rouvrir au survol).
+        for _ in 0..3 {
+            let _ = test_frame_events(&ctx, size, vec![ev_move(chev_pos)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+        }
+        assert!(
+            !app.config.containers[0].is_expanded,
+            "ne doit pas se rouvrir tant que la souris reste dessus"
+        );
+        // Souris sortie puis revenue : le survol rouvre normalement.
+        let _ = test_frame_events(&ctx, size, vec![ev_move(Pos2::new(10.0, 10.0))], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(!app.container_suppressed.contains(&id));
+        assert!(!app.config.containers[0].is_expanded);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(chev_pos)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(
+            app.config.containers[0].is_expanded,
+            "survol après sortie rouvre le conteneur"
+        );
+    }
+
+    #[test]
     fn curtain_panel_drags_along_edge_headless() {
         let ctx = test_ctx();
         let mut cfg = AppConfig::default_config();
@@ -6316,7 +6420,7 @@ mod tests {
             c.width = 200.0;
             c.height = 300.0;
             c.collapsed_height = 40.0;
-            c.auto_hide = true;
+            c.auto_hide = false;
             c.is_expanded = false;
             c.is_curtain_mode = false;
             c.show_title = true;

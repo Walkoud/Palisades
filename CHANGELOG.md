@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Fermeture au clic pour tous les conteneurs + hauteur des conteneurs repliés (2026-12-19)
+- **Fermeture au clic (tous conteneurs, pas seulement les curtains)** : sur un conteneur ouvert (normal ou auto-hide), cliquer le chevron le replie immédiatement et le garde replié tant que la souris reste sur sa bande (`container_suppressed`) ; `update_auto_hide` ne le rouvre plus au survol dans la foulée. Dès que la souris sort puis revient, le survol rouvre normalement. Sur un conteneur replié, le clic rouvre et désactive l'AutoHide. Détection de survol combinant curseur Win32 et pointeur egui.
+- **Hauteur des conteneurs repliés** : le header des conteneurs repliés (AutoHide/collapsed) aurait dû garder sa hauteur visible de 34 px ; le borner au cadre de 26 px rognait 8 px en bas. Il reprend 34 px avec les 4 coins arrondis (bordure comprise). Test headless `container_chevron_close_stays_closed_under_pointer_headless` (40 tests verts).
+
 ### Fermeture au clic des curtains épinglés + coins bas arrondis des conteneurs repliés (2026-12-19)
 - **Curtain épinglé** : cliquer le chevron le désépingle et le referme immédiatement, même si la souris reste sur le conteneur ; le survol ne le rouvre plus tant que la souris n'a pas quitté sa zone (`curtain_suppressed`). Un clic sur la bande ou un nouveau clic chevron rouvre/épingle normalement.
 - **Coins bas des conteneurs repliés** : le header plein de la coque repliée (AutoHide/collapsed, ~40 px) est borné au cadre visible (`frame`) et arrondit ses quatre coins comme le corps, au lieu de déborder de 7 px sous la coque avec des coins carrés.
