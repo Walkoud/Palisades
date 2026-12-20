@@ -42,6 +42,8 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Settings", "Two-line title", "android title lines"),
     (DashPage::Containers, "Android Folder Settings", "Show name under the tile", "android label"),
     (DashPage::Containers, "Android Folder Settings", "Gap below the tile", "android label gap"),
+    (DashPage::Containers, "Android Folder Appearance", "Theme", "android theme glass acrylic liquid glass preset"),
+    (DashPage::Containers, "Android Folder Appearance", "Material", "android material glass acrylic blur liquid glass"),
     (DashPage::Containers, "Android Folder Appearance", "Panel background color", "android color"),
     (DashPage::Containers, "Android Folder Appearance", "Gradient background", "android gradient"),
     (DashPage::Containers, "Android Folder Appearance", "Gradient angle", "android gradient"),
@@ -2661,6 +2663,69 @@ impl PalisadesApp {
                 });
                 arctic_card_if(ui, "Android Folder Appearance", |ui| {
                     let c = &mut self.config.containers[i];
+                    field_label(ui, "Theme");
+                    let cur_ct = if c.container_theme_name.is_empty() {
+                        "Custom".to_string()
+                    } else {
+                        c.container_theme_name.clone()
+                    };
+                    egui::ComboBox::from_id_salt("android_theme_combo")
+                        .width(200.0)
+                        .selected_text(cur_ct)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(c.container_theme_name.is_empty(), "Custom").clicked() {
+                                c.container_theme_name.clear();
+                                changed = true;
+                            }
+                            for t in theme::presets() {
+                                if ui
+                                    .selectable_label(c.container_theme_name == t.name, t.name)
+                                    .clicked()
+                                {
+                                    c.header_color = t.header.to_string();
+                                    c.body_color = t.body.to_string();
+                                    c.title_color = t.title.to_string();
+                                    c.labels_color = t.labels.to_string();
+                                    c.android_panel_background_color = t.body.to_string();
+                                    c.android_panel_gradient_end_color = Some(t.header.to_string());
+                                    c.container_theme_name = t.name.to_string();
+                                    if let Some(m) = theme::material_for(t.name) {
+                                        c.material = m.to_string();
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Material");
+                        let cur_m = if c.material.is_empty() {
+                            "Inherit global".to_string()
+                        } else {
+                            c.material.clone()
+                        };
+                        egui::ComboBox::from_id_salt("android_material_combo")
+                            .width(160.0)
+                            .selected_text(cur_m)
+                            .show_ui(ui, |ui| {
+                                for (val, label) in [
+                                    ("", "Inherit global"),
+                                    ("Solid", "Solid"),
+                                    ("Acrylic", "Acrylic"),
+                                    ("Liquid Glass", "Liquid Glass"),
+                                ] {
+                                    if ui.selectable_label(c.material == val, label).clicked() {
+                                        c.material = val.to_string();
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    ui.label(
+                        egui::RichText::new("The tile and open panel follow this material (glass reflection, refraction, dispersion, hover shine). Backdrop Blur uses the same glass look.")
+                            .size(10.0)
+                            .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+                    );
+                    ui.add_space(4.0);
                     field_label(ui, "Panel background color");
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
                     changed |= hex_field(ui, "Custom", &mut c.android_panel_background_color);

@@ -226,3 +226,11 @@ Décision : ajouter un matériau global (Settings.ui_material + ui_glass_*) et u
 Raison : l'utilisateur veut les thèmes, le blur et le liquid glass « pour tout et n'importe quoi », pas seulement l'îlot. Aucune nouvelle dépendance : peinture egui + API Windows déjà liée.
 
 Conséquence : réglages persistés rétrocompatibles (serde defaults), bornage identique à Wacisland, test headless glass_material_and_themes_apply_everywhere_headless, 89 tests verts.
+
+## ADR-035 - Android Folder : thème et matériau verre dédiés (2026-12-20, accepté ; précise ADR-034)
+
+Décision : la carte Android Folder Appearance reçoit ses propres combos Theme et Material (Inherit global / Solid / Acrylic / Liquid Glass). Choisir un thème met aussi à jour android_panel_background_color et android_panel_gradient_end_color ; le matériau s'applique à la tuile fermée et au panneau ouvert via core/glass.rs. Le style de fond Blur force le rendu verre même quand le matériau global est Solid. Le combo Material de la carte Colors reste disponible pour tous les conteneurs.
+
+Raison : l'utilisateur a demandé explicitement si l'Android Folder avait aussi les thèmes et le blur/verre.
+
+Conséquence : test headless étendu (Android Folder en Liquid Glass rendu dans Containers), 89 tests verts.

@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Android Folder : thèmes verre et matériau dédiés (2026-12-20)
+- **Dashboard > Containers > Android Folder Appearance** : combos **Theme** (applique aussi la couleur de fond et le dégradé du panneau/tuile) et **Material** (Inherit global / Solid / Acrylic / Liquid Glass).
+- La **tuile** et le **panneau ouvert** Android suivent ce matériau (verre, reflets, réfraction, dispersion, brillance au survol) ; le style de fond **Blur** force le rendu verre même si le matériau global est Solid.
+- Tests : 89 verts.
+
 ### Verre, blur et thèmes partout (2026-12-20)
 - **Matériau global** (Dashboard > Desk Settings > Global Theme) : Solid / Acrylic / Liquid Glass + Glass tint, Specular, Refraction, Magnify, Blur strength. Appliqué aux **conteneurs**, **dossiers/panneaux Android**, **gadgets**, **barre Now Playing**, **dashboard** (fond, cartes), **menus contextuels** et **barre de titre**.
 - **Par conteneur** (Dashboard > Containers > Colors) : combo **Theme** (tous les thèmes, y compris les nouveaux thèmes verre) et combo **Material** (Inherit global / Solid / Acrylic / Liquid Glass).

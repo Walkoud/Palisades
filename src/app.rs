@@ -1502,10 +1502,14 @@ impl PalisadesApp {
                     );
                 }
                 let (bgc, endc, gradient_on) = android_panel_fill_colors(&c, None);
-                let p_mat = if c.material.is_empty() {
-                    crate::core::glass::active_material()
-                } else {
+                let p_mat = if !c.material.is_empty() {
                     crate::core::glass::material_id(&c.material)
+                } else if c.android_backdrop_style == "Blur"
+                    && crate::core::glass::active_material() == crate::core::glass::MAT_SOLID
+                {
+                    crate::core::glass::MAT_LIQUID
+                } else {
+                    crate::core::glass::active_material()
                 };
                 let p_border = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
                 if p_mat != crate::core::glass::MAT_SOLID {
@@ -5690,10 +5694,14 @@ impl PalisadesApp {
                         // (alpha 230 × opacité tuile fermée), sans voile sombre.
                         let (tile_start, tile_end, tile_gradient) =
                             android_tile_fill_colors(&c, closed_alpha);
-                        let t_mat = if c.material.is_empty() {
-                            crate::core::glass::active_material()
-                        } else {
+                        let t_mat = if !c.material.is_empty() {
                             crate::core::glass::material_id(&c.material)
+                        } else if c.android_backdrop_style == "Blur"
+                            && crate::core::glass::active_material() == crate::core::glass::MAT_SOLID
+                        {
+                            crate::core::glass::MAT_LIQUID
+                        } else {
+                            crate::core::glass::active_material()
                         };
                         if t_mat != crate::core::glass::MAT_SOLID {
                             crate::core::glass::paint_glass(
@@ -9120,6 +9128,20 @@ mod tests {
         app.dash_page = DashPage::DeskSettings;
         let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         assert!(!out.shapes.is_empty());
+        // Android Folder : thème + matériau verre dans Android Folder Appearance.
+        if app.config.containers.len() > 1 {
+            app.config.containers[1].is_android_folder = true;
+            app.config.containers[1].material = "Liquid Glass".into();
+            app.selected_container = Some(1);
+            app.dash_page = DashPage::Containers;
+            let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            assert!(!out.shapes.is_empty());
+            assert_eq!(
+                crate::core::glass::material_id(&app.config.containers[1].material),
+                crate::core::glass::MAT_LIQUID
+            );
+        }
     }
 
     #[test]
