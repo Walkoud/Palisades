@@ -1,5 +1,13 @@
 # Changelog
 
+### Dynamic Island : vrais widgets (Radio, Football, Clock, System Monitor, Post-it), portails de dossiers, options et import des r�glages .NET (2026-12-20)
+- **Widgets de l'�lot** : Radio, Football, Clock, System Monitor et Post-it utilisent maintenant les m�mes vues et les m�mes options que les gadgets du bureau (avant : texte brut pour Radio/Football, Post-it sans mise en forme, r�glages custom ignor�s).
+- **Portails conteneurs/dossiers dans l'�lot** : un portail affiche de nouveau le contenu du dossier (lecture via le cache portail, filtres pattern/type, styles Grid/Compact/List/Details, scroll vertical) au lieu de � No shortcuts �.
+- **Options par widget sans gadget bureau** : chaque widget de l'�lot garde ses r�glages (Settings.island_widget_custom : Clock, System Monitor, Post-it, Radio, Football, Now Playing) ; le menu clic droit coche le bon �tat et l'�diteur Widget Customization du dashboard s'ouvre m�me sans gadget bureau. Sections Now Playing (layout, couleurs, options) et Radio (volume, accent, card opacity, artwork) ajout�es au dashboard.
+- **Import unique des r�glages .NET** : `%LOCALAPPDATA%\Palisades\dynamic_island.json` (widgets �pingl�s dont portail dossier, hauteurs, placement Custom, PinToTaskbar, timings) et `gadget_type_defaults.json` (Radio favoris/volume/accent/artwork, Now Playing layout/couleurs, Football �quipes/ligues/refresh/date) sont import�s une fois dans la config Rust.
+- **Fen�tres Radio Search et Football Follow Teams** : rendues dans des viewports d�di�s always-on-top (plus rogn�es par la taille de l'�lot). La molette sur un widget d�filant (portail, Football) fait d�filer le contenu au lieu de changer de widget.
+- Tests : 90 verts.
+
 ## Non publié
 
 ### Dynamic Island : animation de transition entre widgets + toutes les têtes de widgets visibles (2026-12-20)

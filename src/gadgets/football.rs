@@ -1382,12 +1382,12 @@ impl FootballState {
         }
 
         // -------- fenêtre Favorites… --------
-        if self.show_favorites {
-            self.draw_favorites_window(ui.ctx(), cmd);
-        }
+        // La fenêtre Favorites est rendue dans son propre viewport
+        // (draw_favorites_viewport) pour ne pas être rognée dans l'îlot.
     }
 
-    fn draw_favorites_window(&mut self, ctx: &egui::Context, cmd: &Sender<FootballCmd>) {
+    /// Fenêtre "Follow teams" (viewport dédié, équivalent FootballTeamSearchWindow).
+    pub fn draw_favorites_viewport(&mut self, ctx: &egui::Context, cmd: &Sender<FootballCmd>) {
         let mut open_win = true;
         let mut search = self.fav_search.clone();
         let mut favs = self.favorites.clone();

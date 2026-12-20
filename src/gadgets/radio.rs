@@ -1,4 +1,4 @@
-﻿use crate::core::theme;
+use crate::core::theme;
 use crate::icons::cache::texture_from_bytes;
 use crate::net::radio_browser::{self, RadioCmd, RadioEvent};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Station {
     #[serde(default)]
     pub uuid: String,
@@ -250,19 +250,49 @@ impl RadioState {
             card_opacity,
             &mut actions,
         );
-        if self.show_search {
-            paint_search(
-                &ctx,
-                &self.query,
-                &self.stations,
-                &self.status,
-                &fav_tex,
-                &self.favorites,
-                accent,
-                &mut actions,
-            );
-        }
-        // Applique les actions après le dessin (pas de borrow actif).
+        self.apply_actions(&ctx, cmd, actions);
+    }
+
+    /// Fenêtre de recherche Radio (viewport dédié "Palisades Radio Search",
+    /// comme le RadioSearchWindow du .NET : utilisable depuis l'îlot sans être
+    /// rognée par la taille du viewport de l'îlot).
+    pub fn draw_search_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        cmd: &Sender<RadioCmd>,
+        opts: &RadioOptions,
+    ) {
+        self.prepare_textures(ctx);
+        let fav_tex: HashMap<String, egui::TextureHandle> = self
+            .favicon_tex
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let accent = theme::parse_color(
+            if opts.accent_hex.trim().is_empty() {
+                "#7DD3FC"
+            } else {
+                opts.accent_hex.trim()
+            },
+            1.0,
+        );
+        let mut actions = Actions::default();
+        paint_search(
+            ctx,
+            &self.query,
+            &self.stations,
+            &self.status,
+            &fav_tex,
+            &self.favorites,
+            accent,
+            &mut actions,
+        );
+        self.apply_actions(ctx, cmd, actions);
+    }
+
+    /// Applique les actions collectées pendant le dessin (après le rendu pour
+    /// ne pas garder d'emprunt actif sur self).
+    fn apply_actions(&mut self, ctx: &egui::Context, cmd: &Sender<RadioCmd>, actions: Actions) {
         if actions.toggle_play {
             self.toggle_play(cmd);
         }

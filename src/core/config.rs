@@ -98,6 +98,14 @@ pub struct Settings {
     pub island_selected_index: usize,
     #[serde(default)]
     pub island_portals: HashMap<String, ContainerPortalSettings>,
+    /// Réglages des widgets de l'îlot qui n'ont pas de gadget équivalent sur le
+    /// bureau (équivalent GadgetTypeDefaults du .NET : CustomData par type).
+    #[serde(default)]
+    pub island_widget_custom: HashMap<String, serde_json::Value>,
+    /// Migration unique des réglages Dynamic Island + defaults de widgets depuis
+    /// les fichiers JSON de l'ancien .NET (%LOCALAPPDATA%\Palisades).
+    #[serde(default)]
+    pub legacy_island_imported: bool,
     // ---- Dynamic Island : animation ressort ----
     #[serde(default = "d_island_spring_k")]
     pub island_spring_stiffness: f32,
@@ -276,6 +284,8 @@ impl Default for Settings {
             island_bar_top: None,
             island_selected_index: 0,
             island_portals: HashMap::new(),
+            island_widget_custom: HashMap::new(),
+            legacy_island_imported: false,
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
             nowplaying_layout: d_np_layout(),

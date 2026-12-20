@@ -290,3 +290,11 @@ Décision : au changement de widget en mode étendu, le contenu (hôte) est anim
 Raison : l'utilisateur ne voyait pas d'animation au changement de widget et le dernier widget disparaissait quand il y en avait beaucoup.
 
 Conséquence : 88 tests verts, aucune dépendance nouvelle.
+
+## ADR-043 - Dynamic Island : vrais widgets, portails dossier, options par widget et import des réglages .NET (2026-12-20, accepté)
+
+Décision : (1) l'îlot rend les mêmes vues que les gadgets du bureau pour Clock, System Monitor, Now Playing, Post-it, Radio et Football (options lues dans le CustomData du gadget bureau du même type s'il existe, sinon dans Settings.island_widget_custom indexé par type canonique : clock, systemmonitor, nowplaying, radio, football, postit). (2) Les portails conteneurs/dossiers de l'îlot lisent le dossier via portal_items_if_any (cache portail 10 s), appliquent filter_enabled/filter_pattern/filter_type et un ScrollArea vertical, avec les styles Grid/Compact/List/Details. (3) Le menu clic droit et l'éditeur Widget Customization du dashboard utilisent le même CustomData effectif, y compris sans gadget bureau ; les sections Now Playing (layout, options, couleurs) et Radio (volume, Now Playing/Discord, accent, card opacity, artwork) sont ajoutées au panneau partagé draw_widget_kind_settings. (4) Migration unique legacy_island_imported : import de %LOCALAPPDATA%\Palisades\dynamic_island.json (widgets épinglés dont portails, hauteurs, placement, barre, timings) et gadget_type_defaults.json (Radio, Now Playing, Football) vers la config Rust. (5) Les fenêtres Radio Search et Football Follow Teams sont rendues dans des viewports dédiés always-on-top (palisades_radio_search, palisades_football_fav) pour ne pas être rognées par le viewport de l'îlot ; la molette au-dessus d'un widget défilant (portail, Football) ne change plus de widget. (6) Station dérive PartialEq pour resynchroniser les favoris Radio.
+
+Raison : l'utilisateur signalait que Football/Radio s'affichaient mal dans l'îlot, que les portails de dossiers (ex. conteneur Medias) restaient sur « No shortcuts », et que les options/folders/réglages .NET avaient disparu.
+
+Conséquence : aucune dépendance nouvelle, 90 tests verts (import legacy sur fichiers temp, rendu îlot des 7 widgets sans gadget bureau, options island_widget_custom, éditeur dashboard).

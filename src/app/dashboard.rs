@@ -4734,19 +4734,679 @@ impl PalisadesApp {
             self.mark_dirty();
         }
     }
+    fn custom_set_val(custom: &mut serde_json::Value, key: &str, val: serde_json::Value) {
+        if !custom.is_object() {
+            *custom = serde_json::json!({});
+        }
+        custom[key] = val;
+    }
+    fn custom_str_val(custom: &serde_json::Value, key: &str) -> String {
+        custom.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+    /// Settings for one widget type (Clock, System Monitor, Now Playing, Post It,
+    /// Football, Radio). Shared by the dashboard customization for a desktop
+    /// gadget and for an island-only widget (Settings.island_widget_custom).
+    fn draw_widget_kind_settings(
+        ui: &mut Ui,
+        kind: &GadgetKind,
+        custom: &mut serde_json::Value,
+        settings: &mut crate::core::config::Settings,
+        football_favorites: &[String],
+    ) -> bool {
+        let mut changed = false;
+        if *kind == GadgetKind::NowPlaying {
+            ui.add_space(8.0);
+            let mut pin = settings.now_playing_bar;
+            if arctic_switch(ui, &mut pin, "Pin to taskbar") {
+                settings.now_playing_bar = pin;
+                changed = true;
+            }
+            ui.add_space(6.0);
+            field_label(ui, "Layout");
+            egui::ComboBox::from_id_salt("w_np_layout")
+                .width(ui.available_width())
+                .selected_text(settings.nowplaying_layout.clone())
+                .show_ui(ui, |ui| {
+                    for l in ["Classic", "Compact", "Fluent", "Taskbar", "TaskbarSlim"] {
+                        if ui
+                            .selectable_label(settings.nowplaying_layout.eq_ignore_ascii_case(l), l)
+                            .clicked()
+                        {
+                            settings.nowplaying_layout = l.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+            changed |= arctic_switch(ui, &mut settings.nowplaying_show_seek_bar, "Show Seek Bar");
+            changed |= arctic_switch(ui, &mut settings.nowplaying_show_controls, "Show Controls");
+            changed |= arctic_switch(ui, &mut settings.nowplaying_show_app_label, "Show App Label");
+            changed |= arctic_switch(ui, &mut settings.nowplaying_show_cover, "Show Album Cover");
+            changed |= arctic_switch(ui, &mut settings.nowplaying_dark_mode, "Dark mode");
+            field_label(ui, "Accent color");
+            let cur_acc = settings.nowplaying_accent_color.clone();
+            egui::ComboBox::from_id_salt("w_np_accent")
+                .width(ui.available_width())
+                .selected_text(
+                    NP_COLORS
+                        .iter()
+                        .find(|(_, h)| cur_acc.eq_ignore_ascii_case(h))
+                        .map(|(l, _)| *l)
+                        .unwrap_or("Ice Blue"),
+                )
+                .show_ui(ui, |ui| {
+                    for (label, hex) in NP_COLORS.iter() {
+                        if ui.selectable_label(cur_acc.eq_ignore_ascii_case(hex), *label).clicked() {
+                            settings.nowplaying_accent_color = hex.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            field_label(ui, "Buttons color");
+            let cur_btn = settings.nowplaying_buttons_color.clone();
+            egui::ComboBox::from_id_salt("w_np_buttons")
+                .width(ui.available_width())
+                .selected_text(if cur_btn.eq_ignore_ascii_case("#A0FFFFFF") {
+                    "Default".to_string()
+                } else {
+                    NP_COLORS
+                        .iter()
+                        .find(|(_, h)| cur_btn.eq_ignore_ascii_case(h))
+                        .map(|(l, _)| l.to_string())
+                        .unwrap_or(cur_btn.clone())
+                })
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(cur_btn.eq_ignore_ascii_case("#A0FFFFFF"), "Default")
+                        .clicked()
+                    {
+                        settings.nowplaying_buttons_color = "#A0FFFFFF".to_string();
+                        changed = true;
+                    }
+                    for (label, hex) in NP_COLORS.iter() {
+                        if ui.selectable_label(cur_btn.eq_ignore_ascii_case(hex), *label).clicked() {
+                            settings.nowplaying_buttons_color = hex.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            field_label(ui, "Text color");
+            let cur_txt = settings.nowplaying_text_color.clone();
+            egui::ComboBox::from_id_salt("w_np_text")
+                .width(ui.available_width())
+                .selected_text(if cur_txt.eq_ignore_ascii_case("#FFF0F0F0") {
+                    "Default".to_string()
+                } else {
+                    NP_COLORS
+                        .iter()
+                        .find(|(_, h)| cur_txt.eq_ignore_ascii_case(h))
+                        .map(|(l, _)| l.to_string())
+                        .unwrap_or(cur_txt.clone())
+                })
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(cur_txt.eq_ignore_ascii_case("#FFF0F0F0"), "Default")
+                        .clicked()
+                    {
+                        settings.nowplaying_text_color = "#FFF0F0F0".to_string();
+                        changed = true;
+                    }
+                    for (label, hex) in NP_COLORS.iter() {
+                        if ui.selectable_label(cur_txt.eq_ignore_ascii_case(hex), *label).clicked() {
+                            settings.nowplaying_text_color = hex.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+        }
+        if *kind == GadgetKind::Clock {
+                    ui.add_space(8.0);
+                    let mut ss = custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
+                    if arctic_switch(ui, &mut ss, "Show Seconds") {
+                        Self::custom_set_val(custom, "show_seconds", serde_json::json!(ss));
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    let mut is24 = custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
+                    if arctic_switch(ui, &mut is24, "24-Hour Format") {
+                        Self::custom_set_val(custom, "is_24hour", serde_json::json!(is24));
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    field_label(ui, "Clock Text Color");
+                    let cur_col = {
+                        let c = Self::custom_str_val(custom, "text_color").to_uppercase();
+                        if c.is_empty() { "#7DD3FC".to_string() } else { c }
+                    };
+                    let col_label = match cur_col.as_str() {
+                        "#FFFFFF" => "White",
+                        "#4AF626" => "Matrix Green",
+                        "#FFB000" => "Amber Orange",
+                        "#FF3E3E" => "Cyber Red",
+                        _ => "Ice Blue",
+                    };
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(0x1F, 0x27, 0x31);
+                        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x2D, 0x3A, 0x4B));
+                        ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0, ACCENT);
+                        ui.visuals_mut().widgets.hovered.bg_fill = ACCENT;
+                        ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_BG);
+                        egui::ComboBox::from_id_salt("w_clock_color")
+                            .width(ui.available_width())
+                            .selected_text(egui::RichText::new(col_label).color(ACCENT))
+                            .show_ui(ui, |ui| {
+                                for (label, hex) in [
+                                    ("Ice Blue", "#7DD3FC"),
+                                    ("White", "#FFFFFF"),
+                                    ("Matrix Green", "#4AF626"),
+                                    ("Amber Orange", "#FFB000"),
+                                    ("Cyber Red", "#FF3E3E"),
+                                ] {
+                                    if ui.selectable_label(cur_col == hex, label).clicked() {
+                                        Self::custom_set_val(custom, "text_color", serde_json::json!(hex));
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    ui.add_space(6.0);
+                    let mut fs = custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0) as f32;
+                    if arctic_slider(ui, &mut fs, 16.0, 72.0, "Font Size") {
+                        Self::custom_set_val(custom, "font_size", serde_json::json!(fs));
+                        changed = true;
+                    }
+                }
+                if *kind == GadgetKind::Sysmon {
+                    ui.add_space(8.0);
+                    let mut cpu = custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
+                    if arctic_switch(ui, &mut cpu, "Show CPU stats") {
+                        Self::custom_set_val(custom, "show_cpu", serde_json::json!(cpu));
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    let mut mem = custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
+                    if arctic_switch(ui, &mut mem, "Show Memory stats") {
+                        Self::custom_set_val(custom, "show_mem", serde_json::json!(mem));
+                        changed = true;
+                    }
+                }
+                if *kind == GadgetKind::PostIt {
+                    ui.add_space(6.0);
+                    let mut fs = custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
+                    if arctic_slider(ui, &mut fs, 10.0, 40.0, "Font Size") {
+                        Self::custom_set_val(custom, "font_size", serde_json::json!(fs));
+                        changed = true;
+                    }
+                }
+                if *kind == GadgetKind::Football {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    section_label(ui, "Football Settings");
+                    ui.add_space(4.0);
+                    let fget_u = |g: &serde_json::Value, k: &str, d: f64| {
+                        g
+                            .get(k)
+                            .or_else(|| {
+                                g.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(d)
+                    };
+                    let fget_b = |g: &serde_json::Value, k: &str, d: bool| {
+                        g
+                            .get(k)
+                            .or_else(|| {
+                                g.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(d)
+                    };
+                    let fget_s = |g: &serde_json::Value, k: &str, d: &str| -> String {
+                        g
+                            .get(k)
+                            .or_else(|| {
+                                g.as_object().and_then(|o| {
+                                    o.iter()
+                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
+                                        .map(|(_, v)| v)
+                                })
+                            })
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(d)
+                            .to_string()
+                    };
+                    let mut refresh_m = fget_u(custom, "RefreshMinutes", 10.0) as u32;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Refresh");
+                        egui::ComboBox::from_id_salt("fb_refresh_min")
+                            .width(110.0)
+                            .selected_text(format!("{} min", refresh_m))
+                            .show_ui(ui, |ui| {
+                                for m in [1u32, 2, 3, 5, 10, 15] {
+                                    if ui.selectable_label(refresh_m == m, format!("{} min", m)).clicked() {
+                                        refresh_m = m;
+                                    }
+                                }
+                            });
+                    });
+                    if refresh_m != fget_u(custom, "RefreshMinutes", 10.0) as u32 {
+                        Self::custom_set_val(custom, "RefreshMinutes", serde_json::json!(refresh_m));
+                        changed = true;
+                    }
+                    let mut max_m = fget_u(custom, "MaxMatches", 8.0) as usize;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Max Matches");
+                        egui::ComboBox::from_id_salt("fb_max_matches")
+                            .width(110.0)
+                            .selected_text(format!("{}", max_m))
+                            .show_ui(ui, |ui| {
+                                for m in [4usize, 6, 8, 12, 16, 24, 32, 50] {
+                                    if ui.selectable_label(max_m == m, format!("{}", m)).clicked() {
+                                        max_m = m;
+                                    }
+                                }
+                            });
+                    });
+                    if max_m != fget_u(custom, "MaxMatches", 8.0) as usize {
+                        Self::custom_set_val(custom, "MaxMatches", serde_json::json!(max_m));
+                        changed = true;
+                    }
+                    let mut show_crests = fget_b(custom, "ShowCrests", true);
+                    if arctic_switch(ui, &mut show_crests, "Show Crests") {
+                        Self::custom_set_val(custom, "ShowCrests", serde_json::json!(show_crests));
+                        changed = true;
+                    }
+                    let mut logo_sz = fget_u(custom, "LogoSize", 0.0) as f32;
+                    if arctic_slider(ui, &mut logo_sz, 0.0, 64.0, "Logo size (0 = auto)") {
+                        Self::custom_set_val(custom, "LogoSize", serde_json::json!(logo_sz));
+                        changed = true;
+                    }
+                    let mut fin_h = fget_u(custom, "FinishedHours", 24.0) as i64;
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Finished (hours)");
+                        egui::ComboBox::from_id_salt("fb_finished_hours")
+                            .width(110.0)
+                            .selected_text(match fin_h {
+                                0 => "Off".to_string(),
+                                72 => "3 days".to_string(),
+                                168 => "7 days".to_string(),
+                                336 => "14 days".to_string(),
+                                v => format!("{} h", v),
+                            })
+                            .show_ui(ui, |ui| {
+                                for (h, label) in [
+                                    (0i64, "Off"),
+                                    (1, "1 h"),
+                                    (2, "2 h"),
+                                    (6, "6 h"),
+                                    (12, "12 h"),
+                                    (24, "24 h"),
+                                    (48, "48 h"),
+                                    (72, "3 days"),
+                                    (168, "7 days"),
+                                    (336, "14 days"),
+                                ] {
+                                    if ui.selectable_label(fin_h == h, label).clicked() {
+                                        fin_h = h;
+                                    }
+                                }
+                            });
+                    });
+                    if fin_h != fget_u(custom, "FinishedHours", 24.0) as i64 {
+                        Self::custom_set_val(custom, "FinishedHours", serde_json::json!(fin_h));
+                        changed = true;
+                    }
+                    let mut fin_pos = fget_s(custom, "FinishedPosition", "top").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Finished Position");
+                        egui::ComboBox::from_id_salt("fb_finished_pos")
+                            .width(110.0)
+                            .selected_text(if fin_pos == "top" { "Top" } else { "Bottom" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(fin_pos == "top", "Top").clicked() {
+                                    fin_pos = "top".to_string();
+                                }
+                                if ui.selectable_label(fin_pos == "bottom", "Bottom").clicked() {
+                                    fin_pos = "bottom".to_string();
+                                }
+                            });
+                    });
+                    if fin_pos != fget_s(custom, "FinishedPosition", "top").to_lowercase() {
+                        Self::custom_set_val(custom, "FinishedPosition", serde_json::json!(fin_pos));
+                        changed = true;
+                    }
+                    field_label(ui, "Finished Text Color");
+                    let mut fin_col = fget_s(custom, "FinishedTextColor", "#808080");
+                    if hex_field(ui, "", &mut fin_col) {
+                        Self::custom_set_val(custom, "FinishedTextColor", serde_json::json!(fin_col));
+                        changed = true;
+                    }
+                    let mut show_fin_hdr = fget_b(custom, "ShowFinishedHeader", true);
+                    if arctic_switch(ui, &mut show_fin_hdr, "Finished Header") {
+                        Self::custom_set_val(custom, "ShowFinishedHeader", serde_json::json!(show_fin_hdr));
+                        changed = true;
+                    }
+                    let mut show_fin_dates = fget_b(custom, "ShowFinishedDates", true);
+                    if arctic_switch(ui, &mut show_fin_dates, "Finished Dates") {
+                        Self::custom_set_val(custom, "ShowFinishedDates", serde_json::json!(show_fin_dates));
+                        changed = true;
+                    }
+                    let mut card_theme = fget_s(custom, "CardTheme", "classic").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Theme");
+                        egui::ComboBox::from_id_salt("fb_card_theme")
+                            .width(110.0)
+                            .selected_text(if card_theme == "dark" { "Dark" } else { "Classic" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(card_theme == "classic", "Classic").clicked() {
+                                    card_theme = "classic".to_string();
+                                }
+                                if ui.selectable_label(card_theme == "dark", "Dark").clicked() {
+                                    card_theme = "dark".to_string();
+                                }
+                            });
+                    });
+                    if card_theme != fget_s(custom, "CardTheme", "classic").to_lowercase() {
+                        Self::custom_set_val(custom, "CardTheme", serde_json::json!(card_theme));
+                        changed = true;
+                    }
+                    let mut date_fmt = fget_s(custom, "DateFormat", "text").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Date Format");
+                        let fmt_lbl = match date_fmt.as_str() {
+                            "numeric" => "Numeric",
+                            "daynumeric" => "Day + Numeric",
+                            _ => "Text",
+                        };
+                        egui::ComboBox::from_id_salt("fb_date_fmt")
+                            .width(110.0)
+                            .selected_text(fmt_lbl)
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [("text", "Text"), ("numeric", "Numeric"), ("daynumeric", "Day + Numeric")] {
+                                    if ui.selectable_label(date_fmt == v, l).clicked() {
+                                        date_fmt = v.to_string();
+                                    }
+                                }
+                            });
+                    });
+                    if date_fmt != fget_s(custom, "DateFormat", "text").to_lowercase() {
+                        Self::custom_set_val(custom, "DateFormat", serde_json::json!(date_fmt));
+                        changed = true;
+                    }
+                    let mut scale = fget_u(custom, "CardScale", 1.0) as f32;
+                    if arctic_slider(ui, &mut scale, 0.7, 1.3, "Card Size") {
+                        Self::custom_set_val(custom, "CardScale", serde_json::json!(scale));
+                        changed = true;
+                    }
+                    // ----- Customisation complète : noms d'équipes, couleurs et tailles des textes -----
+                    ui.add_space(4.0);
+                    section_label(ui, "Text & Team Names");
+                    let mut team_fmt = fget_s(custom, "TeamNameFormat", "full").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Team names");
+                        egui::ComboBox::from_id_salt("fb_team_fmt")
+                            .width(140.0)
+                            .selected_text(match team_fmt.as_str() {
+                                "abbr" => "3-letter code",
+                                "compact" => "First word",
+                                _ => "Full name",
+                            })
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [
+                                    ("full", "Full name"),
+                                    ("compact", "First word"),
+                                    ("abbr", "3-letter code"),
+                                ] {
+                                    if ui.selectable_label(team_fmt == v, l).clicked() {
+                                        team_fmt = v.to_string();
+                                    }
+                                }
+                            });
+                    });
+                    if team_fmt != fget_s(custom, "TeamNameFormat", "full").to_lowercase() {
+                        Self::custom_set_val(custom, "TeamNameFormat", serde_json::json!(team_fmt));
+                        changed = true;
+                    }
+                    field_label(ui, "Text colors (empty = theme default)");
+                    for (key, label) in [
+                        ("TodayColor", "Today label color"),
+                        ("TeamColor", "Team name color"),
+                        ("ScoreColor", "Score / time color"),
+                        ("DateColor", "Date color"),
+                        ("LeagueColor", "League color"),
+                        ("FinishedTextColor", "Finished (past) text color"),
+                        ("LiveColor", "Live text color"),
+                    ] {
+                        let mut col = fget_s(custom, key, "");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(label).size(10.0).color(MUTED));
+                            if hex_field(ui, "", &mut col) {
+                                Self::custom_set_val(custom, key, serde_json::json!(col));
+                                changed = true;
+                            }
+                            if !col.is_empty() && ui.small_button("Reset").clicked() {
+                                Self::custom_set_val(custom, key, serde_json::json!(""));
+                                changed = true;
+                            }
+                        });
+                    }
+                    field_label(ui, "Text sizes (0 = auto)");
+                    for (key, label, max) in [
+                        ("TodayFontSize", "Today label size", 28.0f32),
+                        ("TeamFontSize", "Team name size", 26.0),
+                        ("ScoreFontSize", "Score / time size", 28.0),
+                        ("DateFontSize", "Date size", 24.0),
+                        ("LeagueFontSize", "League size", 22.0),
+                    ] {
+                        let mut v = fget_u(custom, key, 0.0) as f32;
+                        if arctic_slider(ui, &mut v, 0.0, max, label) {
+                            Self::custom_set_val(custom, key, serde_json::json!(v));
+                            changed = true;
+                        }
+                    }
+                    ui.add_space(4.0);
+                    section_label(ui, "Spacing / Gaps (px)");
+                    for (key, label, def, max) in [
+                        ("RowGap", "Row gap (classic)", 8.0f64, 40.0f32),
+                        ("CardGap", "Card gap (dark)", 6.0, 40.0),
+                        ("LineGap", "Line gap (date to teams)", 0.0, 40.0),
+                        ("VsGap", "VS / score gap", 0.0, 40.0),
+                        ("TeamGap", "Crest to team name gap", 4.0, 24.0),
+                        ("DateGap", "Gap after date band", 4.0, 30.0),
+                    ] {
+                        let mut v = fget_u(custom, key, def) as f32;
+                        if arctic_slider(ui, &mut v, -max, max, label) {
+                            Self::custom_set_val(custom, key, serde_json::json!(v));
+                            changed = true;
+                        }
+                    }
+                    let mut click_act = fget_s(custom, "MatchClickAction", "details").to_lowercase();
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Match Click");
+                        egui::ComboBox::from_id_salt("fb_click_act")
+                            .width(110.0)
+                            .selected_text(if click_act == "google" { "Google" } else { "Details" })
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(click_act == "details", "Details").clicked() {
+                                    click_act = "details".to_string();
+                                }
+                                if ui.selectable_label(click_act == "google", "Google").clicked() {
+                                    click_act = "google".to_string();
+                                }
+                            });
+                    });
+                    if click_act != fget_s(custom, "MatchClickAction", "details").to_lowercase() {
+                        Self::custom_set_val(custom, "MatchClickAction", serde_json::json!(click_act));
+                        changed = true;
+                    }
+                    let mut live_dc = fget_b(custom, "ShowLiveOnDiscord", true);
+                    if arctic_switch(ui, &mut live_dc, "Show Live on Discord") {
+                        Self::custom_set_val(custom, "ShowLiveOnDiscord", serde_json::json!(live_dc));
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    field_label(ui, "Favorite teams (click a star in the widget to follow)");
+                    let favs = football_favorites.to_vec();
+                    if favs.is_empty() {
+                        ui.label(egui::RichText::new("None").size(11.0).color(SMALL));
+                    } else {
+                        for f in favs {
+                            ui.label(egui::RichText::new(f).size(11.0).color(GUI_TEXT));
+                        }
+                    }
+                }
+                if *kind == GadgetKind::PostIt {
+                    field_label(ui, "Background Color");
+                    let cur_bg = custom.get("bg_color").and_then(|v| v.as_str()).unwrap_or("#FFE39C").to_uppercase();
+                    egui::ComboBox::from_id_salt("w_postit_bg")
+                        .width(ui.available_width())
+                        .selected_text(if cur_bg == "#FFE39C" || cur_bg == "#FFE39C" { "Yellow Notes" } else if cur_bg == "#FFCCD5" { "Pink Notes" } else if cur_bg == "#D4ECD5" { "Green Notes" } else if cur_bg == "#CFE8FC" { "Blue Notes" } else if cur_bg == "#ECD4FC" { "Purple Notes" } else { "Custom" })
+                        .show_ui(ui, |ui| {
+                            for (hex, label) in [
+                                ("#FFE39C", "Yellow Notes"),
+                                ("#FFCCD5", "Pink Notes"),
+                                ("#D4ECD5", "Green Notes"),
+                                ("#CFE8FC", "Blue Notes"),
+                                ("#ECD4FC", "Purple Notes"),
+                                ("#FF2B2B2B", "Dark Notes"),
+                                ("#FF1E3A5F", "Dark Blue Notes"),
+                                ("#FF3A1E5F", "Dark Purple Notes"),
+                                ("#FF1E4A3A", "Dark Green Notes"),
+                            ] {
+                                if ui.selectable_label(cur_bg == hex, label).clicked() {
+                                    Self::custom_set_val(custom, "bg_color", serde_json::json!(hex));
+                                    changed = true;
+                                }
+                            }
+                        });
+                    field_label(ui, "Text Color");
+                    let cur_fg = custom.get("text_color").and_then(|v| v.as_str()).unwrap_or("#000000").to_uppercase();
+                    egui::ComboBox::from_id_salt("w_postit_fg")
+                        .width(ui.available_width())
+                        .selected_text(if cur_fg == "#000000" { "Black Text" } else if cur_fg == "#EF4444" { "Red Text" } else if cur_fg == "#3B82F6" { "Blue Text" } else if cur_fg == "#10B981" { "Green Text" } else if cur_fg == "#FFFFFF" { "White Text" } else { "Custom" })
+                        .show_ui(ui, |ui| {
+                            for (hex, label) in [
+                                ("#000000", "Black Text"),
+                                ("#EF4444", "Red Text"),
+                                ("#3B82F6", "Blue Text"),
+                                ("#10B981", "Green Text"),
+                                ("#FFFFFF", "White Text"),
+                            ] {
+                                if ui.selectable_label(cur_fg == hex, label).clicked() {
+                                    Self::custom_set_val(custom, "text_color", serde_json::json!(hex));
+                                    changed = true;
+                                }
+                            }
+                        });
+                }
+                if *kind == GadgetKind::Radio {
+                    ui.add_space(8.0);
+                    let mut vol = settings.radio_volume;
+                    if arctic_slider(ui, &mut vol, 0.0, 1.0, "Volume") {
+                        settings.radio_volume = vol.clamp(0.0, 1.0);
+                        changed = true;
+                    }
+                    ui.add_space(6.0);
+                    changed |= arctic_switch(ui, &mut settings.radio_show_in_nowplaying, "Show in Now Playing");
+                    changed |= arctic_switch(ui, &mut settings.radio_show_on_discord, "Show on Discord");
+                    field_label(ui, "Accent color");
+                    let cur_ra = settings.radio_accent_color.clone();
+                    egui::ComboBox::from_id_salt("w_radio_accent")
+                        .width(ui.available_width())
+                        .selected_text(RADIO_COLORS.iter().find(|(_, h)| cur_ra.eq_ignore_ascii_case(h)).map(|(l, _)| *l).unwrap_or("Ice Blue"))
+                        .show_ui(ui, |ui| {
+                            for (label, hex) in RADIO_COLORS.iter() {
+                                if ui.selectable_label(cur_ra.eq_ignore_ascii_case(hex), *label).clicked() {
+                                    settings.radio_accent_color = hex.to_string();
+                                    changed = true;
+                                }
+                            }
+                        });
+                    let mut cop = custom
+                        .get("card_opacity")
+                        .or_else(|| custom.get("CardOpacity"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1.0) as f32;
+                    if arctic_slider(ui, &mut cop, 0.15, 1.0, "Card opacity") {
+                        Self::custom_set_val(custom, "card_opacity", serde_json::json!(cop));
+                        changed = true;
+                    }
+                    field_label(ui, "Artwork");
+                    let cur_art = settings.radio_artwork_source.to_lowercase();
+                    egui::ComboBox::from_id_salt("w_radio_art")
+                        .width(ui.available_width())
+                        .selected_text(if cur_art == "itunes" { "iTunes cover" } else { "Station logo" })
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(cur_art == "favicon", "Station logo").clicked() {
+                                settings.radio_artwork_source = "favicon".to_string();
+                                changed = true;
+                            }
+                            if ui.selectable_label(cur_art == "itunes", "iTunes cover").clicked() {
+                                settings.radio_artwork_source = "itunes".to_string();
+                                changed = true;
+                            }
+                        });
+                }        changed
+    }
     fn draw_island_widget_customization(&mut self, ui: &mut Ui, key: &str) {
         const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
         ui.label(egui::RichText::new("Widget Customization").size(16.0).strong().color(ACCENT));
         ui.add_space(10.0);
         if !key.starts_with("ContainerPortal:") && key != "Portal" {
-            ui.label(
-                egui::RichText::new(format!(
-                    "No desktop \"{}\" widget to customize. Add one from the Plugins page or use its right-click settings on the island.",
-                    key
-                ))
-                .size(11.0)
-                .color(SMALL),
-            );
+            let Some(kind) = island_key_kind(key) else {
+                ui.label(
+                    egui::RichText::new(format!("No settings available for \"{}\".", key))
+                        .size(11.0)
+                        .color(SMALL),
+                );
+                return;
+            };
+            let favs = self.football.favorites.clone();
+            let mut changed = false;
+            if let Some(gi) = self.config.gadgets.iter().position(|g| g.kind == kind) {
+                changed |= Self::draw_widget_kind_settings(
+                    ui,
+                    &kind,
+                    &mut self.config.gadgets[gi].custom,
+                    &mut self.config.settings,
+                    &favs,
+                );
+            } else {
+                let key_l = island_custom_key(key);
+                let mut entry = self
+                    .config
+                    .settings
+                    .island_widget_custom
+                    .get(&key_l)
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if !entry.is_object() {
+                    entry = serde_json::json!({});
+                }
+                changed |= Self::draw_widget_kind_settings(
+                    ui,
+                    &kind,
+                    &mut entry,
+                    &mut self.config.settings,
+                    &favs,
+                );
+                self.config
+                    .settings
+                    .island_widget_custom
+                    .insert(key_l, entry);
+            }
+            if changed {
+                self.mark_dirty();
+            }
             return;
         }
         let cid = if let Some(id) = key.strip_prefix("ContainerPortal:") {
@@ -4991,7 +5651,6 @@ impl PalisadesApp {
             ui.label(egui::RichText::new("Widget Customization").size(16.0).strong().color(ACCENT));
             ui.add_space(10.0);
             let mut changed = false;
-            let mut pin_changed: Option<bool> = None;
             {
                 let g = &mut self.config.gadgets[gi];
                 section_label(ui, "Basic Settings");
@@ -5017,419 +5676,17 @@ impl PalisadesApp {
                 if arctic_switch(ui, &mut g.locked, "Lock widget (no drag)") {
                     changed = true;
                 }
-                if g.kind == GadgetKind::NowPlaying {
-                    ui.add_space(8.0);
-                    let mut pin = self.config.settings.now_playing_bar;
-                    if arctic_switch(ui, &mut pin, "Pin to taskbar") {
-                        pin_changed = Some(pin);
-                    }
-                }
-                if g.kind == GadgetKind::Clock {
-                    ui.add_space(8.0);
-                    let mut ss = g.custom.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(true);
-                    if arctic_switch(ui, &mut ss, "Show Seconds") {
-                        custom_set(g, "show_seconds", serde_json::json!(ss));
-                        changed = true;
-                    }
-                    ui.add_space(8.0);
-                    let mut is24 = g.custom.get("is_24hour").and_then(|v| v.as_bool()).unwrap_or(true);
-                    if arctic_switch(ui, &mut is24, "24-Hour Format") {
-                        custom_set(g, "is_24hour", serde_json::json!(is24));
-                        changed = true;
-                    }
-                    ui.add_space(8.0);
-                    field_label(ui, "Clock Text Color");
-                    let cur_col = {
-                        let c = custom_str(g, "text_color").to_uppercase();
-                        if c.is_empty() { "#7DD3FC".to_string() } else { c }
-                    };
-                    let col_label = match cur_col.as_str() {
-                        "#FFFFFF" => "White",
-                        "#4AF626" => "Matrix Green",
-                        "#FFB000" => "Amber Orange",
-                        "#FF3E3E" => "Cyber Red",
-                        _ => "Ice Blue",
-                    };
-                    ui.scope(|ui| {
-                        ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(0x1F, 0x27, 0x31);
-                        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x2D, 0x3A, 0x4B));
-                        ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0, ACCENT);
-                        ui.visuals_mut().widgets.hovered.bg_fill = ACCENT;
-                        ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_BG);
-                        egui::ComboBox::from_id_salt("w_clock_color")
-                            .width(ui.available_width())
-                            .selected_text(egui::RichText::new(col_label).color(ACCENT))
-                            .show_ui(ui, |ui| {
-                                for (label, hex) in [
-                                    ("Ice Blue", "#7DD3FC"),
-                                    ("White", "#FFFFFF"),
-                                    ("Matrix Green", "#4AF626"),
-                                    ("Amber Orange", "#FFB000"),
-                                    ("Cyber Red", "#FF3E3E"),
-                                ] {
-                                    if ui.selectable_label(cur_col == hex, label).clicked() {
-                                        custom_set(g, "text_color", serde_json::json!(hex));
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
-                    ui.add_space(6.0);
-                    let mut fs = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(36.0) as f32;
-                    if arctic_slider(ui, &mut fs, 16.0, 72.0, "Font Size") {
-                        custom_set(g, "font_size", serde_json::json!(fs));
-                        changed = true;
-                    }
-                }
-                if g.kind == GadgetKind::Sysmon {
-                    ui.add_space(8.0);
-                    let mut cpu = g.custom.get("show_cpu").and_then(|v| v.as_bool()).unwrap_or(true);
-                    if arctic_switch(ui, &mut cpu, "Show CPU stats") {
-                        custom_set(g, "show_cpu", serde_json::json!(cpu));
-                        changed = true;
-                    }
-                    ui.add_space(8.0);
-                    let mut mem = g.custom.get("show_mem").and_then(|v| v.as_bool()).unwrap_or(true);
-                    if arctic_switch(ui, &mut mem, "Show Memory stats") {
-                        custom_set(g, "show_mem", serde_json::json!(mem));
-                        changed = true;
-                    }
-                }
-                if g.kind == GadgetKind::PostIt {
-                    ui.add_space(6.0);
-                    let mut fs = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
-                    if arctic_slider(ui, &mut fs, 10.0, 40.0, "Font Size") {
-                        custom_set(g, "font_size", serde_json::json!(fs));
-                        changed = true;
-                    }
-                }
-                if g.kind == GadgetKind::Football {
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(6.0);
-                    section_label(ui, "Football Settings");
-                    ui.add_space(4.0);
-                    let fget_u = |g: &GadgetInstance, k: &str, d: f64| {
-                        g.custom
-                            .get(k)
-                            .or_else(|| {
-                                g.custom.as_object().and_then(|o| {
-                                    o.iter()
-                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
-                                        .map(|(_, v)| v)
-                                })
-                            })
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(d)
-                    };
-                    let fget_b = |g: &GadgetInstance, k: &str, d: bool| {
-                        g.custom
-                            .get(k)
-                            .or_else(|| {
-                                g.custom.as_object().and_then(|o| {
-                                    o.iter()
-                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
-                                        .map(|(_, v)| v)
-                                })
-                            })
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(d)
-                    };
-                    let fget_s = |g: &GadgetInstance, k: &str, d: &str| -> String {
-                        g.custom
-                            .get(k)
-                            .or_else(|| {
-                                g.custom.as_object().and_then(|o| {
-                                    o.iter()
-                                        .find(|(ok, _)| ok.eq_ignore_ascii_case(k))
-                                        .map(|(_, v)| v)
-                                })
-                            })
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(d)
-                            .to_string()
-                    };
-                    let mut refresh_m = fget_u(g, "RefreshMinutes", 10.0) as u32;
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Refresh");
-                        egui::ComboBox::from_id_salt("fb_refresh_min")
-                            .width(110.0)
-                            .selected_text(format!("{} min", refresh_m))
-                            .show_ui(ui, |ui| {
-                                for m in [1u32, 2, 3, 5, 10, 15] {
-                                    if ui.selectable_label(refresh_m == m, format!("{} min", m)).clicked() {
-                                        refresh_m = m;
-                                    }
-                                }
-                            });
-                    });
-                    if refresh_m != fget_u(g, "RefreshMinutes", 10.0) as u32 {
-                        custom_set(g, "RefreshMinutes", serde_json::json!(refresh_m));
-                        changed = true;
-                    }
-                    let mut max_m = fget_u(g, "MaxMatches", 8.0) as usize;
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Max Matches");
-                        egui::ComboBox::from_id_salt("fb_max_matches")
-                            .width(110.0)
-                            .selected_text(format!("{}", max_m))
-                            .show_ui(ui, |ui| {
-                                for m in [4usize, 6, 8, 12, 16, 24, 32, 50] {
-                                    if ui.selectable_label(max_m == m, format!("{}", m)).clicked() {
-                                        max_m = m;
-                                    }
-                                }
-                            });
-                    });
-                    if max_m != fget_u(g, "MaxMatches", 8.0) as usize {
-                        custom_set(g, "MaxMatches", serde_json::json!(max_m));
-                        changed = true;
-                    }
-                    let mut show_crests = fget_b(g, "ShowCrests", true);
-                    if arctic_switch(ui, &mut show_crests, "Show Crests") {
-                        custom_set(g, "ShowCrests", serde_json::json!(show_crests));
-                        changed = true;
-                    }
-                    let mut logo_sz = fget_u(g, "LogoSize", 0.0) as f32;
-                    if arctic_slider(ui, &mut logo_sz, 0.0, 64.0, "Logo size (0 = auto)") {
-                        custom_set(g, "LogoSize", serde_json::json!(logo_sz));
-                        changed = true;
-                    }
-                    let mut fin_h = fget_u(g, "FinishedHours", 24.0) as i64;
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Finished (hours)");
-                        egui::ComboBox::from_id_salt("fb_finished_hours")
-                            .width(110.0)
-                            .selected_text(match fin_h {
-                                0 => "Off".to_string(),
-                                72 => "3 days".to_string(),
-                                168 => "7 days".to_string(),
-                                336 => "14 days".to_string(),
-                                v => format!("{} h", v),
-                            })
-                            .show_ui(ui, |ui| {
-                                for (h, label) in [
-                                    (0i64, "Off"),
-                                    (1, "1 h"),
-                                    (2, "2 h"),
-                                    (6, "6 h"),
-                                    (12, "12 h"),
-                                    (24, "24 h"),
-                                    (48, "48 h"),
-                                    (72, "3 days"),
-                                    (168, "7 days"),
-                                    (336, "14 days"),
-                                ] {
-                                    if ui.selectable_label(fin_h == h, label).clicked() {
-                                        fin_h = h;
-                                    }
-                                }
-                            });
-                    });
-                    if fin_h != fget_u(g, "FinishedHours", 24.0) as i64 {
-                        custom_set(g, "FinishedHours", serde_json::json!(fin_h));
-                        changed = true;
-                    }
-                    let mut fin_pos = fget_s(g, "FinishedPosition", "top").to_lowercase();
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Finished Position");
-                        egui::ComboBox::from_id_salt("fb_finished_pos")
-                            .width(110.0)
-                            .selected_text(if fin_pos == "top" { "Top" } else { "Bottom" })
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(fin_pos == "top", "Top").clicked() {
-                                    fin_pos = "top".to_string();
-                                }
-                                if ui.selectable_label(fin_pos == "bottom", "Bottom").clicked() {
-                                    fin_pos = "bottom".to_string();
-                                }
-                            });
-                    });
-                    if fin_pos != fget_s(g, "FinishedPosition", "top").to_lowercase() {
-                        custom_set(g, "FinishedPosition", serde_json::json!(fin_pos));
-                        changed = true;
-                    }
-                    field_label(ui, "Finished Text Color");
-                    let mut fin_col = fget_s(g, "FinishedTextColor", "#808080");
-                    if hex_field(ui, "", &mut fin_col) {
-                        custom_set(g, "FinishedTextColor", serde_json::json!(fin_col));
-                        changed = true;
-                    }
-                    let mut show_fin_hdr = fget_b(g, "ShowFinishedHeader", true);
-                    if arctic_switch(ui, &mut show_fin_hdr, "Finished Header") {
-                        custom_set(g, "ShowFinishedHeader", serde_json::json!(show_fin_hdr));
-                        changed = true;
-                    }
-                    let mut show_fin_dates = fget_b(g, "ShowFinishedDates", true);
-                    if arctic_switch(ui, &mut show_fin_dates, "Finished Dates") {
-                        custom_set(g, "ShowFinishedDates", serde_json::json!(show_fin_dates));
-                        changed = true;
-                    }
-                    let mut card_theme = fget_s(g, "CardTheme", "classic").to_lowercase();
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Theme");
-                        egui::ComboBox::from_id_salt("fb_card_theme")
-                            .width(110.0)
-                            .selected_text(if card_theme == "dark" { "Dark" } else { "Classic" })
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(card_theme == "classic", "Classic").clicked() {
-                                    card_theme = "classic".to_string();
-                                }
-                                if ui.selectable_label(card_theme == "dark", "Dark").clicked() {
-                                    card_theme = "dark".to_string();
-                                }
-                            });
-                    });
-                    if card_theme != fget_s(g, "CardTheme", "classic").to_lowercase() {
-                        custom_set(g, "CardTheme", serde_json::json!(card_theme));
-                        changed = true;
-                    }
-                    let mut date_fmt = fget_s(g, "DateFormat", "text").to_lowercase();
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Date Format");
-                        let fmt_lbl = match date_fmt.as_str() {
-                            "numeric" => "Numeric",
-                            "daynumeric" => "Day + Numeric",
-                            _ => "Text",
-                        };
-                        egui::ComboBox::from_id_salt("fb_date_fmt")
-                            .width(110.0)
-                            .selected_text(fmt_lbl)
-                            .show_ui(ui, |ui| {
-                                for (v, l) in [("text", "Text"), ("numeric", "Numeric"), ("daynumeric", "Day + Numeric")] {
-                                    if ui.selectable_label(date_fmt == v, l).clicked() {
-                                        date_fmt = v.to_string();
-                                    }
-                                }
-                            });
-                    });
-                    if date_fmt != fget_s(g, "DateFormat", "text").to_lowercase() {
-                        custom_set(g, "DateFormat", serde_json::json!(date_fmt));
-                        changed = true;
-                    }
-                    let mut scale = fget_u(g, "CardScale", 1.0) as f32;
-                    if arctic_slider(ui, &mut scale, 0.7, 1.3, "Card Size") {
-                        custom_set(g, "CardScale", serde_json::json!(scale));
-                        changed = true;
-                    }
-                    // ----- Customisation complète : noms d'équipes, couleurs et tailles des textes -----
-                    ui.add_space(4.0);
-                    section_label(ui, "Text & Team Names");
-                    let mut team_fmt = fget_s(g, "TeamNameFormat", "full").to_lowercase();
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Team names");
-                        egui::ComboBox::from_id_salt("fb_team_fmt")
-                            .width(140.0)
-                            .selected_text(match team_fmt.as_str() {
-                                "abbr" => "3-letter code",
-                                "compact" => "First word",
-                                _ => "Full name",
-                            })
-                            .show_ui(ui, |ui| {
-                                for (v, l) in [
-                                    ("full", "Full name"),
-                                    ("compact", "First word"),
-                                    ("abbr", "3-letter code"),
-                                ] {
-                                    if ui.selectable_label(team_fmt == v, l).clicked() {
-                                        team_fmt = v.to_string();
-                                    }
-                                }
-                            });
-                    });
-                    if team_fmt != fget_s(g, "TeamNameFormat", "full").to_lowercase() {
-                        custom_set(g, "TeamNameFormat", serde_json::json!(team_fmt));
-                        changed = true;
-                    }
-                    field_label(ui, "Text colors (empty = theme default)");
-                    for (key, label) in [
-                        ("TodayColor", "Today label color"),
-                        ("TeamColor", "Team name color"),
-                        ("ScoreColor", "Score / time color"),
-                        ("DateColor", "Date color"),
-                        ("LeagueColor", "League color"),
-                        ("FinishedTextColor", "Finished (past) text color"),
-                        ("LiveColor", "Live text color"),
-                    ] {
-                        let mut col = fget_s(g, key, "");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(label).size(10.0).color(MUTED));
-                            if hex_field(ui, "", &mut col) {
-                                custom_set(g, key, serde_json::json!(col));
-                                changed = true;
-                            }
-                            if !col.is_empty() && ui.small_button("Reset").clicked() {
-                                custom_set(g, key, serde_json::json!(""));
-                                changed = true;
-                            }
-                        });
-                    }
-                    field_label(ui, "Text sizes (0 = auto)");
-                    for (key, label, max) in [
-                        ("TodayFontSize", "Today label size", 28.0f32),
-                        ("TeamFontSize", "Team name size", 26.0),
-                        ("ScoreFontSize", "Score / time size", 28.0),
-                        ("DateFontSize", "Date size", 24.0),
-                        ("LeagueFontSize", "League size", 22.0),
-                    ] {
-                        let mut v = fget_u(g, key, 0.0) as f32;
-                        if arctic_slider(ui, &mut v, 0.0, max, label) {
-                            custom_set(g, key, serde_json::json!(v));
-                            changed = true;
-                        }
-                    }
-                    ui.add_space(4.0);
-                    section_label(ui, "Spacing / Gaps (px)");
-                    for (key, label, def, max) in [
-                        ("RowGap", "Row gap (classic)", 8.0f64, 40.0f32),
-                        ("CardGap", "Card gap (dark)", 6.0, 40.0),
-                        ("LineGap", "Line gap (date to teams)", 0.0, 40.0),
-                        ("VsGap", "VS / score gap", 0.0, 40.0),
-                        ("TeamGap", "Crest to team name gap", 4.0, 24.0),
-                        ("DateGap", "Gap after date band", 4.0, 30.0),
-                    ] {
-                        let mut v = fget_u(g, key, def) as f32;
-                        if arctic_slider(ui, &mut v, -max, max, label) {
-                            custom_set(g, key, serde_json::json!(v));
-                            changed = true;
-                        }
-                    }
-                    let mut click_act = fget_s(g, "MatchClickAction", "details").to_lowercase();
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Match Click");
-                        egui::ComboBox::from_id_salt("fb_click_act")
-                            .width(110.0)
-                            .selected_text(if click_act == "google" { "Google" } else { "Details" })
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(click_act == "details", "Details").clicked() {
-                                    click_act = "details".to_string();
-                                }
-                                if ui.selectable_label(click_act == "google", "Google").clicked() {
-                                    click_act = "google".to_string();
-                                }
-                            });
-                    });
-                    if click_act != fget_s(g, "MatchClickAction", "details").to_lowercase() {
-                        custom_set(g, "MatchClickAction", serde_json::json!(click_act));
-                        changed = true;
-                    }
-                    let mut live_dc = fget_b(g, "ShowLiveOnDiscord", true);
-                    if arctic_switch(ui, &mut live_dc, "Show Live on Discord") {
-                        custom_set(g, "ShowLiveOnDiscord", serde_json::json!(live_dc));
-                        changed = true;
-                    }
-                    ui.add_space(4.0);
-                    field_label(ui, "Favorite teams (click a star in the widget to follow)");
+                {
                     let favs = self.football.favorites.clone();
-                    if favs.is_empty() {
-                        ui.label(egui::RichText::new("None").size(11.0).color(SMALL));
-                    } else {
-                        for f in favs {
-                            ui.label(egui::RichText::new(f).size(11.0).color(GUI_TEXT));
-                        }
-                    }
+                    let kind = g.kind;
+                    changed |= Self::draw_widget_kind_settings(
+                        ui,
+                        &kind,
+                        &mut g.custom,
+                        &mut self.config.settings,
+                        &favs,
+                    );
                 }
-
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(10.0);
@@ -5505,10 +5762,6 @@ impl PalisadesApp {
                         changed = true;
                     }
                 }
-            }
-            if let Some(p) = pin_changed {
-                self.config.settings.now_playing_bar = p;
-                self.mark_dirty();
             }
             if changed {
                 self.mark_dirty();
@@ -5842,6 +6095,10 @@ impl PalisadesApp {
         let media_artist = self.media.artist.clone();
         let media_pos = self.media.position_s;
         let media_dur = self.media.duration_s;
+        // Réglages du widget actif (gadget bureau du même type, sinon stockage
+        // par type de l'îlot) : mêmes options que les widgets du bureau.
+        let active_custom = self.island_widget_custom(&active_key);
+        let mut host_rect_frame: Option<Rect> = None;
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
@@ -6436,13 +6693,44 @@ impl PalisadesApp {
                             Vec2::new(pin.width(), host_h),
                         );
                         if host.height() > 10.0 {
+                            host_rect_frame = Some(host);
                             let host_draw = host.translate(Vec2::new(switch_dx, 0.0));
                             ui.scope_builder(egui::UiBuilder::new().max_rect(host_draw), |ui| {
                                 ui.set_clip_rect(host.intersect(ui.clip_rect()));
                                 ui.multiply_opacity(switch_ease);
                                 match active_key.as_str() {
-                                    "Clock" => clock::draw(ui, true, true, 42.0, fg),
-                                    "System" | "SystemMonitor" => self.sysmon.draw(ui, true, true),
+                                    "Clock" => {
+                                        let show_s = active_custom
+                                            .get("show_seconds")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(true);
+                                        let is24 = active_custom
+                                            .get("is_24hour")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(true);
+                                        let fsize = active_custom
+                                            .get("font_size")
+                                            .and_then(|v| v.as_f64())
+                                            .unwrap_or(36.0) as f32;
+                                        let tcol = active_custom
+                                            .get("text_color")
+                                            .and_then(|v| v.as_str())
+                                            .filter(|s| !s.trim().is_empty())
+                                            .map(|h| theme::parse_color(h, 1.0))
+                                            .unwrap_or_else(|| theme::parse_color("#7DD3FC", 1.0));
+                                        clock::draw(ui, show_s, is24, fsize, tcol);
+                                    }
+                                    "System" | "SystemMonitor" => {
+                                        let cpu = active_custom
+                                            .get("show_cpu")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(true);
+                                        let mem = active_custom
+                                            .get("show_mem")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(true);
+                                        self.sysmon.draw(ui, cpu, mem);
+                                    }
                                     "NowPlaying" => {
                                         let mc = self.media_cmd.clone();
                                         let thumb = self.media_tex.clone();
@@ -6486,36 +6774,150 @@ impl PalisadesApp {
                                         }
                                     }
                                     "Radio" => {
-                                        ui.label(egui::RichText::new("Radio").color(fg).strong());
-                                        ui.label(egui::RichText::new(&self.radio.now_playing).color(fg));
-                                        ui.small(&self.radio.status);
+                                        let card_opacity = active_custom
+                                            .get("card_opacity")
+                                            .or_else(|| active_custom.get("CardOpacity"))
+                                            .and_then(|v| v.as_f64())
+                                            .unwrap_or(1.0) as f32;
+                                        let opts = radio_g::RadioOptions {
+                                            accent_hex: self
+                                                .config
+                                                .settings
+                                                .radio_accent_color
+                                                .clone(),
+                                            card_opacity,
+                                        };
+                                        let cmd = self.radio_cmd.clone();
+                                        self.radio.draw(ui, &cmd, &opts);
+                                        if (self.radio.volume - self.config.settings.radio_volume).abs()
+                                            > 0.001
+                                        {
+                                            self.config.settings.radio_volume =
+                                                self.radio.volume.clamp(0.0, 1.0);
+                                            self.mark_dirty();
+                                        }
+                                        if self.radio.favorites
+                                            != self.config.settings.radio_favorites
+                                        {
+                                            self.config.settings.radio_favorites =
+                                                self.radio.favorites.clone();
+                                            self.mark_dirty();
+                                        }
                                     }
                                     "Football" => {
-                                        ui.label(egui::RichText::new("Football").color(fg).strong());
-                                        match self.football.matches.first() {
-                                            Some(m) => {
-                                                let sc = m.score_text().unwrap_or_else(|| "vs".to_string());
-                                                ui.label(
-                                                    egui::RichText::new(format!("{} {} {}", m.home, sc, m.away))
-                                                        .color(fg),
-                                                );
-                                            }
-                                            None => {
-                                                ui.label(egui::RichText::new(&self.football.status).color(muted));
-                                            }
+                                        let fb_cfg = football_g::config_from_custom(
+                                            &active_custom,
+                                            &self.config.settings.football_card_style,
+                                            self.config.settings.football_show_crests,
+                                            self.config.settings.football_refresh_minutes,
+                                        );
+                                        self.football.cfg = fb_cfg.clone();
+                                        let cmd = self.foot_cmd.clone();
+                                        self.football.draw(
+                                            ui,
+                                            &cmd,
+                                            &mut self.crest_cache,
+                                            &fb_cfg,
+                                            true,
+                                        );
+                                        if self.football.favorites
+                                            != self.config.settings.football_favorites
+                                        {
+                                            self.config.settings.football_favorites =
+                                                self.football.favorites.clone();
+                                            self.mark_dirty();
+                                        }
+                                        if self.football.favorite_leagues
+                                            != self.config.settings.football_favorite_leagues
+                                        {
+                                            self.config.settings.football_favorite_leagues =
+                                                self.football.favorite_leagues.clone();
+                                            self.mark_dirty();
                                         }
                                     }
                                     "PostIt" => {
-                                        if let Some(g) = self.config.gadgets.iter().find(|g| g.kind == GadgetKind::PostIt) {
-                                            ui.label(
-                                                egui::RichText::new(if g.title.is_empty() { "Post-it" } else { g.title.as_str() })
-                                                    .color(fg)
-                                                    .strong(),
-                                            );
-                                            let text = g.custom.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                                            ui.label(egui::RichText::new(text).color(fg));
-                                        } else {
-                                            ui.label(egui::RichText::new("No Post-it widget").color(muted));
+                                        let mut text = postit_plain_text(&active_custom);
+                                        let mut font = active_custom
+                                            .get("font_size")
+                                            .and_then(|v| v.as_f64())
+                                            .unwrap_or(16.0) as f32;
+                                        let mut sizes: Vec<f32> = active_custom
+                                            .get("char_sizes")
+                                            .and_then(|v| v.as_array())
+                                            .map(|a| {
+                                                a.iter()
+                                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                                                    .collect()
+                                            })
+                                            .unwrap_or_default();
+                                        let mut bg_c = active_custom
+                                            .get("bg_color")
+                                            .and_then(|v| v.as_str())
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or("#FFE39C")
+                                            .to_string();
+                                        let mut fg_c = active_custom
+                                            .get("text_color")
+                                            .and_then(|v| v.as_str())
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or("#000000")
+                                            .to_string();
+                                        let mut menu: Option<u8> = None;
+                                        let title = self
+                                            .config
+                                            .gadgets
+                                            .iter()
+                                            .find(|g| g.kind == GadgetKind::PostIt)
+                                            .map(|g| g.title.clone())
+                                            .unwrap_or_else(|| "Post-it".to_string());
+                                        let changed_p = postit::draw(
+                                            ui,
+                                            postit::PostItView {
+                                                title: &title,
+                                                text: &mut text,
+                                                font_size: &mut font,
+                                                char_sizes: &mut sizes,
+                                                bg_color: &mut bg_c,
+                                                text_color: &mut fg_c,
+                                                menu: &mut menu,
+                                            },
+                                        );
+                                        if changed_p {
+                                            let obj = serde_json::json!({
+                                                "text": text,
+                                                "font_size": font,
+                                                "bg_color": bg_c,
+                                                "text_color": fg_c,
+                                                "char_sizes": sizes,
+                                            });
+                                            let has_desktop = self
+                                                .config
+                                                .gadgets
+                                                .iter()
+                                                .any(|g| g.kind == GadgetKind::PostIt);
+                                            if has_desktop {
+                                                if let Some(g) = self
+                                                    .config
+                                                    .gadgets
+                                                    .iter_mut()
+                                                    .find(|g| g.kind == GadgetKind::PostIt)
+                                                {
+                                                    if !g.custom.is_object() {
+                                                        g.custom = serde_json::json!({});
+                                                    }
+                                                    if let (Some(dst), Some(src)) =
+                                                        (g.custom.as_object_mut(), obj.as_object())
+                                                    {
+                                                        for (k, v) in src {
+                                                            dst.insert(k.clone(), v.clone());
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                self.config.settings.island_widget_custom
+                                                    .insert("postit".to_string(), obj);
+                                            }
+                                            self.mark_dirty();
                                         }
                                     }
                                     "Portal" => {
@@ -6591,6 +6993,20 @@ impl PalisadesApp {
             if over_island {
                 scroll = gd as f32 / 120.0;
             }
+        }
+        // Molette sur le contenu d'un widget défilant (portail conteneur/dossier,
+        // liste Football) : elle fait défiler le widget au lieu de changer de widget.
+        let over_scroll_host = ui
+            .ctx()
+            .input(|i| i.pointer.hover_pos())
+            .and_then(|p| host_rect_frame.map(|r| (p, r)))
+            .map(|(p, r)| r.contains(p))
+            .unwrap_or(false)
+            && (active_key == "Football"
+                || active_key == "Portal"
+                || active_key.starts_with("ContainerPortal:"));
+        if over_scroll_host {
+            scroll = 0.0;
         }
         if self.island_last_switch.elapsed() >= Duration::from_millis(120) && n_widgets > 0 {
             if scroll > 0.01 {

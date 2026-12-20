@@ -374,7 +374,85 @@ mod tests {
         assert!(!cfg.containers.is_empty());
         println!("containers={} gadgets={}", cfg.containers.len(), cfg.gadgets.len());
     }
-}
+
+    #[test]
+    fn imports_legacy_island_and_type_defaults_from_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_legacy_island_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let island = dir.join("dynamic_island.json");
+        std::fs::write(
+            &island,
+            r#"{
+                "Enabled": true,
+                "ThemeName": "AMOLED",
+                "PinnedWidgets": ["Football", "Radio", "ContainerPortal:abc"],
+                "Placement": "Custom",
+                "CustomLeft": 584.0,
+                "CustomTop": 839.0,
+                "Width": 308.0,
+                "MaxWidth": 445.0,
+                "CornerRadius": 16.0,
+                "BgOpacity": 1.0,
+                "PinToTaskbar": true,
+                "SelectedIndex": 1,
+                "WidgetHeights": {"Football": 254.0, "Radio": 242.0, "ContainerPortal:abc": 243.0}
+            }"#,
+        )
+        .unwrap();
+        let defaults = dir.join("gadget_type_defaults.json");
+        let radio = serde_json::json!({
+            "Favorites": [{"Uuid": "u1", "Name": "Lofi", "Stream": "http://x", "Favicon": "", "Tags": "chill"}],
+            "Volume": 0.5,
+            "ShowInNowPlaying": true,
+            "ShowOnDiscord": false,
+            "AccentColor": "#FACC15",
+            "CardOpacity": 0.15,
+            "ArtworkSource": "itunes"
+        })
+        .to_string();
+        let football = serde_json::json!({
+            "Teams": [{"Id": "465", "Name": "France", "Kind": "team", "LeagueSlug": "fifa.world"}],
+            "Leagues": ["fifa.world"],
+            "RefreshMinutes": 15,
+            "DateFormat": "daynumeric"
+        })
+        .to_string();
+        let np = serde_json::json!({
+            "Layout": "Taskbar",
+            "ShowCover": true,
+            "AccentColor": "#FFFF71CE",
+            "DarkMode": false
+        })
+        .to_string();
+        let map = serde_json::json!({"Radio": radio, "Football": football, "NowPlaying": np});
+        std::fs::write(&defaults, map.to_string()).unwrap();
+
+        let mut cfg = AppConfig::default_config();
+        assert!(import_island_file(&mut cfg.settings, &island));
+        assert!(import_type_defaults_file(&mut cfg, &defaults));
+        assert_eq!(
+            cfg.settings.island_widgets,
+            vec!["Football", "Radio", "ContainerPortal:abc"]
+        );
+        assert_eq!(cfg.settings.island_placement, "Custom");
+        assert_eq!(cfg.settings.island_widget_heights.get("Football"), Some(&254.0));
+        assert_eq!(cfg.settings.radio_accent_color, "#FACC15");
+        assert_eq!(cfg.settings.radio_artwork_source, "itunes");
+        assert!((cfg.settings.radio_volume - 0.5).abs() < 0.001);
+        assert_eq!(cfg.settings.radio_favorites.len(), 1);
+        assert_eq!(cfg.settings.radio_favorites[0].url, "http://x");
+        assert_eq!(cfg.settings.nowplaying_layout, "Taskbar");
+        assert_eq!(cfg.settings.nowplaying_accent_color, "#FFFF71CE");
+        assert!(!cfg.settings.football_favorites.is_empty());
+        assert!(cfg.settings.football_favorites.iter().any(|t| t.contains("France")));
+        assert!(cfg.settings.island_widget_custom.contains_key("radio"));
+        assert!(cfg.settings.island_widget_custom.contains_key("football"));
+        assert!(cfg.settings.island_widget_custom.contains_key("nowplaying"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }}
 
 pub fn find_legacy_config() -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -443,4 +521,344 @@ pub fn parse_shortcuts_json(text: &str) -> Vec<Item> {
             hotkey: gs("hotkey", "HotKey"),
         })
     }).collect()
+}
+
+/// Migration unique des fichiers de l'ancien .NET :
+/// `%LOCALAPPDATA%\Palisades\dynamic_island.json` (réglages Dynamic Island,
+/// widgets épinglés dont portails de conteneurs/dossiers, hauteurs, placement)
+/// et `gadget_type_defaults.json` (réglages Radio / Football / NowPlaying
+/// mémorisés par type, utilisés par l'îlot).
+pub fn import_legacy_island_config(config: &mut AppConfig) -> bool {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    let dir = PathBuf::from(local).join("Palisades");
+    let island = dir.join("dynamic_island.json");
+    let defaults = dir.join("gadget_type_defaults.json");
+    let mut changed = false;
+    if island.exists() {
+        changed |= import_island_file(&mut config.settings, &island);
+    }
+    if defaults.exists() {
+        changed |= import_type_defaults_file(config, &defaults);
+    }
+    changed
+}
+
+fn import_island_file(settings: &mut Settings, path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    let mut changed = false;
+    let gb = |k: &str| v.get(k).and_then(|x| x.as_bool());
+    let gf = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+    let gs = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+    if let Some(b) = gb("Enabled") {
+        settings.island_enabled = b;
+        changed = true;
+    }
+    if let Some(s) = gs("ThemeName") {
+        if !s.is_empty() {
+            settings.island_theme = s;
+            changed = true;
+        }
+    }
+    if let Some(arr) = v.get("PinnedWidgets").and_then(|x| x.as_array()) {
+        let mut list: Vec<String> = Vec::new();
+        for x in arr {
+            if let Some(s) = x.as_str() {
+                let s = if s.eq_ignore_ascii_case("System") {
+                    "SystemMonitor".to_string()
+                } else {
+                    s.to_string()
+                };
+                if !s.is_empty() && !list.iter().any(|p| p.eq_ignore_ascii_case(&s)) {
+                    list.push(s);
+                }
+            }
+        }
+        if !list.is_empty() {
+            settings.island_widgets = list;
+            changed = true;
+        }
+    }
+    if let Some(b) = gb("ExpandOnHover") {
+        settings.island_expand_on_hover = b;
+        changed = true;
+    }
+    if let Some(b) = gb("ExpandUp") {
+        settings.island_expand_up = b;
+        changed = true;
+    }
+    if let Some(b) = gb("PinToTaskbar") {
+        settings.island_pin_taskbar = b;
+        changed = true;
+    }
+    if let Some(b) = gb("BarHideFullscreen") {
+        settings.island_bar_hide_fullscreen = b;
+        changed = true;
+    }
+    if let Some(s) = gs("Placement") {
+        const PLACEMENTS: [&str; 7] = [
+            "TopCenter",
+            "TopLeft",
+            "TopRight",
+            "BottomCenter",
+            "BottomLeft",
+            "BottomRight",
+            "Custom",
+        ];
+        if PLACEMENTS.iter().any(|p| p.eq_ignore_ascii_case(&s)) {
+            settings.island_placement = PLACEMENTS
+                .iter()
+                .find(|p| p.eq_ignore_ascii_case(&s))
+                .unwrap()
+                .to_string();
+            changed = true;
+        }
+    }
+    if let Some(x) = gf("CustomLeft") {
+        settings.island_custom_left = x.max(0.0);
+        changed = true;
+    }
+    if let Some(x) = gf("CustomTop") {
+        settings.island_custom_top = x.max(0.0);
+        changed = true;
+    }
+    if let Some(x) = gf("Width") {
+        if x > 0.0 {
+            settings.island_width = x;
+            changed = true;
+        }
+    }
+    if let Some(x) = gf("MaxWidth") {
+        if x > 0.0 {
+            settings.island_max_width = x;
+            changed = true;
+        }
+    }
+    if let Some(x) = gf("CornerRadius") {
+        settings.island_corner_radius = x;
+        changed = true;
+    }
+    if let Some(x) = gf("BgOpacity") {
+        settings.island_opacity = (x * 100.0).clamp(20.0, 100.0);
+        changed = true;
+    }
+    if let Some(x) = gf("BarLeft") {
+        if x.is_finite() {
+            settings.island_bar_left = Some(x);
+            changed = true;
+        }
+    }
+    if let Some(x) = gf("BarTop") {
+        if x.is_finite() {
+            settings.island_bar_top = Some(x);
+            changed = true;
+        }
+    }
+    if let Some(x) = gf("HoverOpenDelayMs") {
+        settings.island_open_delay_ms = x.max(0.0) as u64;
+        changed = true;
+    }
+    if let Some(x) = gf("HoverCloseDelayMs") {
+        settings.island_close_delay_ms = x.max(0.0) as u64;
+        changed = true;
+    }
+    if let Some(x) = gf("ExpandDurationMs") {
+        settings.island_expand_duration_ms = x.max(0.0) as u64;
+        changed = true;
+    }
+    if let Some(x) = gf("ExpandFadeMs") {
+        settings.island_fade_ms = x.max(0.0) as u64;
+        changed = true;
+    }
+    if let Some(obj) = v.get("WidgetHeights").and_then(|x| x.as_object()) {
+        let mut heights: HashMap<String, f32> = HashMap::new();
+        for (k, val) in obj {
+            if let Some(h) = val.as_f64() {
+                heights.insert(k.clone(), (h as f32).clamp(120.0, 700.0));
+            }
+        }
+        if !heights.is_empty() {
+            settings.island_widget_heights = heights;
+            changed = true;
+        }
+    }
+    if let Some(idx) = v.get("SelectedIndex").and_then(|x| x.as_i64()) {
+        let n = settings.island_widgets.len();
+        settings.island_selected_index = if n == 0 {
+            0
+        } else {
+            (idx.max(0) as usize).min(n - 1)
+        };
+        changed = true;
+    }
+    changed
+}
+
+fn import_type_defaults_file(config: &mut AppConfig, path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    let Some(map) = v.as_object() else {
+        return false;
+    };
+    let mut changed = false;
+    for (ty, raw) in map {
+        let data = match raw {
+            Value::String(s) => s.clone(),
+            Value::Null => continue,
+            other => other.to_string(),
+        };
+        let Ok(custom) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        if !custom.is_object() {
+            continue;
+        }
+        let key = ty.to_lowercase();
+        config
+            .settings
+            .island_widget_custom
+            .insert(key.clone(), custom.clone());
+        changed = true;
+        match key.as_str() {
+            "radio" => {
+                let s = &custom;
+                if let Some(arr) = s.get("Favorites").and_then(|x| x.as_array()) {
+                    let mut favs: Vec<crate::gadgets::radio::Station> = Vec::new();
+                    for f in arr {
+                        let gs = |k: &str| {
+                            f.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+                        };
+                        let name = gs("Name");
+                        let url = gs("Stream");
+                        if name.is_empty() && url.is_empty() {
+                            continue;
+                        }
+                        let uuid = gs("Uuid");
+                        if !uuid.is_empty() && favs.iter().any(|x| x.uuid == uuid) {
+                            continue;
+                        }
+                        favs.push(crate::gadgets::radio::Station {
+                            uuid,
+                            name,
+                            url,
+                            tags: gs("Tags"),
+                            favicon: gs("Favicon"),
+                            ..Default::default()
+                        });
+                    }
+                    if !favs.is_empty() {
+                        config.settings.radio_favorites = favs;
+                    }
+                }
+                if let Some(x) = s.get("Volume").and_then(|x| x.as_f64()) {
+                    if x > 0.0 {
+                        config.settings.radio_volume = (x as f32).clamp(0.0, 1.0);
+                    }
+                }
+                if let Some(b) = s.get("ShowInNowPlaying").and_then(|x| x.as_bool()) {
+                    config.settings.radio_show_in_nowplaying = b;
+                }
+                if let Some(b) = s.get("ShowOnDiscord").and_then(|x| x.as_bool()) {
+                    config.settings.radio_show_on_discord = b;
+                }
+                if let Some(c) = s.get("AccentColor").and_then(|x| x.as_str()) {
+                    if !c.trim().is_empty() {
+                        config.settings.radio_accent_color = c.to_string();
+                    }
+                }
+                if let Some(a) = s.get("ArtworkSource").and_then(|x| x.as_str()) {
+                    config.settings.radio_artwork_source = if a.eq_ignore_ascii_case("itunes") {
+                        "itunes".to_string()
+                    } else {
+                        "favicon".to_string()
+                    };
+                }
+                // Le gadget Radio du bureau lit card_opacity dans son CustomData.
+                for g in &mut config.gadgets {
+                    if g.kind == GadgetKind::Radio {
+                        if !g.custom.is_object() {
+                            g.custom = serde_json::json!({});
+                        }
+                        if let (Some(o), Some(v)) = (
+                            g.custom.as_object_mut(),
+                            s.get("CardOpacity").and_then(|x| x.as_f64()),
+                        ) {
+                            o.entry("card_opacity".to_string())
+                                .or_insert(serde_json::json!(v));
+                        }
+                    }
+                }
+            }
+            "nowplaying" => {
+                let s = &custom;
+                if let Some(l) = s.get("Layout").and_then(|x| x.as_str()) {
+                    let l = match l.to_lowercase().as_str() {
+                        "compact" => "Compact",
+                        "fluent" => "Fluent",
+                        "taskbar" => "Taskbar",
+                        "taskbarslim" => "TaskbarSlim",
+                        _ => "Classic",
+                    };
+                    config.settings.nowplaying_layout = l.to_string();
+                }
+                if let Some(b) = s.get("ShowSeekBar").and_then(|x| x.as_bool()) {
+                    config.settings.nowplaying_show_seek_bar = b;
+                }
+                if let Some(b) = s.get("ShowControls").and_then(|x| x.as_bool()) {
+                    config.settings.nowplaying_show_controls = b;
+                }
+                if let Some(b) = s.get("ShowAppLabel").and_then(|x| x.as_bool()) {
+                    config.settings.nowplaying_show_app_label = b;
+                }
+                if let Some(b) = s.get("ShowCover").and_then(|x| x.as_bool()) {
+                    config.settings.nowplaying_show_cover = b;
+                }
+                if let Some(b) = s.get("DarkMode").and_then(|x| x.as_bool()) {
+                    config.settings.nowplaying_dark_mode = b;
+                }
+                if let Some(c) = s.get("AccentColor").and_then(|x| x.as_str()) {
+                    if !c.trim().is_empty() {
+                        config.settings.nowplaying_accent_color = c.to_string();
+                    }
+                }
+                if let Some(c) = s.get("ButtonsColor").and_then(|x| x.as_str()) {
+                    if !c.trim().is_empty() {
+                        config.settings.nowplaying_buttons_color = c.to_string();
+                    }
+                }
+                if let Some(c) = s.get("TextColor").and_then(|x| x.as_str()) {
+                    if !c.trim().is_empty() {
+                        config.settings.nowplaying_text_color = c.to_string();
+                    }
+                }
+                if let Some(src) = s.get("ForcedSourceAppId").and_then(|x| x.as_str()) {
+                    if !src.trim().is_empty() {
+                        config.settings.nowplaying_pinned_source = src.to_string();
+                    }
+                }
+            }
+            "football" => {
+                let (teams, leagues) =
+                    crate::gadgets::football::teams_from_custom(&custom);
+                if config.settings.football_favorites.is_empty() && !teams.is_empty() {
+                    config.settings.football_favorites = teams;
+                }
+                if config.settings.football_favorite_leagues.is_empty() && !leagues.is_empty() {
+                    config.settings.football_favorite_leagues = leagues;
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
 }

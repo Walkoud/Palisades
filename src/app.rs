@@ -90,6 +90,10 @@ fn island_menu_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_island_menu"))}
 fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))}
+fn radio_search_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_radio_search"))}
+fn football_fav_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_football_fav"))}
 /// Durée du fondu des transitions hover (opacité, bordure, boutons du header).
 const HOVER_FADE_S: f32 = 0.18;
 /// Tick de secours (z-order, restauration Win+D, changement de résolution).
@@ -2167,13 +2171,23 @@ impl PalisadesApp {
     }
     fn new() -> Self {
         let path = AppConfig::config_path();
-        let config = if path.exists() {
+        let mut config = if path.exists() {
             AppConfig::load(&path).unwrap_or_else(|_| AppConfig::default_config())
         } else if let Some(legacy) = import_legacy::find_legacy_config() {
             import_legacy::import_file(&legacy).unwrap_or_else(|_| AppConfig::default_config())
         } else {
             AppConfig::default_config()
         };
+        // Migration unique des réglages Dynamic Island / defaults de widgets de
+        // l'ancien .NET (%LOCALAPPDATA%\Palisades\dynamic_island.json et
+        // gadget_type_defaults.json) : restaure les widgets épinglés (dont les
+        // portails de dossiers/conteneurs), les hauteurs et les réglages
+        // Radio / Football / NowPlaying.
+        if !config.settings.legacy_island_imported {
+            import_legacy::import_legacy_island_config(&mut config);
+            config.settings.legacy_island_imported = true;
+            let _ = config.save(&path);
+        }
         Self::build(config, path, true)
     }
     /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
@@ -2936,21 +2950,10 @@ impl PalisadesApp {
                 self.mark_dirty();
             }
             "fb_refresh" => {
-                let cmd = self.foot_cmd.clone();
-                self.football.refresh(&cmd);
+                self.football_refresh_now();
             }
             "fb_fav" => {
-                self.football.show_favorites = true;
-                self.football.fav_search.clear();
-                self.football.fav_focus_pending = true;
-                self.football.fav_loading = true;
-                let leagues: Vec<String> = football_g::CURATED_LEAGUES
-                    .iter()
-                    .map(|(s, _)| s.to_string())
-                    .collect();
-                let _ = self
-                    .foot_cmd
-                    .send(football_api::FootballCmd::FetchTeams { leagues });
+                self.football_open_favorites();
             }
             "delete" => {
                 self.config.gadgets.remove(gi);
@@ -3301,7 +3304,7 @@ impl PalisadesApp {
                 let bg_cur = custom
                     .get("bg_color")
                     .and_then(|x| x.as_str())
-                    .unwrap_or("#F2E394")
+                    .unwrap_or("#FFE39C")
                     .to_uppercase();
                 let fg_cur = custom
                     .get("text_color")
@@ -3356,33 +3359,28 @@ impl PalisadesApp {
         }
         v
     }
+    /// CustomData effectif d'un widget de l'îlot : celui du gadget du même type
+    /// sur le bureau s'il existe (réglages partagés comme le .NET), sinon le
+    /// stockage par type de l'îlot (Settings.island_widget_custom).
+    pub(super) fn island_widget_custom(&self, key: &str) -> serde_json::Value {
+        if let Some(kind) = island_key_kind(key) {
+            if let Some(g) = self.config.gadgets.iter().find(|g| g.kind == kind) {
+                return normalize_custom_object(&g.custom);
+            }
+        }
+        self.config
+            .settings
+            .island_widget_custom
+            .get(&island_custom_key(key))
+            .map(normalize_custom_object)
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
     /// Menu de l'Island déployée : réglages du widget actif + retrait + édition.
     fn island_widget_menu_entries(&self, key: &str) -> Vec<menu::Entry> {
         let mut v = Vec::new();
-        let (kind, custom) = match key {
-            "Clock" => (
-                Some(GadgetKind::Clock),
-                self.config
-                    .gadgets
-                    .iter()
-                    .find(|g| g.kind == GadgetKind::Clock)
-                    .map(|g| g.custom.clone())
-                    .unwrap_or(serde_json::json!({})),
-            ),
-            "System" | "SystemMonitor" | "Sysmon" => (
-                Some(GadgetKind::Sysmon),
-                self.config
-                    .gadgets
-                    .iter()
-                    .find(|g| g.kind == GadgetKind::Sysmon)
-                    .map(|g| g.custom.clone())
-                    .unwrap_or(serde_json::json!({})),
-            ),
-            "NowPlaying" => (Some(GadgetKind::NowPlaying), serde_json::json!({})),
-            "Radio" => (Some(GadgetKind::Radio), serde_json::json!({})),
-            "Football" => (Some(GadgetKind::Football), serde_json::json!({})),
-            "PostIt" => (Some(GadgetKind::PostIt), serde_json::json!({})),
-            _ => (None, serde_json::json!({})),
+        let (kind, custom) = match island_key_kind(key) {
+            Some(k) => (Some(k), self.island_widget_custom(key)),
+            None => (None, serde_json::json!({})),
         };
         if let Some(k) = kind {
             let mut extras = self.widget_settings_entries(&k, &custom);
@@ -3575,22 +3573,101 @@ impl PalisadesApp {
             self.mark_dirty();
             return;
         }
-        // Réglages widget : gadget du même type s'il existe, sinon réglages globaux.
-        let kind = match key {
-            "Clock" => Some(GadgetKind::Clock),
-            "System" | "SystemMonitor" | "Sysmon" => Some(GadgetKind::Sysmon),
-            "NowPlaying" => Some(GadgetKind::NowPlaying),
-            "Radio" => Some(GadgetKind::Radio),
-            "Football" => Some(GadgetKind::Football),
-            "PostIt" => Some(GadgetKind::PostIt),
-            _ => None,
-        };
-        if let Some(k) = kind {
+        // Réglages widget : gadget du même type s'il existe, sinon stockage
+        // par type de l'îlot (mêmes options même sans widget bureau).
+        if let Some(k) = island_key_kind(key) {
             if let Some(gi) = self.config.gadgets.iter().position(|g| g.kind == k) {
                 self.apply_widget_menu(id, gi);
             } else {
-                self.apply_np_global_menu(id);
+                self.apply_island_only_widget_menu(id, key);
             }
+        }
+    }
+    /// Rafraîchit immédiatement les scores Football (menu contextuel).
+    fn football_refresh_now(&mut self) {
+        let cmd = self.foot_cmd.clone();
+        self.football.refresh(&cmd);
+    }
+    /// Ouvre la fenêtre Favorites (Follow teams) et charge les équipes ESPN.
+    fn football_open_favorites(&mut self) {
+        self.football.show_favorites = true;
+        self.football.fav_search.clear();
+        self.football.fav_focus_pending = true;
+        self.football.fav_loading = true;
+        let leagues: Vec<String> = football_g::CURATED_LEAGUES
+            .iter()
+            .map(|(s, _)| s.to_string())
+            .collect();
+        let _ = self
+            .foot_cmd
+            .send(football_api::FootballCmd::FetchTeams { leagues });
+    }
+    /// Applique une option de widget quand il n'y a pas de gadget bureau du
+    /// même type : réglages custom dans Settings.island_widget_custom, le reste
+    /// dans les réglages globaux (même logique que apply_widget_menu).
+    fn apply_island_only_widget_menu(&mut self, id: &str, key: &str) {
+        match id {
+            "fb_refresh" => {
+                self.football_refresh_now();
+                return;
+            }
+            "fb_fav" => {
+                self.football_open_favorites();
+                return;
+            }
+            _ => {}
+        }
+        let mut handled_custom = false;
+        if id.starts_with("clock_") || id.starts_with("sys_") || id.starts_with("postit_") {
+            let entry = self
+                .config
+                .settings
+                .island_widget_custom
+                .entry(island_custom_key(key))
+                .or_insert_with(|| serde_json::json!({}));
+            if !entry.is_object() {
+                *entry = serde_json::json!({});
+            }
+            let obj = entry.as_object_mut().unwrap();
+            let toggle = |obj: &mut serde_json::Map<String, serde_json::Value>,
+                          k: &str,
+                          def: bool| {
+                let cur = obj.get(k).and_then(|v| v.as_bool()).unwrap_or(def);
+                obj.insert(k.to_string(), serde_json::json!(!cur));
+            };
+            if id == "clock_sec" {
+                toggle(obj, "show_seconds", true);
+                handled_custom = true;
+            } else if id == "clock_24" {
+                toggle(obj, "is_24hour", true);
+                handled_custom = true;
+            } else if let Some(hex) = id.strip_prefix("clock_color:") {
+                obj.insert("text_color".to_string(), serde_json::json!(hex));
+                handled_custom = true;
+            } else if let Some(sz) = id.strip_prefix("clock_size:") {
+                let v: f64 = sz.parse().unwrap_or(36.0);
+                obj.insert("font_size".to_string(), serde_json::json!(v));
+                handled_custom = true;
+            } else if id == "sys_cpu" || id == "sys_mem" {
+                let k = if id == "sys_cpu" { "show_cpu" } else { "show_mem" };
+                toggle(obj, k, true);
+                handled_custom = true;
+            } else if let Some(v) = id.strip_prefix("sys_rate:") {
+                let v: f64 = v.parse().unwrap_or(1.5);
+                obj.insert("interval".to_string(), serde_json::json!(v));
+                handled_custom = true;
+            } else if let Some(hex) = id.strip_prefix("postit_bg:") {
+                obj.insert("bg_color".to_string(), serde_json::json!(hex));
+                handled_custom = true;
+            } else if let Some(hex) = id.strip_prefix("postit_fg:") {
+                obj.insert("text_color".to_string(), serde_json::json!(hex));
+                handled_custom = true;
+            }
+        }
+        if handled_custom {
+            self.mark_dirty();
+        } else {
+            self.apply_np_global_menu(id);
         }
     }
     /// Mémorise la position courante du container sous la signature écran active.
@@ -5225,6 +5302,55 @@ impl PalisadesApp {
                     }
                 }
             }
+        }
+        // Recherche Radio (RadioSearchWindow du .NET) : viewport dédié
+        // always-on-top pour rester utilisable depuis l'îlot sans être rognée.
+        if self.radio.show_search {
+            let (vw, vh) = (372.0f32, 492.0f32);
+            let px = ((sw - vw) * 0.5).max(0.0);
+            let py = ((sh - vh) * 0.5).max(0.0);
+            let app = &mut *self;
+            let cmd = app.radio_cmd.clone();
+            let opts = radio_g::RadioOptions {
+                accent_hex: app.config.settings.radio_accent_color.clone(),
+                card_opacity: 1.0,
+            };
+            ctx.show_viewport_immediate(
+                radio_search_id(),
+                with_logo_icon(egui::ViewportBuilder::default())
+                    .with_title("Palisades Radio Search")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_inner_size([vw, vh])
+                    .with_position([px, py]),
+                move |ctx2, _class| {
+                    app.radio.draw_search_viewport(ctx2, &cmd, &opts);
+                },
+            );
+        }
+        // Follow teams Football (FootballTeamSearchWindow du .NET) : viewport dédié.
+        if self.football.show_favorites {
+            let (vw, vh) = (380.0f32, 520.0f32);
+            let px = ((sw - vw) * 0.5).max(0.0);
+            let py = ((sh - vh) * 0.5).max(0.0);
+            let app = &mut *self;
+            let cmd = app.foot_cmd.clone();
+            ctx.show_viewport_immediate(
+                football_fav_id(),
+                with_logo_icon(egui::ViewportBuilder::default())
+                    .with_title("Palisades Football Favorites")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_inner_size([vw, vh])
+                    .with_position([px, py]),
+                move |ctx2, _class| {
+                    app.football.draw_favorites_viewport(ctx2, &cmd);
+                },
+            );
         }
         prof_island_ms = prof_t_island.elapsed().as_secs_f64() * 1000.0;
         let prof_t_bar = Instant::now();
@@ -8353,6 +8479,49 @@ impl PalisadesApp {
         self.prof_prev_anim = any_anim;
     }}
 /// Texte d'un Post-it : cle "text" (Rust) sinon "XamlText" (.NET FlowDocument).
+/// Type de gadget correspondant à une clé de widget de l'îlot.
+pub(super) fn island_key_kind(key: &str) -> Option<GadgetKind> {
+    match key {
+        "Clock" => Some(GadgetKind::Clock),
+        "System" | "SystemMonitor" | "Sysmon" => Some(GadgetKind::Sysmon),
+        "NowPlaying" => Some(GadgetKind::NowPlaying),
+        "Radio" => Some(GadgetKind::Radio),
+        "Football" => Some(GadgetKind::Football),
+        "PostIt" => Some(GadgetKind::PostIt),
+        _ => None,
+    }
+}
+
+/// Canonical key for Settings.island_widget_custom (one entry per widget type,
+/// shared by the island widget and its dashboard editor even if the pinned key
+/// uses an alias like "System" or "Sysmon").
+pub(super) fn island_custom_key(key: &str) -> String {
+    match key {
+        "Clock" => "clock".to_string(),
+        "System" | "SystemMonitor" | "Sysmon" => "systemmonitor".to_string(),
+        "NowPlaying" => "nowplaying".to_string(),
+        "Radio" => "radio".to_string(),
+        "Football" => "football".to_string(),
+        "PostIt" => "postit".to_string(),
+        _ => key.to_lowercase(),
+    }
+}
+
+/// Normalise un CustomData (objet JSON, ou chaîne JSON héritée du .NET) en objet.
+pub(super) fn normalize_custom_object(v: &serde_json::Value) -> serde_json::Value {
+    if v.is_object() {
+        return v.clone();
+    }
+    if let Some(s) = v.as_str() {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(s.trim()) {
+            if parsed.is_object() {
+                return parsed;
+            }
+        }
+    }
+    serde_json::json!({})
+}
+
 fn postit_plain_text(custom: &serde_json::Value) -> String {
     if let Some(t) = custom.get("text").and_then(|v| v.as_str()) {
         return t.to_string();
@@ -10985,5 +11154,91 @@ mod tests {
             .insert("classic-idle".to_string(), Instant::now() - Duration::from_secs(4));
         let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
         assert!(!app.config.containers[0].is_expanded, "se replie après 3000 ms hors zone");
+    }
+    #[test]
+    fn island_widgets_render_real_views_and_edit_without_desktop_gadgets_headless() {
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        cfg.gadgets.clear();
+        cfg.settings.island_enabled = true;
+        cfg.settings.island_width = 420.0;
+        cfg.settings.island_max_width = 600.0;
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_island_portal_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("Demo.txt"), b"x");
+        let cid = cfg.containers[0].id.clone();
+        cfg.containers[0].folder_portal_path = dir.to_string_lossy().to_string();
+        cfg.settings.island_widgets = vec![
+            "Clock".into(),
+            "SystemMonitor".into(),
+            "NowPlaying".into(),
+            "Radio".into(),
+            "Football".into(),
+            "PostIt".into(),
+            format!("ContainerPortal:{}", cid),
+        ];
+        let mut app = PalisadesApp::for_test(cfg);
+        app.island.expanded = true;
+        app.island.pinned = true;
+        for i in 0..app.config.settings.island_widgets.len() {
+            app.island.index = i;
+            let _ = test_frame(&ctx, (420.0, 420.0), |ui| app.draw_island(ui));
+            let out = test_frame(&ctx, (420.0, 420.0), |ui| app.draw_island(ui));
+            assert!(!out.shapes.is_empty(), "widget {} doit peindre", i);
+        }
+        // Portail dossier : items lus dans le dossier (pas "No shortcuts").
+        let c = app.config.containers[0].clone();
+        let items = app.portal_items_if_any(&c).unwrap_or_default();
+        assert!(items.iter().any(|it| it.display_name().starts_with("Demo")));
+        // Options sans gadget bureau -> Settings.island_widget_custom.
+        app.apply_island_menu("clock_sec", "Clock");
+        app.apply_island_menu("clock_color:#FFFFFF", "Clock");
+        app.apply_island_menu("postit_bg:#FFCCD5", "PostIt");
+        app.apply_island_menu("sys_cpu", "SystemMonitor");
+        let clock = app
+            .config
+            .settings
+            .island_widget_custom
+            .get("clock")
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(clock.get("show_seconds").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(clock.get("text_color").and_then(|v| v.as_str()), Some("#FFFFFF"));
+        assert_eq!(
+            app.config
+                .settings
+                .island_widget_custom
+                .get("postit")
+                .and_then(|v| v.get("bg_color"))
+                .and_then(|v| v.as_str()),
+            Some("#FFCCD5")
+        );
+        assert_eq!(
+            app.config
+                .settings
+                .island_widget_custom
+                .get("systemmonitor")
+                .and_then(|v| v.get("show_cpu"))
+                .and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        // L'editeur du dashboard fonctionne aussi sans gadget bureau.
+        app.dash_page = DashPage::Dashboard;
+        for key in [
+            "Clock",
+            "SystemMonitor",
+            "NowPlaying",
+            "Radio",
+            "Football",
+            "PostIt",
+        ] {
+            app.island_selected_widget = Some(key.to_string());
+            let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            assert!(!out.shapes.is_empty(), "editeur {}", key);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
