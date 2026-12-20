@@ -1,5 +1,11 @@
 # Changelog
 
+### Radio : design entièrement revu et auto-relance du flux (2026-12-20)
+- **Design du widget** : icônes vectorielles dessinées (radio, loupe, lecture/pause, étoile, chevrons favoris, haut-parleur) à la place des emojis, carte now playing avec liseré accent et badge initiales/favicon, égaliseur animé pendant la lecture, bouton lecture en dégradé avec halo au survol, étoile favori dorée, pilule de statut colorée (vert lecture, ambre buffering/reconnexion, rouge erreur), puces favoris actives en accent avec défilement vertical, volume avec infobulle pourcentage.
+- **Fenêtre de recherche** : coins arrondis, titre « Find stations », fermeture par croix ou Échap, champ avec focus automatique et loupe, lignes de résultat avec badge/favicon, métadonnées `pays · tags · codec débit`, étoile favori vectorielle, station en cours surlignée en accent, état vide/erreur propre. Le statut de recherche est séparé du statut de lecture (une erreur de recherche ne coupe plus l'affichage « Playing »).
+- **Auto-relance** : suppression du timeout global ureq (qui coupait chaque flux après 15 s) au profit de timeouts connexion/lecture/écriture par socket. Le worker garde la station voulue et relance seul la connexion quand le flux se termine, échoue au démarrage ou gèle (aucune donnée pendant 15 s), avec backoff 1,5 s → 3 s → 5 s → 8 s → 12 s. Statut « Reconnecting… » en ambre pendant les tentatives ; pause utilisateur respectée (aucune relance en pause, reprise/relance au clic).
+- Tests : 96 verts (auto-relance sur fin de flux, gel, échec initial, pause/reprise, absence de timeout global, rendu headless widget + recherche, événements).
+
 ### Dynamic Island : vrais widgets (Radio, Football, Clock, System Monitor, Post-it), portails de dossiers, options et import des r�glages .NET (2026-12-20)
 - **Widgets de l'�lot** : Radio, Football, Clock, System Monitor et Post-it utilisent maintenant les m�mes vues et les m�mes options que les gadgets du bureau (avant : texte brut pour Radio/Football, Post-it sans mise en forme, r�glages custom ignor�s).
 - **Portails conteneurs/dossiers dans l'�lot** : un portail affiche de nouveau le contenu du dossier (lecture via le cache portail, filtres pattern/type, styles Grid/Compact/List/Details, scroll vertical) au lieu de � No shortcuts �.
