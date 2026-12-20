@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Football : logos/écussons nets (fin de la pixelisation) (2026-12-20)
+- **Cause** : les logos ESPN sont des PNG 500×500 dessinés à 12-18 px ; la minification linéaire sans mipmaps ne lisait que 4 texels et pixelisait les écussons (et le logo de ligue).
+- **Fix** : les textures distantes (`texture_from_bytes`) sont préréduites à 128 px max (filtre Triangle) puis chargées avec mipmaps linéaires (`TextureOptions::LINEAR` + `mipmap_mode: Linear`, supporté par egui_glow). Les icônes shell extraites utilisent aussi les mipmaps.
+- Test : `large_remote_image_is_downscaled_before_texture` (500×500 → 128×128) — 56 tests verts.
+
 ### Curtains latéraux : dégradé du thème appliqué au header (2026-12-20)
 - **Header (bande verticale) des curtains gauche/droite** : il utilisait un aplat `header_color` alors que le corps utilisait le dégradé du thème (`header_gradient_enabled` + `gradient_end_color`/`gradient_angle`). La bande verticale dessine maintenant le même dégradé que le reste du thème.
 - Test : `side_curtain_header_uses_theme_gradient_headless` (LeftToRight et RightToLeft) — 55 tests verts.

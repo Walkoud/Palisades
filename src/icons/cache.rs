@@ -40,7 +40,7 @@ impl IconCache {
         let tex = ctx.load_texture(
             format!("icon-{}", sanitize(source_path)),
             color,
-            egui::TextureOptions::default(),
+            egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)),
         );
         let sized = egui::load::SizedTexture::from_handle(&tex);
         if self.map.len() > 512 {
@@ -55,10 +55,22 @@ pub fn texture_from_bytes(ctx: &egui::Context, key: &str, bytes: &[u8], cache: &
     if let Some(t) = cache.get(key) {
         return Some(t.clone());
     }
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let mut img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    // Les logos ESPN font 500x500 et sont dessinés à 12-24 px : sans
+    // préréduction ni mipmaps, la minification linéaire échantillonne 4 texels
+    // et donne des armoiries pixelisées. On plafonne à 128 px puis on active
+    // les mipmaps (egui_glow les génère).
+    let max_dim = img.width().max(img.height());
+    if max_dim > 128 {
+        let scale = 128.0 / max_dim as f32;
+        let nw = ((img.width() as f32 * scale).round() as u32).max(1);
+        let nh = ((img.height() as f32 * scale).round() as u32).max(1);
+        img = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
+    }
     let (w, h) = (img.width() as usize, img.height() as usize);
     let color = egui::ColorImage::from_rgba_unmultiplied([w, h], img.as_raw());
-    let tex = ctx.load_texture(format!("bytes-{}", sanitize(key)), color, egui::TextureOptions::default());
+    let opts = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+    let tex = ctx.load_texture(format!("bytes-{}", sanitize(key)), color, opts);
     if cache.len() > 256 {
         cache.clear();
     }
@@ -68,4 +80,26 @@ pub fn texture_from_bytes(ctx: &egui::Context, key: &str, bytes: &[u8], cache: &
 
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_remote_image_is_downscaled_before_texture() {
+        let ctx = egui::Context::default();
+        let img = image::RgbaImage::from_pixel(500, 500, image::Rgba([200, 30, 40, 255]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let mut cache = HashMap::new();
+        let tex = texture_from_bytes(&ctx, "crest-test", &bytes, &mut cache).unwrap();
+        let [w, h] = tex.resolution();
+        assert_eq!((w, h), (128, 128), "logo 500px réduit à 128px");
+    }
 }
