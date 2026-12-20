@@ -448,6 +448,7 @@ mod tests {
         assert_eq!(cfg.settings.nowplaying_accent_color, "#FFFF71CE");
         assert!(!cfg.settings.football_favorites.is_empty());
         assert!(cfg.settings.football_favorites.iter().any(|t| t.contains("France")));
+        assert_eq!(cfg.settings.football_favorite_leagues, vec!["fifa.world"]);
         assert!(cfg.settings.island_widget_custom.contains_key("radio"));
         assert!(cfg.settings.island_widget_custom.contains_key("football"));
         assert!(cfg.settings.island_widget_custom.contains_key("nowplaying"));
@@ -848,13 +849,28 @@ fn import_type_defaults_file(config: &mut AppConfig, path: &Path) -> bool {
                 }
             }
             "football" => {
-                let (teams, leagues) =
+                let (teams, _) =
                     crate::gadgets::football::teams_from_custom(&custom);
-                if config.settings.football_favorites.is_empty() && !teams.is_empty() {
+                if !teams.is_empty() {
                     config.settings.football_favorites = teams;
                 }
-                if config.settings.football_favorite_leagues.is_empty() && !leagues.is_empty() {
-                    config.settings.football_favorite_leagues = leagues;
+                if let Some(arr) = custom
+                    .get("Leagues")
+                    .or_else(|| custom.get("leagues"))
+                    .and_then(|x| x.as_array())
+                {
+                    let mut leagues: Vec<String> = Vec::new();
+                    for x in arr {
+                        if let Some(s) = x.as_str() {
+                            let s = s.trim().to_lowercase();
+                            if !s.is_empty() && !leagues.contains(&s) {
+                                leagues.push(s);
+                            }
+                        }
+                    }
+                    if !leagues.is_empty() {
+                        config.settings.football_favorite_leagues = leagues;
+                    }
                 }
             }
             _ => {}
