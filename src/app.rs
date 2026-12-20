@@ -144,6 +144,10 @@ struct PalisadesApp {
     dirty: bool,
     icons: IconCache,
     dashboard_open: bool,
+    /// Compteur de frames pour ramener la fenêtre dashboard au premier plan
+    /// (Edit Properties depuis l'overlay / menus) : ViewportCommand::Focus +
+    /// fallback Win32 tant que la fenêtre vient d'être créée.
+    dashboard_focus: u8,
     started: bool,
     overlay_styled: bool,
     /// Signature écran courante ("WxH+L+T"), clé des profils resolution_positions.
@@ -672,6 +676,7 @@ impl PalisadesApp {
                 self.selected_gadget = None;
                 self.dash_page = DashPage::Containers;
                 self.dashboard_open = true;
+                self.dashboard_focus = 3;
             }
             ContainerMenuAction::Duplicate => {
                 let mut dup = self.config.containers[idx].clone();
@@ -1232,6 +1237,7 @@ impl PalisadesApp {
             dirty: false,
             icons: IconCache::default(),
             dashboard_open: !autostart,
+            dashboard_focus: 0,
             started: false,
             overlay_styled: false,
             screen_sig: dwm::screen_signature(),
@@ -1708,6 +1714,7 @@ impl PalisadesApp {
                 self.svg_edit_index = im.orig;
                 self.dash_page = DashPage::Containers;
                 self.dashboard_open = true;
+                self.dashboard_focus = 3;
             }
             _ => {}
         }
@@ -1737,6 +1744,7 @@ impl PalisadesApp {
                 self.selected_container = None;
                 self.dash_page = DashPage::Dashboard;
                 self.dashboard_open = true;
+                self.dashboard_focus = 3;
             }
             "header" => {
                 let g = &mut self.config.gadgets[gi];
@@ -1851,6 +1859,7 @@ impl PalisadesApp {
                 self.selected_container = None;
                 self.dash_page = DashPage::Dashboard;
                 self.dashboard_open = true;
+                self.dashboard_focus = 3;
             }
             _ => {
                 if let Some(l) = id.strip_prefix("np_layout:") {
@@ -2223,11 +2232,13 @@ impl PalisadesApp {
         if id == "island_edit" {
             self.dash_page = DashPage::Island;
             self.dashboard_open = true;
+                self.dashboard_focus = 3;
             return;
         }
         if id == "island_props" {
             self.dash_page = DashPage::Island;
             self.dashboard_open = true;
+                self.dashboard_focus = 3;
             return;
         }
         if id == "island_pin" {
@@ -3130,6 +3141,7 @@ impl PalisadesApp {
                     c.y = 20.0;
                     self.config.containers.push(c);
                     self.dashboard_open = true;
+                self.dashboard_focus = 3;
                     self.mark_dirty();
                 }
                 tray::TrayAction::ToggleContainers => {
@@ -3512,6 +3524,17 @@ impl PalisadesApp {
                     clipboard_bridge_end(ctx2);
                 },
             );
+        }
+        if self.dashboard_focus > 0 {
+            if self.dashboard_open {
+                ctx.send_viewport_cmd_to(dashboard_id(), egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd_to(dashboard_id(), egui::ViewportCommand::Focus);
+                dwm::focus_window("Palisades Dashboard");
+                self.dashboard_focus = self.dashboard_focus.saturating_sub(1);
+                ctx.request_repaint();
+            } else {
+                self.dashboard_focus = 0;
+            }
         }
         prof_dash_ms = prof_t_dash.elapsed().as_secs_f64() * 1000.0;
         let prof_t_island = Instant::now();
@@ -5246,6 +5269,7 @@ impl PalisadesApp {
                             self.selected_gadget = None;
                             self.dash_page = DashPage::Containers;
                             self.dashboard_open = true;
+                self.dashboard_focus = 3;
                         }
                         HamburgerAction::SetFilter(v) => { self.config.containers[idx].filter_type = v; }
                         HamburgerAction::ToggleCounter => { self.config.containers[idx].show_counter = !self.config.containers[idx].show_counter; }
@@ -5270,6 +5294,7 @@ impl PalisadesApp {
                             self.selected_gadget = None;
                             self.dash_page = DashPage::Containers;
                             self.dashboard_open = true;
+                self.dashboard_focus = 3;
                         }
                         HamburgerAction::SetAsDefault => {
                             self.config.defaults = self.config.containers[idx].clone();
@@ -6351,7 +6376,10 @@ impl PalisadesApp {
             self.menu_rect = Some(mrect);
             if let Some(id) = clicked {
                 match id.as_str() {
-                    "palisades" => self.dashboard_open = true,
+                    "palisades" => {
+                        self.dashboard_open = true;
+                        self.dashboard_focus = 3;
+                    }
                     "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
                     "new:txt" => self.create_desktop_new("txt", mpos, sw, sh),
                     "new:zip" => self.create_desktop_new("zip", mpos, sw, sh),

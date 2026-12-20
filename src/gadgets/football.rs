@@ -1277,8 +1277,9 @@ fn draw_classic_row(
     today: &str,
     live_c: Color32,
 ) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0), Sense::hover());
-    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0));
+    let s = cfg.card_scale.clamp(0.5, 1.5);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0 * s), Sense::hover());
+    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0 * s));
     let p = ui.painter().clone();
     let text_c = Color32::from_rgb(0xF0, 0xF0, 0xF0);
     let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
@@ -1295,7 +1296,7 @@ fn draw_classic_row(
     } else {
         None
     };
-    let top_y = row.top() + 7.0;
+    let top_y = row.top() + 7.0 * s;
     // Statut (gauche).
     if m.is_live() {
         let clock = if m.clock.is_empty() { "LIVE" } else { &m.clock };
@@ -1303,7 +1304,7 @@ fn draw_classic_row(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             format!("● {}", clock),
-            FontId::new(10.0, egui::FontFamily::Name("semibold".into())),
+            FontId::new(10.0 * s, egui::FontFamily::Name("semibold".into())),
             live,
         );
     } else if m.is_finished() {
@@ -1320,7 +1321,7 @@ fn draw_classic_row(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(10.0),
+            FontId::proportional(10.0 * s),
             fin_brush.unwrap_or(faint),
         );
     } else {
@@ -1353,7 +1354,7 @@ fn draw_classic_row(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             when,
-            FontId::proportional(10.0),
+            FontId::proportional(10.0 * s),
             dim,
         );
     }
@@ -1365,15 +1366,15 @@ fn draw_classic_row(
         m.league.as_str()
     };
     let star_txt = if league_fav { "★ " } else { "☆ " };
-    let star_f = FontId::proportional(9.0);
-    let name_f = FontId::proportional(9.0);
+    let star_f = FontId::proportional(9.0 * s);
+    let name_f = FontId::proportional(9.0 * s);
     let sw = font_w(ui, star_txt, star_f.clone());
     let nw = font_w(ui, lname, name_f.clone());
     let has_llogo = !m.league_logo.is_empty() && !m.league_logo_bytes.is_empty();
-    let lig_w = sw + if has_llogo { 15.0 } else { 0.0 } + nw;
+    let lig_w = sw + if has_llogo { 15.0 * s } else { 0.0 } + nw;
     let lig_rect = Rect::from_min_size(
-        Pos2::new(row.right() - lig_w, row.top() + 1.0),
-        Vec2::new(lig_w, 16.0),
+        Pos2::new(row.right() - lig_w, row.top() + 1.0 * s),
+        Vec2::new(lig_w, 16.0 * s),
     );
     let r_lig = ui.interact(
         lig_rect,
@@ -1393,12 +1394,12 @@ fn draw_classic_row(
         if let Some(t) = crest_tex(ui.ctx(), crest_cache, &m.league_logo, &m.league_logo_bytes) {
             p.image(
                 t.id(),
-                Rect::from_center_size(Pos2::new(lx + 6.0, lig_rect.center().y), Vec2::splat(12.0)),
+                Rect::from_center_size(Pos2::new(lx + 6.0 * s, lig_rect.center().y), Vec2::splat(12.0 * s)),
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 Color32::WHITE,
             );
         }
-        lx += 15.0;
+        lx += 15.0 * s;
     }
     p.text(
         Pos2::new(lx, lig_rect.center().y),
@@ -1420,12 +1421,12 @@ fn draw_classic_row(
     } else {
         "vs".to_string()
     };
-    let score_font = FontId::new(13.0, egui::FontFamily::Name("semibold".into()));
+    let score_font = FontId::new(13.0 * s, egui::FontFamily::Name("semibold".into()));
     let score_w = font_w(ui, &score_txt, score_font.clone());
-    let mid_y = row.top() + 30.0;
+    let mid_y = row.top() + 30.0 * s;
     let score_rect = Rect::from_center_size(
         Pos2::new(row.center().x, mid_y),
-        Vec2::new(score_w + 16.0, 22.0),
+        Vec2::new(score_w + 16.0 * s, 22.0 * s),
     );
     let r_score = ui.interact(
         score_rect,
@@ -1453,7 +1454,7 @@ fn draw_classic_row(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let mid_gap = score_w * 0.5 + 16.0;
+    let mid_gap = score_w * 0.5 + 16.0 * s;
     let home_fav = is_fav(favorites, &m.home, &m.home_id);
     let away_fav = is_fav(favorites, &m.away, &m.away_id);
     // On ne peut pas emprunter `crest_cache` dans deux closures simultanément :
@@ -1470,30 +1471,30 @@ fn draw_classic_row(
                       id_key: &str| {
         let name = if team_name.is_empty() { "?" } else { team_name };
         let name_short = trunc(name, 16);
-        let name_f = FontId::proportional(12.0);
+        let name_f = FontId::proportional(12.0 * s);
         let star_txt = if fav { "★ " } else { "☆ " };
-        let star_f = FontId::proportional(11.0);
+        let star_f = FontId::proportional(11.0 * s);
         let sw = font_w(ui, star_txt, star_f.clone());
         let nw = font_w(ui, &name_short, name_f.clone());
         let crest_w = 8.0 + 14.0 + 4.0; // glyphe étoile ~ sw incluse dans sw
         let _ = crest_w;
-        let total = sw + 18.0 + 4.0 + nw;
+        let total = sw + 18.0 * s + 4.0 * s + nw;
         let (start_x, cream_x) = if align_right {
             ((row.center().x - mid_gap - total).max(row.left()),
-             row.center().x - mid_gap - nw - 4.0 - 9.0)
+             row.center().x - mid_gap - nw - 4.0 * s - 9.0 * s)
         } else {
-            (row.center().x + mid_gap, row.center().x + mid_gap + sw + 9.0)
+            (row.center().x + mid_gap, row.center().x + mid_gap + sw + 9.0 * s)
         };
         let block_rect = Rect::from_min_size(
-            Pos2::new(start_x, mid_y - 11.0),
-            Vec2::new(total.max(10.0), 22.0),
+            Pos2::new(start_x, mid_y - 11.0 * s),
+            Vec2::new(total.max(10.0), 22.0 * s),
         );
         let r_block = ui.interact(
             block_rect,
             ui.id().with(("fb_team", id_key, &m.id)),
             Sense::click(),
         );
-        let star_rect = Rect::from_min_size(block_rect.min, Vec2::new(sw.max(10.0), 22.0));
+        let star_rect = Rect::from_min_size(block_rect.min, Vec2::new(sw.max(10.0), 22.0 * s));
         let p = ui.painter();
         let name_col = fin_brush.unwrap_or(text_c);
         if align_right {
@@ -1507,7 +1508,7 @@ fn draw_classic_row(
             draw_crest(
                 ui,
                 crest_cache,
-                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::new(18.0, 18.0)),
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(18.0 * s)),
                 logo,
                 bytes,
                 abbr,
@@ -1531,14 +1532,14 @@ fn draw_classic_row(
             draw_crest(
                 ui,
                 crest_cache,
-                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::new(18.0, 18.0)),
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(18.0 * s)),
                 logo,
                 bytes,
                 abbr,
                 cfg.show_crests,
             );
             p.text(
-                Pos2::new(start_x + sw + 18.0 + 4.0, mid_y),
+                Pos2::new(start_x + sw + 18.0 * s + 4.0 * s, mid_y),
                 Align2::LEFT_CENTER,
                 &name_short,
                 name_f,

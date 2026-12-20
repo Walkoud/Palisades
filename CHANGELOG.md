@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Edit Properties ramène le dashboard au premier plan + Card Size actif en thème classic (2026-12-20)
+- **Edit Properties** (menus overlay, widgets, island, containers) : le dashboard est restauré s'il est minimisé et passé au premier plan (`ViewportCommand::Focus` + fallback Win32 `focus_window`, 3 frames).
+- **Football Card Size** : le curseur n'agissait que sur les cartes sombres (`dark`) ; les lignes `classic` appliquent maintenant `CardScale` (hauteur, polices, écussons, score, espacements). Affichage du curseur à 2 décimales quand la plage est petite.
+- Tests : 56 verts.
+
 ### Football : logos/écussons nets (fin de la pixelisation) (2026-12-20)
 - **Cause** : les logos ESPN sont des PNG 500×500 dessinés à 12-18 px ; la minification linéaire sans mipmaps ne lisait que 4 texels et pixelisait les écussons (et le logo de ligue).
 - **Fix** : les textures distantes (`texture_from_bytes`) sont préréduites à 128 px max (filtre Triangle) puis chargées avec mipmaps linéaires (`TextureOptions::LINEAR` + `mipmap_mode: Linear`, supporté par egui_glow). Les icônes shell extraites utilisent aussi les mipmaps.

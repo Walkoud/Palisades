@@ -360,7 +360,8 @@ fn arctic_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, label: &str) 
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(label).size(10.0).color(MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format!("{:.0}", *value)).size(10.0).color(MUTED));
+            let decimals = if max - min <= 2.0 { 2 } else { 0 };
+            ui.label(egui::RichText::new(format!("{:.*}", decimals, *value)).size(10.0).color(MUTED));
         });
     });
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click_and_drag());

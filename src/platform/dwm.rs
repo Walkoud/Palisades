@@ -290,6 +290,39 @@ pub fn focus_keyboard() {
     }
 }
 
+/// Ramène une fenêtre au premier plan et lui donne le focus clavier (dashboard
+/// ouvert depuis « Edit Properties » sur l'overlay/menus). Restaure si minimisée.
+pub fn focus_window(title: &str) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
+    };
+    let Some(hwnd) = find_by_title(title) else {
+        return;
+    };
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        let fg = GetForegroundWindow();
+        let our_thread = GetCurrentThreadId();
+        let fg_thread = if fg.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        let attached = fg_thread != 0
+            && fg_thread != our_thread
+            && AttachThreadInput(our_thread, fg_thread, true).as_bool();
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(our_thread, fg_thread, false);
+        }
+    }
+}
+
 pub fn foreground_is_ours() -> bool {
     unsafe {
         let h = GetForegroundWindow();
