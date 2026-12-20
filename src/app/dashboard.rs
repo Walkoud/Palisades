@@ -1215,6 +1215,37 @@ impl PalisadesApp {
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
             .show(ui, |ui| {
+                // Sélecteur de conteneur toujours visible en haut de la page
+                // Containers (la carte « Container Properties » défile hors écran).
+                if self.dash_page == DashPage::Containers {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Editing container").size(11.0).color(MUTED));
+                        let cur_name = self
+                            .selected_container
+                            .and_then(|i| self.config.containers.get(i))
+                            .map(|c| c.name.clone())
+                            .unwrap_or_else(|| "(none)".to_string());
+                        let mut pick: Option<usize> = None;
+                        egui::ComboBox::from_id_salt("dash_sticky_container")
+                            .width(200.0)
+                            .selected_text(cur_name)
+                            .show_ui(ui, |ui| {
+                                for i in 0..self.config.containers.len() {
+                                    let nm = self.config.containers[i].name.clone();
+                                    if ui
+                                        .selectable_label(self.selected_container == Some(i), nm)
+                                        .clicked()
+                                    {
+                                        pick = Some(i);
+                                    }
+                                }
+                            });
+                        if let Some(i) = pick {
+                            self.selected_container = Some(i);
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
                 // Recherche de la page courante : en haut de la page (filtre les
                 // cartes/sections sans rapport avec la requête). Mode Strict =
                 // tous les mots doivent correspondre ; Prev/Next navigue entre

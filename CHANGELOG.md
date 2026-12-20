@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Correctifs : sélecteur de conteneur toujours visible en haut de la page Containers (2026-12-20)
+- **Dashboard > Containers** : combo **Editing container** collé en haut de la page (au-dessus de la recherche), toujours visible quand on fait défiler les cartes. On voit immédiatement quel conteneur est modifié et on peut passer à « Médias » sans remonter dans « Container Properties ».
+- Tests : 85 verts.
+
 ### Correctifs : délai idle close exact et conteneur ciblé visible dans le dashboard (2026-12-20)
 - **Dashboard > Containers** : les cartes « Behavior » et « Android Folder Settings » affichent maintenant **Container: \<nom\>** pour voir quel conteneur est en cours d'édition, et un champ **Exact delay** permet de saisir précisément la valeur en ms (ex. 3000) au lieu du slider approximatif.
 - **Idle close** : vérifié par test headless qu'un conteneur classique avec 3000 ms reste ouvert après la sortie de la souris puis se replie une fois les 3000 ms écoulées (0 = immédiat).

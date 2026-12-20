@@ -197,3 +197,10 @@ Décision : les cartes Behavior (conteneurs classiques) et Android Folder Settin
 Raison : l'utilisateur a réglé 3000 ms sur un autre conteneur que « Médias » (le dashboard gardait la sélection précédente hors écran) et le slider ne permettait pas une valeur exacte.
 
 Conséquence : un test headless vérifie qu'avec 3000 ms le conteneur reste ouvert après la sortie puis se replie après l'écoulement du délai.
+## ADR-031 - Sélecteur de conteneur fixe en haut de la page Containers (2026-12-20, accepté ; précise ADR-030)
+
+Décision : sur la page Containers du dashboard, un ComboBox « Editing container » est placé au-dessus de la barre de recherche, hors de la zone de défilement, et liste tous les conteneurs. Il reflète et modifie selected_container en permanence, y compris quand les cartes Behavior / Android Folder Settings sont visibles.
+
+Raison : l'utilisateur réglait le délai sur un Android Folder (« Salut cv tu vas bien », carte « Auto-close panel when idle ») en croyant modifier le conteneur classique « Médias » (resté à 0 ms), car le sélecteur d'origine était en haut de la carte Container Properties et sortait de l'écran au défilement.
+
+Conséquence : aucune nouvelle dépendance ; les cartes Behavior et Android Folder Settings gardent aussi « Container: <nom> » et le champ Exact delay.
