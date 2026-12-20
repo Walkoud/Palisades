@@ -128,6 +128,11 @@ pub struct Settings {
     pub ui_glass_magnify: f32,
     #[serde(default = "d_island_blur")]
     pub ui_blur_strength: f32,
+    /// Migration unique : la première build verre avait enregistré ui_material
+    /// = Liquid Glass par défaut. On remet Solid une seule fois pour retrouver
+    /// l'apparence d'origine ; ensuite le choix de l'utilisateur est respecté.
+    #[serde(default)]
+    pub ui_glass_migrated: bool,
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
@@ -321,6 +326,7 @@ impl Default for Settings {
             ui_glass_refraction: d_island_glass_refr(),
             ui_glass_magnify: d_island_glass_mag(),
             ui_blur_strength: d_island_blur(),
+            ui_glass_migrated: false,
             nowplaying_layout: d_np_layout(),
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),

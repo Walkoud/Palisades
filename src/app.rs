@@ -2272,6 +2272,14 @@ impl PalisadesApp {
             clamp_f32(&mut s.ui_glass_refraction, 0.05, 1.0, &mut android_fixed);
             clamp_f32(&mut s.ui_glass_magnify, 1.0, 1.5, &mut android_fixed);
             clamp_f32(&mut s.ui_blur_strength, 4.0, 36.0, &mut android_fixed);
+            if !s.ui_glass_migrated {
+                if s.ui_material != "Solid" {
+                    s.ui_material = "Solid".to_string();
+                    android_fixed = true;
+                }
+                s.ui_glass_migrated = true;
+                android_fixed = true;
+            }
             let b = s.island_spring_bounce.min(40);
             if b != s.island_spring_bounce {
                 s.island_spring_bounce = b;
@@ -9103,9 +9111,18 @@ mod tests {
             crate::core::config::Settings::default().ui_material,
             "Solid"
         );
+        // Migration : une config enregistrée avec Liquid Glass par la build
+        // précédente revient une fois à Solid.
+        let mut legacy = rich_config();
+        legacy.settings.ui_glass_migrated = false;
+        legacy.settings.ui_material = "Liquid Glass".into();
+        let migrated = PalisadesApp::for_test(legacy);
+        assert_eq!(migrated.config.settings.ui_material, "Solid");
+        assert!(migrated.config.settings.ui_glass_migrated);
         // Matériau global + override conteneur + rendu headless.
         let ctx = test_ctx();
         let mut cfg = rich_config();
+        cfg.settings.ui_glass_migrated = true;
         cfg.settings.ui_material = "Liquid Glass".into();
         cfg.settings.ui_glass_bg_opacity = 0.25;
         cfg.settings.ui_glass_specular = 0.9;

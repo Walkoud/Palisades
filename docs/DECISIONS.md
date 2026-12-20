@@ -242,3 +242,11 @@ Décision : le matériau global ui_material par défaut est Solid ; l'îlot gard
 Raison : l'utilisateur voulait seulement que les options soient ajoutées, pas que le thème verre soit appliqué partout par défaut.
 
 Conséquence : apparence d'origine conservée tant que l'utilisateur ne choisit rien, test vérifiant le défaut Solid, 89 tests verts.
+
+## ADR-037 - Migration unique retour à Solid (2026-12-20, accepté ; précise ADR-036)
+
+Décision : ajouter Settings.ui_glass_migrated (défaut false). Au chargement, si le flag est false, ui_material est remis à Solid puis le flag passe à true et la config est marquée modifiée. La build précédente avait enregistré ui_material = Liquid Glass par défaut, ce qui laissait le verre actif sur conteneurs, Android Folder, gadgets, dashboard et menus même après changement du défaut. Une fois le flag à true, le choix explicite de l'utilisateur (Solid/Acrylic/Liquid Glass) est conservé.
+
+Raison : l'utilisateur voyait encore le verre partout et voulait retrouver l'apparence d'avant ; l'îlot conserve son matériau verre demandé séparément.
+
+Conséquence : test de migration ajouté, 89 tests verts.

@@ -3,6 +3,7 @@
 ## Non publié
 
 ### Verre et thèmes : options ajoutées, rien d'appliqué d'office (2026-12-20)
+- Migration unique : une config enregistrée avec `ui_material = Liquid Glass` par la build précédente revient à **Solid** (apparence d'origine sur conteneurs, Android Folder, gadgets, dashboard, menus et barres). L'îlot garde son verre.
 - Le matériau global par défaut reste **Solid** : conteneurs, Android Folder, gadgets, dashboard, menus et barres gardent leur apparence d'origine tant que l'utilisateur ne choisit pas Acrylic ou Liquid Glass.
 - Les thèmes verre (Liquid Glass, Acrylic, Aurora Glass, Neon Glass, Frosted Blur) ne changent plus le matériau automatiquement : ils s'appliquent comme les autres thèmes (couleurs seulement), le matériau se choisit à part dans Global Theme ou par conteneur / Android Folder.
 - Le style Blur du backdrop Android n'impose plus le verre.
