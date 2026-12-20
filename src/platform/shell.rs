@@ -1,5 +1,9 @@
-﻿use windows::core::PCWSTR;
+﻿use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
@@ -7,9 +11,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_HDROP, CF_TEXT, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
-    DragQueryFileW, ShellExecuteW, DROPFILES, SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT, FO_COPY, FO_DELETE,
-    FO_MOVE, HDROP,
+    DragQueryFileW, IShellLinkW, ShellExecuteW, ShellLink, DROPFILES, SHFileOperationW,
+    SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
+    FOF_SILENT, FO_COPY, FO_DELETE, FO_MOVE, HDROP,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -100,6 +104,126 @@ pub fn create_new_item(dir: &str, kind: &str) -> Option<String> {
         return None;
     }
     None
+}
+
+/// Crée (ou copie) un raccourci sur le bureau pour un item déplacé hors d'un
+/// conteneur : copie un `.lnk`/`.url` existant, écrit un `.url` pour les URLs,
+/// sinon crée un `.lnk` via IShellLinkW. Retourne le chemin créé.
+pub fn create_shortcut_on_desktop(
+    desktop_dir: &std::path::Path,
+    name: &str,
+    target: &str,
+    args: &str,
+    workdir: &str,
+    icon_path: &str,
+    is_url: bool,
+    source: &str,
+) -> Option<String> {
+    if !desktop_dir.is_dir() {
+        let _ = std::fs::create_dir_all(desktop_dir);
+    }
+    let sanitize = |s: &str| -> String {
+        let out: String = s
+            .chars()
+            .map(|c| {
+                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                    || (c as u32) < 32
+                {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let out = out.trim().trim_end_matches('.').to_string();
+        if out.is_empty() {
+            "Shortcut".to_string()
+        } else {
+            out
+        }
+    };
+    let stem = sanitize(name);
+    let unique = |ext: &str| -> std::path::PathBuf {
+        for n in 0..1000u32 {
+            let file = if n == 0 {
+                format!("{}{}", stem, ext)
+            } else {
+                format!("{} ({}){}", stem, n + 1, ext)
+            };
+            let p = desktop_dir.join(&file);
+            if !p.exists() {
+                return p;
+            }
+        }
+        desktop_dir.join(format!("{}{}", stem, ext))
+    };
+    let src_path = std::path::Path::new(source);
+    if !source.is_empty() && src_path.is_file() {
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if ext == "lnk" || ext == "url" {
+            let dest = unique(&format!(".{}", ext));
+            if std::fs::copy(src_path, &dest).is_ok() {
+                return Some(dest.to_string_lossy().to_string());
+            }
+        }
+    }
+    if is_url
+        && (target.starts_with("http://")
+            || target.starts_with("https://")
+            || target.starts_with("www."))
+    {
+        let dest = unique(".url");
+        let body = format!("[InternetShortcut]\r\nURL={}\r\n", target);
+        if std::fs::write(&dest, body).is_ok() {
+            return Some(dest.to_string_lossy().to_string());
+        }
+    }
+    if target.is_empty() {
+        return None;
+    }
+    let dest = unique(".lnk");
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = init.is_ok();
+        let res = (|| -> windows::core::Result<()> {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let wt = wide(target);
+            link.SetPath(PCWSTR(wt.as_ptr()))?;
+            if !args.is_empty() {
+                let wa = wide(args);
+                let _ = link.SetArguments(PCWSTR(wa.as_ptr()));
+            }
+            let wd = if !workdir.is_empty() {
+                workdir.to_string()
+            } else {
+                std::path::Path::new(target)
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            };
+            if !wd.is_empty() {
+                let ww = wide(&wd);
+                let _ = link.SetWorkingDirectory(PCWSTR(ww.as_ptr()));
+            }
+            if !icon_path.is_empty() {
+                let wi = wide(icon_path);
+                let _ = link.SetIconLocation(PCWSTR(wi.as_ptr()), 0);
+            }
+            let persist: IPersistFile = link.cast()?;
+            let wdest = wide(&dest.to_string_lossy());
+            persist.Save(PCWSTR(wdest.as_ptr()), true)?;
+            Ok(())
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        res.ok()?;
+    }
+    Some(dest.to_string_lossy().to_string())
 }
 
 pub fn launch_admin(path: &str) {
@@ -405,4 +529,48 @@ pub fn set_autostart(enable: bool) -> Result<(), String> {
         let _ = key.delete_value("Palisades");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_shortcut_writes_lnk_and_url_in_target_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_shortcut_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lnk = create_shortcut_on_desktop(
+            &dir,
+            "Notepad Test",
+            "C:\\Windows\\notepad.exe",
+            "",
+            "",
+            "",
+            false,
+            "",
+        )
+        .expect("lnk créé");
+        assert!(std::path::Path::new(&lnk).is_file(), "fichier lnk: {}", lnk);
+        assert!(std::fs::metadata(&lnk).map(|m| m.len() > 0).unwrap_or(false));
+        let url = create_shortcut_on_desktop(
+            &dir,
+            "Example",
+            "https://example.com/",
+            "",
+            "",
+            "",
+            true,
+            "",
+        )
+        .expect("url créée");
+        assert!(std::path::Path::new(&url).is_file(), "fichier url: {}", url);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

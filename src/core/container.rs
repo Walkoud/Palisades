@@ -166,6 +166,10 @@ pub struct Container {
     pub header_icon_size: f32,
     #[serde(default)]
     pub two_line_shortcuts: bool,
+    /// Nombre max de lignes des noms de raccourcis dans les conteneurs
+    /// classiques (0 = auto depuis two_line_shortcuts, sinon 1..3).
+    #[serde(default)]
+    pub shortcut_lines: u32,
     #[serde(default)]
     pub show_shortcut_arrow: bool,
     #[serde(default)]
@@ -331,7 +335,7 @@ impl Default for Container {
             collapsed_height: 52.0, sort_order: 0, is_visible: true,
             open_on_double_click: true, show_border: false, border_color: d_border(), rounded_corners: true,
             show_counter: false, shortcut_icon_size: 36.0, header_icon_size: 9.0,
-            two_line_shortcuts: false, show_shortcut_arrow: true,
+            two_line_shortcuts: false, shortcut_lines: 0, show_shortcut_arrow: true,
             show_resize_handle: false, show_recycle_bin: true,
             view_mode: "Icons".to_string(), container_theme_name: String::new(),
             animation_speed_ms: 400.0, is_curtain_mode: false,
@@ -377,6 +381,17 @@ impl Container {
     pub fn android_shortcut_max_lines(&self) -> usize {
         if self.android_shortcut_lines > 0 {
             self.android_shortcut_lines.clamp(1, 3) as usize
+        } else if self.two_line_shortcuts {
+            2
+        } else {
+            1
+        }
+    }
+    /// Lignes max des raccourcis des conteneurs classiques : 1..=3,
+    /// 0 = auto (2 si two_line sinon 1).
+    pub fn shortcut_max_lines(&self) -> usize {
+        if self.shortcut_lines > 0 {
+            self.shortcut_lines.clamp(1, 3) as usize
         } else if self.two_line_shortcuts {
             2
         } else {

@@ -335,22 +335,22 @@ pub fn config_from_custom(
         cfg.live_color = v.trim().to_string();
     }
     if let Some(v) = ci_f64(&obj, &["RowGap", "row_gap"]) {
-        cfg.row_gap = v.clamp(0.0, 64.0) as f32;
+        cfg.row_gap = v.clamp(-64.0, 64.0) as f32;
     }
     if let Some(v) = ci_f64(&obj, &["CardGap", "card_gap"]) {
-        cfg.card_gap = v.clamp(0.0, 64.0) as f32;
+        cfg.card_gap = v.clamp(-64.0, 64.0) as f32;
     }
     if let Some(v) = ci_f64(&obj, &["LineGap", "line_gap"]) {
-        cfg.line_gap = v.clamp(0.0, 64.0) as f32;
+        cfg.line_gap = v.clamp(-64.0, 64.0) as f32;
     }
     if let Some(v) = ci_f64(&obj, &["VsGap", "vs_gap"]) {
-        cfg.vs_gap = v.clamp(0.0, 64.0) as f32;
+        cfg.vs_gap = v.clamp(-64.0, 64.0) as f32;
     }
     if let Some(v) = ci_f64(&obj, &["TeamGap", "team_gap"]) {
-        cfg.team_gap = v.clamp(0.0, 32.0) as f32;
+        cfg.team_gap = v.clamp(-32.0, 32.0) as f32;
     }
     if let Some(v) = ci_f64(&obj, &["DateGap", "date_gap"]) {
-        cfg.date_gap = v.clamp(0.0, 40.0) as f32;
+        cfg.date_gap = v.clamp(-40.0, 40.0) as f32;
     }
     cfg
 }
@@ -1790,7 +1790,7 @@ fn draw_date_band(ui: &mut Ui, m: &MatchInfo, cfg: &FootballConfig, today: &str)
     );
     let _ = ui.allocate_space(Vec2::new(0.0, 0.0));
     // marge basse (4) + haut (6) : le bandeau complet fait ~28 px ; on a déjà 24.
-    ui.add_space(cfg.date_gap.clamp(0.0, 40.0));
+    ui.add_space(cfg.date_gap.clamp(-40.0, 40.0));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1806,19 +1806,20 @@ fn draw_classic_row(
     live_c: Color32,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
-    let row_gap = cfg.row_gap.clamp(0.0, 64.0) * s;
-    let line_gap = cfg.line_gap.clamp(0.0, 64.0) * s;
-    let vs_gap = cfg.vs_gap.clamp(0.0, 64.0) * s;
-    let team_gap = cfg.team_gap.clamp(0.0, 32.0) * s;
+    let row_gap = cfg.row_gap.clamp(-64.0, 64.0) * s;
+    let line_gap = cfg.line_gap.clamp(-64.0, 64.0) * s;
+    let vs_gap = cfg.vs_gap.clamp(-64.0, 64.0) * s;
+    let team_gap = cfg.team_gap.clamp(-32.0, 32.0) * s;
     let crest_sz = if cfg.logo_size > 0.0 {
         cfg.logo_size.clamp(6.0, 96.0) * s
     } else {
         18.0 * s
     };
     let extra = (crest_sz - 18.0 * s).max(0.0);
-    let row_h = 46.0 * s + extra + line_gap;
+    let row_h = (46.0 * s + extra + line_gap).max(24.0 * s);
+    let alloc_h = (row_h + row_gap).max(1.0);
     let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), row_h + row_gap),
+        Vec2::new(ui.available_width(), alloc_h),
         Sense::hover(),
     );
     let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), row_h));
@@ -1982,7 +1983,8 @@ fn draw_classic_row(
         egui::FontFamily::Name("semibold".into()),
     );
     let score_w = font_w(ui, &score_txt, score_font.clone());
-    let mid_y = row.top() + 30.0 * s + extra * 0.5 + line_gap;
+    let mid_y = (row.top() + 30.0 * s + extra * 0.5 + line_gap)
+        .clamp(row.top() + 12.0 * s, (row.bottom() - 8.0 * s).max(row.top() + 12.0 * s));
     let score_rect = Rect::from_center_size(
         Pos2::new(row.center().x, mid_y),
         Vec2::new(score_w + 16.0 * s, 22.0 * s),
@@ -2179,18 +2181,18 @@ fn draw_dark_card(
     today: &str,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
-    let card_gap = cfg.card_gap.clamp(0.0, 64.0) * s;
-    let line_gap = cfg.line_gap.clamp(0.0, 64.0) * s;
-    let vs_gap = cfg.vs_gap.clamp(0.0, 64.0) * s;
-    let team_gap = cfg.team_gap.clamp(0.0, 32.0) * s;
+    let card_gap = cfg.card_gap.clamp(-64.0, 64.0) * s;
+    let line_gap = cfg.line_gap.clamp(-64.0, 64.0) * s;
+    let vs_gap = cfg.vs_gap.clamp(-64.0, 64.0) * s;
+    let team_gap = cfg.team_gap.clamp(-32.0, 32.0) * s;
     let crest_sz = if cfg.logo_size > 0.0 {
         cfg.logo_size.clamp(6.0, 96.0) * s
     } else {
         28.0 * s
     };
     let extra = (crest_sz - 28.0 * s).max(0.0);
-    let card_h = 96.0 * s + extra + line_gap;
-    let h = card_h + card_gap;
+    let card_h = (96.0 * s + extra + line_gap).max(48.0 * s);
+    let h = (card_h + card_gap).max(1.0);
     let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), card_h));
     let p = ui.painter().clone();
@@ -2302,7 +2304,8 @@ fn draw_dark_card(
         }
     };
 
-    let main_cy = card.top() + pad_top + 30.0 * s + extra * 0.5 + line_gap * 0.35;
+    let main_cy = (card.top() + pad_top + 30.0 * s + extra * 0.5 + line_gap * 0.35)
+        .clamp(card.top() + pad_top + 12.0 * s, (card.bottom() - 8.0 * s).max(card.top() + pad_top + 12.0 * s));
     let home_fav = is_fav(favorites, &m.home, &m.home_id);
     let away_fav = is_fav(favorites, &m.away, &m.away_id);
     // Bloc centre.

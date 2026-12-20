@@ -133,6 +133,16 @@ struct DesktopDrag {
     start: Pos2,
     originals: Vec<(usize, Pos2)>,
     moved: bool,}
+/// Drag de raccourcis (sélection multiple) depuis un conteneur ou le panneau
+/// Android vers un autre conteneur ou le bureau.
+#[derive(Clone)]
+struct ShortcutDrag {
+    source: usize,
+    /// Index d'origine dans `source.shortcuts` (ou index affiché en portail).
+    indices: Vec<usize>,
+    start: Pos2,
+    pos: Pos2,
+    moved: bool,}
 /// Renommage en place d'une icône du bureau (F2 ou menu contextuel).
 struct DesktopRename {
     path: String,
@@ -222,6 +232,10 @@ struct PalisadesApp {
     /// Ratio de mise à l'échelle egui courant (pour les snapshots).
     ui_ppp: f32,
     dash_container_list: bool,
+    /// Recherche du dashboard : texte + portée (true = toutes les pages,
+    /// false = page courante uniquement).
+    dash_search: String,
+    dash_search_all: bool,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
@@ -287,6 +301,20 @@ struct PalisadesApp {
     postit_menu: Option<(usize, u8)>,
     /// Couche bureau : icônes non assignées affichées sur l'overlay.
     desktop_icons: Vec<DesktopIcon>,
+    /// Sélection multiple de raccourcis par conteneur (index dans shortcuts).
+    container_selected: HashMap<usize, HashSet<usize>>,
+    /// Rectangle de sélection en cours dans un conteneur : (idx, début, fin).
+    container_rect_sel: Option<(usize, Pos2, Pos2)>,
+    /// Drag en cours de raccourcis sélectionnés.
+    shortcut_drag: Option<ShortcutDrag>,
+    /// Conteneur survolé comme cible de dépôt pendant un drag de raccourcis.
+    shortcut_drop_target: Option<usize>,
+    /// Rectangles écran des raccourcis dessinés cette frame (idx -> [(orig, rect)]).
+    container_item_rects: HashMap<usize, Vec<(usize, Rect)>>,
+    /// Zone de contenu (marquee) de chaque conteneur / panneau Android.
+    container_content_rects: HashMap<usize, Rect>,
+    /// Panneau Android ouvert : (idx, rect du panneau en coordonnées écran).
+    android_panel_rect: Option<(usize, Rect)>,
     desktop_selected: HashSet<String>,
     desktop_drag: Option<DesktopDrag>,
     desktop_last_click: Option<(String, Instant)>,
@@ -590,15 +618,21 @@ fn draw_item_cell(
     item: &Item,
     icons: &mut IconCache,
     icon_size: f32,
-    two_line: bool,
+    max_lines: usize,
     open_on_double_click: bool,
     label_color: Color32,
     selected: bool,
-    show_arrow: bool,) -> Option<ItemAction> {
+    show_arrow: bool,
+) -> (Option<ItemAction>, Rect) {
     let mut action = None;
     let icon_sz = icon_size.clamp(14.0, 96.0);
-    let label_h = if two_line { 30.0 } else { 16.0 };
-    // Border Margin=4 (x2) + Padding 4,2 (x2) + Grid Margin 4,2,4,4 + label 16/30 + 2
+    let max_lines = max_lines.clamp(1, 3);
+    let label_h = match max_lines {
+        1 => 16.0,
+        2 => 30.0,
+        _ => 44.0,
+    };
+    // Border Margin=4 (x2) + Padding 4,2 (x2) + Grid Margin 4,2,4,4 + label + 2
     let cell_w = icon_sz + 16.0;
     let cell_h = 8.0 + 2.0 + 4.0 + icon_sz + 4.0 + label_h + 2.0;
     let (outer, resp) = ui.allocate_exact_size(egui::vec2(cell_w, cell_h), Sense::click());
@@ -649,21 +683,28 @@ fn draw_item_cell(
             arrow_stroke,
         );
     }
-    // Libellé centré, largeur = icône (TextTrimming=CharacterEllipsis en 1 ligne)
+    // Libellé centré, largeur = icône, 1..3 lignes avec ellipsis au-delà.
     let label_rect = Rect::from_min_size(
         Pos2::new(inner.left() + 4.0, icon_rect.bottom() + 4.0),
         egui::vec2(icon_sz, label_h),
     );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(label_rect), |ui| {
-        ui.vertical_centered(|ui| {
-            let text = egui::RichText::new(item.display_name()).size(10.0).color(label_color);
-            if two_line {
-                ui.add(egui::Label::new(text).wrap());
-            } else {
-                ui.add(egui::Label::new(text).truncate());
-            }
-        });
-    });
+    let mut job = egui::text::LayoutJob::simple(
+        item.display_name(),
+        FontId::proportional(10.0),
+        label_color,
+        icon_sz.max(20.0),
+    );
+    job.wrap.max_rows = max_lines;
+    job.wrap.break_anywhere = max_lines == 1;
+    job.wrap.overflow_character = Some('…');
+    job.halign = egui::Align::Center;
+    let galley = ui.painter().layout_job(job);
+    let ly = label_rect.top() + ((label_h - galley.size().y) * 0.5).max(0.0);
+    ui.painter().galley(
+        Pos2::new(label_rect.center().x, ly),
+        galley,
+        label_color,
+    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -675,7 +716,8 @@ fn draw_item_cell(
     if resp.secondary_clicked() {
         action = Some(ItemAction::Context);
     }
-    action}
+    (action, outer)
+}
 fn read_folder_items(path: &str) -> Vec<Item> {
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(path) {
@@ -759,6 +801,9 @@ impl PalisadesApp {
             }
             ContainerMenuAction::Delete => {
                 self.config.containers.remove(idx);
+                self.container_selected.clear();
+                self.container_rect_sel = None;
+                self.shortcut_drag = None;
                 self.mark_dirty();
                 return true;
             }
@@ -769,10 +814,449 @@ impl PalisadesApp {
         self.mark_dirty();
         false
     }
+    /// Index du conteneur dont la zone de contenu contient `pos` (panneau
+    /// Android prioritaire car dessiné au premier plan).
+    fn shortcut_content_zone_at(&self, pos: Pos2) -> Option<usize> {
+        if let Some((ci, pr)) = self.android_panel_rect {
+            if pr.contains(pos) {
+                return if self
+                    .container_content_rects
+                    .get(&ci)
+                    .map_or(false, |z| z.contains(pos))
+                {
+                    Some(ci)
+                } else {
+                    None
+                };
+            }
+        }
+        for ci in (0..self.config.containers.len()).rev() {
+            if let Some(z) = self.container_content_rects.get(&ci) {
+                if z.contains(pos) {
+                    return Some(ci);
+                }
+            }
+        }
+        None
+    }
+    /// Raccourci sous `pos` : (index conteneur, index d'origine du raccourci).
+    fn shortcut_item_at(&self, pos: Pos2) -> Option<(usize, usize)> {
+        if let Some((ci, pr)) = self.android_panel_rect {
+            if pr.contains(pos) {
+                if let Some(rects) = self.container_item_rects.get(&ci) {
+                    for (orig, r) in rects {
+                        if r.contains(pos) {
+                            return Some((ci, *orig));
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+        for ci in (0..self.config.containers.len()).rev() {
+            if let Some(rects) = self.container_item_rects.get(&ci) {
+                for (orig, r) in rects {
+                    if r.contains(pos) {
+                        return Some((ci, *orig));
+                    }
+                }
+            }
+        }
+        None
+    }
+    fn shortcut_drop_target_at(&self, pos: Pos2, sw: f32, sh: f32) -> Option<usize> {
+        if let Some((ci, r)) = self.android_panel_rect {
+            if r.contains(pos) {
+                return Some(ci);
+            }
+        }
+        let wb = overlay_work_bottom(sh);
+        for (i, c) in self.config.containers.iter().enumerate() {
+            if !c.is_visible {
+                continue;
+            }
+            if c.is_android_folder {
+                let tr = Rect::from_min_size(
+                    Pos2::new(c.x, c.y),
+                    Vec2::new(c.width.max(48.0), c.height.max(48.0)),
+                );
+                if tr.contains(pos) {
+                    return Some(i);
+                }
+                continue;
+            }
+            let open = self.open_curtains.contains(&c.id);
+            let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
+            let ch = if c.is_expanded {
+                c.height
+            } else {
+                c.collapsed_height.max(36.0)
+            };
+            let r = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, ch.max(rh)));
+            if r.contains(pos) {
+                return Some(i);
+            }
+        }
+        None
+    }
+    fn container_frame_rect(&self, ci: usize, sw: f32, sh: f32) -> Option<Rect> {
+        let c = self.config.containers.get(ci)?;
+        if c.is_android_folder {
+            if let Some((pi, r)) = self.android_panel_rect {
+                if pi == ci {
+                    return Some(r);
+                }
+            }
+            return Some(Rect::from_min_size(
+                Pos2::new(c.x, c.y),
+                Vec2::new(c.width.max(48.0), c.height.max(48.0)),
+            ));
+        }
+        let open = self.open_curtains.contains(&c.id);
+        let wb = overlay_work_bottom(sh);
+        let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
+        let ch = if c.is_expanded {
+            c.height
+        } else {
+            c.collapsed_height.max(36.0)
+        };
+        Some(
+            Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, ch.max(rh))).shrink(7.0),
+        )
+    }
+    /// Garantit que l'item existe comme icône du bureau (fichier sur le
+    /// bureau) et enregistre sa position de dépôt. Retourne son chemin.
+    fn ensure_item_on_desktop(
+        &mut self,
+        item: &Item,
+        drop_pos: Pos2,
+        n: usize,
+        sw: f32,
+        sh: f32,
+    ) -> Option<String> {
+        let desktop_dirs: Vec<PathBuf> = Self::desktop_dirs();
+        let is_on_desktop = |p: &str| -> bool {
+            if p.is_empty() {
+                return false;
+            }
+            let path = std::path::Path::new(p);
+            if !path.exists() {
+                return false;
+            }
+            path.parent()
+                .map(|par| {
+                    let ps = par.to_string_lossy().to_lowercase();
+                    desktop_dirs
+                        .iter()
+                        .any(|d| d.to_string_lossy().to_lowercase() == ps)
+                })
+                .unwrap_or(false)
+        };
+        let path = if is_on_desktop(&item.shortcut_path) {
+            item.shortcut_path.clone()
+        } else if is_on_desktop(&item.target_path) {
+            item.target_path.clone()
+        } else {
+            let dir = desktop_dirs.first()?;
+            let target = if item.is_url {
+                item.url_target.clone()
+            } else if !item.target_path.is_empty() {
+                item.target_path.clone()
+            } else {
+                item.launch_path()
+            };
+            let source = if !item.shortcut_path.is_empty() {
+                item.shortcut_path.clone()
+            } else {
+                item.target_path.clone()
+            };
+            shell::create_shortcut_on_desktop(
+                dir,
+                &item.display_name(),
+                &target,
+                &item.arguments,
+                &item.working_directory,
+                &item.icon_path,
+                item.is_url,
+                &source,
+            )?
+        };
+        let px = (drop_pos.x - 40.0 + (n % 3) as f32 * 24.0)
+            .clamp(0.0, (sw - DESKTOP_ICON_W).max(0.0));
+        let py = (drop_pos.y - 45.0 + (n / 3) as f32 * 24.0)
+            .clamp(0.0, (sh - DESKTOP_ICON_H).max(0.0));
+        self.config.desktop_icon_positions.insert(path.clone(), [px, py]);
+        Some(path)
+    }
+    fn finish_shortcut_drag(&mut self, drag: &ShortcutDrag, pos: Pos2, sw: f32, sh: f32) {
+        let src = drag.source;
+        if src >= self.config.containers.len() {
+            return;
+        }
+        let src_portal = !self.config.containers[src].folder_portal_path.trim().is_empty();
+        if src_portal {
+            return;
+        }
+        let mut idxs = drag.indices.clone();
+        idxs.sort_unstable();
+        idxs.dedup();
+        idxs.retain(|&i| i < self.config.containers[src].shortcuts.len());
+        if idxs.is_empty() {
+            return;
+        }
+        if let Some(ti) = self.shortcut_drop_target_at(pos, sw, sh) {
+            if ti == src || ti >= self.config.containers.len() {
+                return;
+            }
+            let tgt_portal = !self.config.containers[ti].folder_portal_path.trim().is_empty();
+            if tgt_portal {
+                return;
+            }
+            let mut moved = Vec::new();
+            for &orig in idxs.iter().rev() {
+                moved.push(self.config.containers[src].shortcuts.remove(orig));
+            }
+            moved.reverse();
+            self.config.containers[ti].shortcuts.extend(moved);
+            self.container_selected.remove(&src);
+            self.selected_item = None;
+            self.mark_dirty();
+        } else {
+            let mut moved_any = false;
+            let mut n = 0usize;
+            for &orig in idxs.iter().rev() {
+                let item = self.config.containers[src].shortcuts[orig].clone();
+                if self.ensure_item_on_desktop(&item, pos, n, sw, sh).is_some() {
+                    self.config.containers[src].shortcuts.remove(orig);
+                    moved_any = true;
+                    n += 1;
+                }
+            }
+            if moved_any {
+                self.container_selected.remove(&src);
+                self.selected_item = None;
+                self.refresh_desktop_icons(sw, sh);
+                self.mark_dirty();
+            }
+        }
+    }
+    fn shortcut_pointer(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
+        let (pressed, released, down, ctrl) = ctx.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_released(),
+                i.pointer.primary_down(),
+                i.modifiers.ctrl || i.modifiers.command,
+            )
+        });
+        let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+        if pressed {
+            if let Some((ci, orig)) = self.shortcut_item_at(pos) {
+                let portal = self
+                    .config
+                    .containers
+                    .get(ci)
+                    .map(|c| !c.folder_portal_path.trim().is_empty())
+                    .unwrap_or(true);
+                if portal {
+                    let mut s = HashSet::new();
+                    s.insert(orig);
+                    self.container_selected.insert(ci, s);
+                    self.selected_item = Some((ci, orig));
+                } else if ctrl {
+                    let set = self.container_selected.entry(ci).or_default();
+                    if set.contains(&orig) {
+                        set.remove(&orig);
+                    } else {
+                        set.insert(orig);
+                    }
+                    self.selected_item = Some((ci, orig));
+                } else {
+                    let already = self
+                        .container_selected
+                        .get(&ci)
+                        .map_or(false, |s| s.contains(&orig));
+                    if !already {
+                        let mut s = HashSet::new();
+                        s.insert(orig);
+                        self.container_selected.insert(ci, s);
+                    }
+                    self.selected_item = Some((ci, orig));
+                    let indices: Vec<usize> = self
+                        .container_selected
+                        .get(&ci)
+                        .map(|s| s.iter().copied().collect())
+                        .unwrap_or_else(|| vec![orig]);
+                    self.shortcut_drag = Some(ShortcutDrag {
+                        source: ci,
+                        indices,
+                        start: pos,
+                        pos,
+                        moved: false,
+                    });
+                }
+            } else if let Some(ci) = self.shortcut_content_zone_at(pos) {
+                self.container_rect_sel = Some((ci, pos, pos));
+                self.container_selected.remove(&ci);
+                self.selected_item = None;
+            }
+        }
+        if down {
+            if let Some((ci, start, _end)) = self.container_rect_sel {
+                self.container_rect_sel = Some((ci, start, pos));
+                let r = Rect::from_two_pos(start, pos);
+                if r.width() >= 5.0 || r.height() >= 5.0 {
+                    let hits: HashSet<usize> = self
+                        .container_item_rects
+                        .get(&ci)
+                        .map(|rects| {
+                            rects
+                                .iter()
+                                .filter(|(_, rr)| rr.intersects(r))
+                                .map(|(o, _)| *o)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    self.container_selected.insert(ci, hits);
+                }
+            }
+            if let Some(drag) = self.shortcut_drag.as_mut() {
+                drag.pos = pos;
+                if (pos - drag.start).length() > 6.0 {
+                    drag.moved = true;
+                }
+            }
+        }
+        self.shortcut_drop_target = if self.shortcut_drag.as_ref().map_or(false, |d| d.moved) {
+            self.shortcut_drop_target_at(pos, sw, sh)
+        } else {
+            None
+        };
+        if released {
+            if let Some((ci, start, end)) = self.container_rect_sel.take() {
+                let r = Rect::from_two_pos(start, end);
+                if r.width() >= 5.0 || r.height() >= 5.0 {
+                    let mut hits: HashSet<usize> = HashSet::new();
+                    if let Some(rects) = self.container_item_rects.get(&ci) {
+                        for (orig, rr) in rects {
+                            if rr.intersects(r) {
+                                hits.insert(*orig);
+                            }
+                        }
+                    }
+                    self.container_selected.insert(ci, hits);
+                    if let Some(first) = self
+                        .container_selected
+                        .get(&ci)
+                        .and_then(|s| s.iter().next().copied())
+                    {
+                        self.selected_item = Some((ci, first));
+                    } else {
+                        self.selected_item = None;
+                    }
+                }
+            }
+            if let Some(drag) = self.shortcut_drag.take() {
+                if drag.moved {
+                    self.finish_shortcut_drag(&drag, pos, sw, sh);
+                }
+            }
+            self.shortcut_drop_target = None;
+        }
+    }
+    fn paint_shortcut_interactions(&self, ctx: &egui::Context, sw: f32, sh: f32) {
+        if let Some((_ci, a, b)) = self.container_rect_sel {
+            let r = Rect::from_two_pos(a, b);
+            if r.width() > 0.5 || r.height() > 0.5 {
+                let p = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    Id::new("container_sel_rect"),
+                ));
+                p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                p.rect_stroke(
+                    r,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x99)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if let Some(drag) = &self.shortcut_drag {
+            if drag.moved {
+                if let Some(ti) = self.shortcut_drop_target {
+                    if let Some(r) = self.container_frame_rect(ti, sw, sh) {
+                        let p = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            Id::new("shortcut_drop_hl"),
+                        ));
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::same(6),
+                            Stroke::new(2.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 220)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                let p = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    Id::new("shortcut_drag_ghost"),
+                ));
+                let n = drag.indices.len();
+                let label = if n == 1 {
+                    self.config
+                        .containers
+                        .get(drag.source)
+                        .and_then(|c| c.shortcuts.get(drag.indices[0]))
+                        .map(|it| it.display_name())
+                        .unwrap_or_else(|| "1 item".to_string())
+                } else {
+                    format!("{} items", n)
+                };
+                let galley = p.layout_no_wrap(label, FontId::proportional(12.0), Color32::WHITE);
+                let size = Vec2::new(galley.size().x + 18.0, galley.size().y + 10.0);
+                let r = Rect::from_min_size(Pos2::new(drag.pos.x + 12.0, drag.pos.y + 10.0), size);
+                p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x15, 0x1B, 0x22, 0xF0));
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 200)),
+                    egui::StrokeKind::Inside,
+                );
+                p.galley(
+                    Pos2::new(r.left() + 9.0, r.center().y - galley.size().y * 0.5),
+                    galley,
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
     /// Panneau Android ouvert : backdrop (Panel/FullScreen, Color/Darkening),
     /// animation (Scale/Fade/Zoom/SlideUp/Elastic), titre centré (double-clic
     /// renommage), grille d'apps défilante (clic = lancer + fermer, clic droit =
     /// menu shell Windows), clic fond/hors panneau = fermer.
+    /// Folder Portal : si `folder_portal_path` est renseigné, les items
+    /// viennent du dossier (cache 10 s), y compris pour un Android Folder.
+    fn portal_items_if_any(&mut self, c: &Container) -> Option<Vec<Item>> {
+        if !c.folder_portal_path.trim().is_empty() {
+            let key = c.folder_portal_path.clone();
+            let needs = match self.portal_cache.get(&key) {
+                Some((t, _)) => t.elapsed() >= Duration::from_secs(10),
+                None => true,
+            };
+            if needs {
+                let items = read_folder_items(&key);
+                self.portal_cache.insert(key.clone(), (Instant::now(), items));
+            }
+            Some(
+                self.portal_cache
+                    .get(&key)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default(),
+            )
+        } else {
+            None
+        }
+    }
     fn draw_android_panel(&mut self, ctx: &egui::Context, idx: usize, sw: f32, sh: f32) {
         let Some(c) = self.config.containers.get(idx).cloned() else {
             self.open_android = None;
@@ -780,6 +1264,11 @@ impl PalisadesApp {
             self.android_rename = None;
             return;
         };
+        let portal_items = self.portal_items_if_any(&c);
+        let panel_items: Vec<Item> = portal_items.unwrap_or_else(|| c.shortcuts.clone());
+        let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
+        let mut content_zone_frame: Option<Rect> = None;
+        let mut item_rects_frame: Vec<(usize, Rect)> = Vec::new();
         let closing = self.android_closing;
         let open_t = self.android_anim.value().clamp(0.0, 1.0);
         let panel_w = c.android_panel_width.clamp(240.0, (sw - 16.0).max(240.0));
@@ -1000,6 +1489,10 @@ impl PalisadesApp {
                     Pos2::new(panel_rect.right() - 8.0, panel_rect.bottom() - 8.0),
                 );
                 if grid.height() > 10.0 && grid.width() > 20.0 {
+                    content_zone_frame = Some(Rect::from_min_max(
+                        grid.min,
+                        Pos2::new((grid.right() - 12.0).max(grid.left()), grid.bottom()),
+                    ));
                     ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(grid)
@@ -1022,11 +1515,22 @@ impl PalisadesApp {
                                     let item_h = icon_sz + 16.0 + 6.0 + label_h + 2.0 * gap;
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                                        for item in &c.shortcuts {
+                                        for (ii, item) in panel_items.iter().enumerate() {
                                             let (cell_r, resp) = ui.allocate_exact_size(
                                                 Vec2::new(item_w, item_h),
                                                 Sense::click(),
                                             );
+                                            let clipped = cell_r.intersect(ui.clip_rect());
+                                            if clipped.is_positive() {
+                                                item_rects_frame.push((ii, clipped));
+                                            }
+                                            if sel_set.contains(&ii) || self.selected_item == Some((idx, ii)) {
+                                                ui.painter().rect_filled(
+                                                    cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
+                                                    CornerRadius::same(14),
+                                                    Color32::from_rgba_unmultiplied(125, 211, 252, 80),
+                                                );
+                                            }
                                             if resp.hovered() {
                                                 ui.painter().rect_filled(
                                                     cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
@@ -1106,6 +1610,16 @@ impl PalisadesApp {
                     close_req = true;
                 }
             });
+
+        if !closing {
+            self.android_panel_rect = Some((idx, final_rect));
+            if let Some(z) = content_zone_frame {
+                self.container_content_rects.insert(idx, z);
+            }
+            if !item_rects_frame.is_empty() {
+                self.container_item_rects.insert(idx, item_rects_frame);
+            }
+        }
 
         // Renommage du titre (Entrée/perte de focus = valider, Échap = annuler).
         if was_renaming {
@@ -1364,6 +1878,8 @@ impl PalisadesApp {
             last_fullscreen_check: Instant::now(),
             ui_ppp: 1.0,
             dash_container_list: false,
+            dash_search: String::new(),
+            dash_search_all: true,
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
@@ -1407,6 +1923,13 @@ impl PalisadesApp {
             editing_widget_title: None,
             postit_menu: None,
             desktop_icons: Vec::new(),
+            container_selected: HashMap::new(),
+            container_rect_sel: None,
+            shortcut_drag: None,
+            shortcut_drop_target: None,
+            container_item_rects: HashMap::new(),
+            container_content_rects: HashMap::new(),
+            android_panel_rect: None,
             desktop_selected: HashSet::new(),
             desktop_drag: None,
             desktop_last_click: None,
@@ -3870,6 +4393,9 @@ impl PalisadesApp {
         let was_dragging = self.drag_last;
         self.drag_idx = None;
         self.snap_guides = None;
+        self.container_item_rects.clear();
+        self.container_content_rects.clear();
+        self.android_panel_rect = None;
         self.update_auto_hide(pointer, ctx);
         self.update_auto_lock(pointer, ctx);
         let any_menu_open = self.menu_for.is_some()
@@ -4200,6 +4726,9 @@ impl PalisadesApp {
                 let mut clicked_open = false;
                 let mut ctx_req: Option<Pos2> = None;
                 let mut drag_moved = Vec2::ZERO;
+                let tile_items: Vec<Item> = self
+                    .portal_items_if_any(&c)
+                    .unwrap_or_else(|| c.shortcuts.clone());
                 let icons = &mut self.icons;
                 egui::Area::new(Id::new(("android_tile", idx)))
                     .fixed_pos(tr.min)
@@ -4266,7 +4795,7 @@ impl PalisadesApp {
                         let cell = 26.0 * f;
                         let slot = (26.0 + 6.0) * f;
                         for k in 0..4usize {
-                            let Some(item) = c.shortcuts.get(k) else { break };
+                            let Some(item) = tile_items.get(k) else { break };
                             let col = (k % 2) as f32;
                             let row = (k / 2) as f32;
                             let center = Pos2::new(
@@ -4372,20 +4901,11 @@ impl PalisadesApp {
                 continue;
             }
             // Items affichés (portail dossier vivant si aucun raccourci)
-            let portal_mode = !c.folder_portal_path.is_empty() && c.shortcuts.is_empty();
-            let display_items: Vec<Item> = if portal_mode {
-                let key = c.folder_portal_path.clone();
-                let needs = match self.portal_cache.get(&key) {
-                    Some((t, _)) => t.elapsed() >= Duration::from_secs(10),
-                    None => true,
-                };
-                if needs {
-                    let items = read_folder_items(&key);
-                    self.portal_cache.insert(key.clone(), (Instant::now(), items));
-                }
-                self.portal_cache.get(&key).map(|(_, v)| v.clone()).unwrap_or_default()
-            } else {
-                c.filtered_items().into_iter().cloned().collect()
+            let portal_items = self.portal_items_if_any(&c);
+            let portal_mode = portal_items.is_some();
+            let display_items: Vec<Item> = match portal_items {
+                Some(items) => items,
+                None => c.filtered_items().into_iter().cloned().collect(),
             };
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
@@ -4408,6 +4928,9 @@ impl PalisadesApp {
             let mut lock_pw = lock_pw_initial.clone();
             let editing_this = self.editing_title.as_ref().map(|(i, _)| *i == idx).unwrap_or(false);
             let mut edit_buf = self.editing_title.as_ref().and_then(|(i, s)| if *i == idx { Some(s.clone()) } else { None }).unwrap_or_else(|| c.name.clone());
+            let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
+            let mut content_zone_frame: Option<Rect> = None;
+            let mut item_rects_frame: Vec<(usize, Rect)> = Vec::new();
             let icons = &mut self.icons;
             let mut drag_active = false;
             let mut click_strip_open = false;
@@ -4452,10 +4975,21 @@ impl PalisadesApp {
                     // jamais vrai (clic droit cassé sur les containers et widgets).
                     let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::click_and_drag());
                     let header_drag_zone = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
+                    let press_origin = ctx.input(|i| i.pointer.press_origin());
+                    // Conteneur avec raccourcis : le corps sert au rectangle de
+                    // sélection / drag des raccourcis ; seul le header déplace le
+                    // conteneur (comme le .NET). Sans raccourci, drag partout.
+                    let content_has_items = !display_items.is_empty()
+                        && content_expanded
+                        && !c.is_android_folder
+                        && !is_locked_screen;
                     let drag_in_zone = if !c.is_curtain_mode {
-                        true
+                        match press_origin {
+                            Some(p) if content_has_items => header_drag_zone.contains(p),
+                            _ => true,
+                        }
                     } else {
-                        ctx.input(|i| i.pointer.press_origin())
+                        press_origin
                             .map(|p| {
                                 if is_side_curtain {
                                     strip_rect.contains(p)
@@ -4877,6 +5411,14 @@ impl PalisadesApp {
                                     }
                                 });
                             } else if content_expanded {
+                                let zone = ui.available_rect_before_wrap().intersect(frame);
+                                content_zone_frame = Some(Rect::from_min_max(
+                                    Pos2::new(zone.left() + 1.0, zone.top()),
+                                    Pos2::new(
+                                        (zone.right() - 12.0).max(zone.left() + 1.0),
+                                        zone.bottom(),
+                                    ),
+                                ));
                                 let icon_sz = (if c.is_curtain_mode { c.curtain_shortcut_icon_size } else { c.shortcut_icon_size }).clamp(20.0, 72.0);
                                 let avail_h = (lh - 44.0).max(30.0);
                                 if c.view_mode == "Details" {
@@ -4888,8 +5430,13 @@ impl PalisadesApp {
                                             for (di, item) in display_items.iter().enumerate() {
                                                 let row_w = (lw - 14.0).max(80.0);
                                                 let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 28.0), Sense::click());
+                                                let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
+                                                let clipped = row_rect.intersect(ui.clip_rect());
+                                                if clipped.is_positive() {
+                                                    item_rects_frame.push((orig, clipped));
+                                                }
                                                 let p = ui.painter().clone();
-                                                let sel = self.selected_item == Some((idx, if portal_mode { di } else { item_idx_in_original(&c, di) }));
+                                                let sel = self.selected_item == Some((idx, orig)) || sel_set.contains(&orig);
                                                 if sel {
                                                     p.rect_filled(row_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(125, 211, 252, 70));
                                                 } else if resp.hovered() {
@@ -4933,12 +5480,17 @@ impl PalisadesApp {
                                                     for (off, item) in row.iter().enumerate() {
                                                         let di = offset + off;
                                                         let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
-                                                        let act = draw_item_cell(
+                                                        let (act, cell_rect) = draw_item_cell(
                                                             ui, item, icons, icon_sz,
-                                                            c.two_line_shortcuts, !single_click_cont,
-                                                            labels_c, self.selected_item == Some((idx, orig)),
+                                                            c.shortcut_max_lines(), !single_click_cont,
+                                                            labels_c,
+                                                            sel_set.contains(&orig) || self.selected_item == Some((idx, orig)),
                                                             c.show_shortcut_arrow,
                                                         );
+                                                        let clipped = cell_rect.intersect(ui.clip_rect());
+                                                        if clipped.is_positive() {
+                                                            item_rects_frame.push((orig, clipped));
+                                                        }
                                                         if let Some(a) = act {
                                                             item_action = Some((a, di));
                                                         }
@@ -5054,6 +5606,12 @@ impl PalisadesApp {
                             }
                         });
                 });
+            if let Some(z) = content_zone_frame {
+                self.container_content_rects.insert(idx, z);
+            }
+            if !item_rects_frame.is_empty() {
+                self.container_item_rects.insert(idx, item_rects_frame);
+            }
             if lock_pw != lock_pw_initial {
                 self.lock_inputs.insert(c.id.clone(), lock_pw);
             }
@@ -5313,6 +5871,7 @@ impl PalisadesApp {
                                     let removed = self.config.containers[idx].shortcuts.remove(orig);
                                     self.undo_delete = Some((idx, removed, orig));
                                     self.selected_item = None;
+                                    self.container_selected.remove(&idx);
                                     self.mark_dirty();
                                 }
                             }
@@ -5545,6 +6104,9 @@ impl PalisadesApp {
                         }
                         HamburgerAction::Delete => {
                             self.config.containers.remove(idx);
+                            self.container_selected.clear();
+                            self.container_rect_sel = None;
+                            self.shortcut_drag = None;
                             self.mark_dirty();
                             break;
                         }
@@ -5726,6 +6288,11 @@ impl PalisadesApp {
                 self.android_rename = None;
             }
         }
+        // Sélection rectangle + drag des raccourcis (conteneurs classiques et
+        // panneau Android) : traité après le rendu pour connaître les rectangles
+        // exacts des cellules cette frame.
+        self.shortcut_pointer(ctx, pointer, sw, sh);
+        self.paint_shortcut_interactions(ctx, sw, sh);
         let prof_postcont_ms = prof_t_postcont.elapsed().as_secs_f64() * 1000.0;
         let prof_t_gad = Instant::now();
         // ---------- Gadgets (wrapper fidèle à PluginGadgetWrapper.xaml) ----------
@@ -6160,7 +6727,13 @@ impl PalisadesApp {
                 if pchanged {
                     self.mark_dirty();
                 }
-                self.postit_menu = postit_menu_local.map(|k| (gi, k));
+                // Ne pas écraser le menu d'un autre Post-it (plusieurs notes sur
+                // le bureau) : ne toucher l'état que pour ce gadget.
+                if let Some(k) = postit_menu_local {
+                    self.postit_menu = Some((gi, k));
+                } else if matches!(self.postit_menu, Some((i, _)) if i == gi) {
+                    self.postit_menu = None;
+                }
             }
             if rename_start {
                 self.editing_widget_title = Some((gi, g.title.clone()));
@@ -8400,6 +8973,213 @@ mod tests {
         let row0 = Pos2::new(left + 4.0 + (w - 8.0) * 0.5, 100.0 + 28.0 + 28.0 + 4.0 + 11.0);
         click_overlay(&ctx, &mut app, size, row0);
         assert_eq!(app.postit_menu, None, "choix d'une couleur referme le menu");
+    }
+
+    #[test]
+    fn postit_menu_survives_multiple_postit_gadgets_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        for i in 0..2 {
+            let mut g = GadgetInstance::new(GadgetKind::PostIt, "Note", 100.0 + i as f32 * 400.0, 100.0);
+            g.width = 320.0;
+            g.height = 320.0;
+            g.custom = serde_json::json!({
+                "text": "hello",
+                "font_size": 16.0,
+                "bg_color": "#FFE39C",
+                "text_color": "#000000"
+            });
+            cfg.gadgets.push(g);
+        }
+        let mut app = PalisadesApp::for_test(cfg);
+        // Bouton ☰ du 2e Post-it : le rendu du 1er gadget ne doit pas écraser
+        // l'état du menu (plusieurs notes sur le bureau).
+        let bg_pos = Pos2::new(500.0 + 320.0 - 18.0, 100.0 + 28.0 + 14.0);
+        click_overlay(&ctx, &mut app, size, bg_pos);
+        assert_eq!(app.postit_menu, Some((1, 0)), "menu ☰ du 2e Post-it ouvert");
+        for _ in 0..3 {
+            let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+            assert_eq!(app.postit_menu, Some((1, 0)), "le menu reste ouvert avec 2 Post-it");
+        }
+    }
+
+    #[test]
+    fn container_marquee_selects_and_drag_moves_to_other_container_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mk = |name: &str, x: f32, names: &[&str]| {
+            let mut c = Container::default();
+            c.id = format!("cont-{}", name);
+            c.name = name.to_string();
+            c.x = x;
+            c.y = 100.0;
+            c.width = 320.0;
+            c.height = 240.0;
+            c.is_expanded = true;
+            c.shortcuts = names
+                .iter()
+                .map(|n| Item { name: (*n).to_string(), ..Default::default() })
+                .collect();
+            c
+        };
+        cfg.containers.push(mk("A", 100.0, &["Un", "Deux", "Trois", "Quatre"]));
+        cfg.containers.push(mk("B", 650.0, &["Cinq"]));
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().expect("rects conteneur A");
+        assert!(rects.len() >= 4, "4 raccourcis dessinés: {}", rects.len());
+        let zone = app.container_content_rects.get(&0).copied().expect("zone conteneur A");
+        let r0 = rects[0].1;
+        let r1 = rects[1].1;
+        // Rectangle tracé depuis le bas vide du conteneur vers les 2 premiers items.
+        let start = Pos2::new(r0.left() + 2.0, zone.bottom() - 4.0);
+        let end = Pos2::new(r1.right() - 2.0, r0.top() + 2.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        let sel = app.container_selected.get(&0).cloned().unwrap_or_default();
+        assert_eq!(sel.len(), 2, "2 raccourcis sélectionnés: {:?}", sel);
+        assert!(sel.contains(&0) && sel.contains(&1));
+
+        // Drag d'un item sélectionné vers le conteneur B : les 2 suivent.
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        let p0 = rects[0].1.center();
+        let target = Pos2::new(780.0, 220.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p0)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p0), ev_btn(p0, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(target)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(target, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.config.containers[0].shortcuts.len(), 2, "A garde 2 raccourcis");
+        assert_eq!(app.config.containers[1].shortcuts.len(), 3, "B reçoit les 2");
+        let names: Vec<String> = app.config.containers[1]
+            .shortcuts
+            .iter()
+            .map(|i| i.name.clone())
+            .collect();
+        assert!(names.iter().any(|n| n == "Un"));
+        assert!(names.iter().any(|n| n == "Deux"));
+    }
+
+    #[test]
+    fn android_folder_portal_items_show_in_panel_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_portal_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("alpha.txt"), b"a");
+        let _ = std::fs::write(dir.join("beta.txt"), b"b");
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-portal".to_string();
+        c.name = "Portal".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 150.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 10.0;
+        c.folder_portal_path = dir.to_string_lossy().to_string();
+        c.shortcuts = vec![Item { name: "Stored".to_string(), ..Default::default() }];
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_android = Some("android-portal".to_string());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 2, "2 fichiers du dossier portal dans le panneau Android");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn android_panel_marquee_selects_shortcuts_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-sel".to_string();
+        c.name = "Apps".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 150.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 10.0;
+        c.shortcuts = ["One", "Two", "Three", "Four"]
+            .iter()
+            .map(|n| Item { name: (*n).to_string(), ..Default::default() })
+            .collect();
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_android = Some("android-sel".to_string());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let zone = app.container_content_rects.get(&0).copied().expect("zone panneau Android");
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 4, "4 raccourcis dans le panneau Android");
+        let start = Pos2::new(zone.left() + 2.0, zone.bottom() - 4.0);
+        let end = Pos2::new(zone.right() - 4.0, zone.top() + 4.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        let sel = app.container_selected.get(&0).cloned().unwrap_or_default();
+        assert_eq!(sel.len(), 4, "les 4 raccourcis Android sélectionnés: {:?}", sel);
+    }
+
+    #[test]
+    fn classic_shortcut_lines_and_football_negative_gaps_parse() {
+        let mut c = Container::default();
+        assert_eq!(c.shortcut_max_lines(), 1);
+        c.two_line_shortcuts = true;
+        assert_eq!(c.shortcut_max_lines(), 2);
+        c.shortcut_lines = 3;
+        assert_eq!(c.shortcut_max_lines(), 3);
+        c.shortcut_lines = 1;
+        assert_eq!(c.shortcut_max_lines(), 1);
+
+        let custom = serde_json::json!({
+            "RowGap": -12,
+            "CardGap": -8,
+            "LineGap": -6,
+            "VsGap": -4,
+            "TeamGap": -3,
+            "DateGap": -5
+        });
+        let cfg = football_g::config_from_custom(&custom, "classic", true, 10);
+        assert_eq!(cfg.row_gap, -12.0);
+        assert_eq!(cfg.card_gap, -8.0);
+        assert_eq!(cfg.line_gap, -6.0);
+        assert_eq!(cfg.vs_gap, -4.0);
+        assert_eq!(cfg.team_gap, -3.0);
+        assert_eq!(cfg.date_gap, -5.0);
     }
 
     #[test]

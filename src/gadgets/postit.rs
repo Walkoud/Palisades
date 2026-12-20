@@ -454,13 +454,30 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
                 p.rect_filled(hr, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x33));
             }
         }
+        // Un même clic peut être rejoué sur une 2e passe egui (multi-pass) :
+        // le toggle ne doit s'appliquer qu'une fois par frame, sinon le menu
+        // s'ouvre puis se referme aussitôt dans la même frame.
+        let frame_nr = ui.ctx().cumulative_frame_nr();
+        let toggle_key = ui.id().with("postit_toggle_frame");
+        let already_toggled = ui.ctx().data(|d| d.get_temp::<(u64, u8)>(toggle_key))
+            .map_or(false, |(f, _)| f == frame_nr);
         if r_a.clicked() {
-            *view.menu = if menu_kind == Some(1) { None } else { Some(1) };
-            opened_this_frame = menu_kind != Some(1);
+            if !already_toggled {
+                *view.menu = if menu_kind == Some(1) { None } else { Some(1) };
+                ui.ctx().data_mut(|d| d.insert_temp(toggle_key, (frame_nr, 1u8)));
+                opened_this_frame = menu_kind != Some(1);
+            } else {
+                opened_this_frame = true;
+            }
         }
         if r_bg.clicked() {
-            *view.menu = if menu_kind == Some(0) { None } else { Some(0) };
-            opened_this_frame = menu_kind != Some(0);
+            if !already_toggled {
+                *view.menu = if menu_kind == Some(0) { None } else { Some(0) };
+                ui.ctx().data_mut(|d| d.insert_temp(toggle_key, (frame_nr, 0u8)));
+                opened_this_frame = menu_kind != Some(0);
+            } else {
+                opened_this_frame = true;
+            }
         }
     }
 

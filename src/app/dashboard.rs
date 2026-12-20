@@ -9,6 +9,271 @@ const GUI_TEXT: Color32 = Color32::from_rgb(0xE2, 0xF1, 0xFF);
 const MUTED: Color32 = Color32::from_rgb(0x8A, 0x9C, 0xAE);
 const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
 
+/// Entrées de la barre de recherche du dashboard : (page, section/carte,
+/// libellé du réglage, mots-clés supplémentaires).
+const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
+    // --- Containers ---
+    (DashPage::Containers, "Container Properties", "Select Container", "container selection"),
+    (DashPage::Containers, "Container Properties", "Name", "title rename"),
+    (DashPage::Containers, "Container Properties", "Header Background", "header color"),
+    (DashPage::Containers, "Container Properties", "Body Background", "body color"),
+    (DashPage::Containers, "Container Properties", "Gradient angle", "gradient"),
+    (DashPage::Containers, "Container Properties", "Opacity", "transparency"),
+    (DashPage::Containers, "Container Properties", "Body Opacity", "transparency"),
+    (DashPage::Containers, "Container Properties", "Corner radius", "rounding"),
+    (DashPage::Containers, "Container Properties", "Show Title", "title"),
+    (DashPage::Containers, "Container Properties", "Title Font Size", "font"),
+    (DashPage::Containers, "Container Properties", "Icon size (header)", "header icon"),
+    (DashPage::Containers, "Container Properties", "Highlight on hover", "hover"),
+    (DashPage::Containers, "Container Properties", "Show resize handle", "handle"),
+    (DashPage::Containers, "Shortcuts", "Shortcuts", "add remove shortcut grid"),
+    (DashPage::Containers, "Configure SVG Buttons", "Edit Button Properties", "svg button"),
+    (DashPage::Containers, "Android Folder Settings", "Open the panel where you clicked", "android panel position"),
+    (DashPage::Containers, "Android Folder Settings", "Panel width", "android size"),
+    (DashPage::Containers, "Android Folder Settings", "Panel height", "android size"),
+    (DashPage::Containers, "Android Folder Settings", "Icon size", "android grid icon"),
+    (DashPage::Containers, "Android Folder Settings", "Icon spacing", "android gap"),
+    (DashPage::Containers, "Android Folder Settings", "Shortcut names max lines", "android lines wrap ellipsis"),
+    (DashPage::Containers, "Android Folder Settings", "Show panel title", "android header"),
+    (DashPage::Containers, "Android Folder Settings", "Title size", "android font"),
+    (DashPage::Containers, "Android Folder Settings", "Two-line title", "android title lines"),
+    (DashPage::Containers, "Android Folder Settings", "Show name under the tile", "android label"),
+    (DashPage::Containers, "Android Folder Settings", "Gap below the tile", "android label gap"),
+    (DashPage::Containers, "Android Folder Appearance", "Panel background color", "android color"),
+    (DashPage::Containers, "Android Folder Appearance", "Gradient background", "android gradient"),
+    (DashPage::Containers, "Android Folder Appearance", "Gradient angle", "android gradient"),
+    (DashPage::Containers, "Android Folder Appearance", "Panel background opacity", "android opacity"),
+    (DashPage::Containers, "Android Folder Appearance", "Open panel opacity", "android opacity"),
+    (DashPage::Containers, "Android Folder Appearance", "Closed tile opacity", "android opacity"),
+    (DashPage::Containers, "Android Folder Appearance", "Panel corner radius", "android round"),
+    (DashPage::Containers, "Android Folder Appearance", "Panel border", "android border"),
+    (DashPage::Containers, "Android Folder Appearance", "Tile corner radius", "android tile"),
+    (DashPage::Containers, "Android Folder Appearance", "Tile border", "android tile"),
+    (DashPage::Containers, "Android Folder Appearance", "Animation duration", "android speed"),
+    (DashPage::Containers, "Android Folder Appearance", "Backdrop dimming", "android backdrop"),
+    (DashPage::Containers, "Behavior", "Auto-hide when inactive", "autohide"),
+    (DashPage::Containers, "Behavior", "Hide delay", "autohide delay"),
+    (DashPage::Containers, "Behavior", "Curtain Mode", "curtain"),
+    (DashPage::Containers, "Behavior", "Curtain pinned", "curtain pin"),
+    (DashPage::Containers, "Behavior", "Curtain direction", "curtain side"),
+    (DashPage::Containers, "Behavior", "Curtain title", "curtain header"),
+    (DashPage::Containers, "Behavior", "Open Width", "curtain width"),
+    (DashPage::Containers, "Behavior", "Icon Size", "curtain icon"),
+    (DashPage::Containers, "Behavior", "Lock position", "lock"),
+    (DashPage::Containers, "Behavior", "Collapsed height", "collapsed"),
+    (DashPage::Containers, "Behavior", "Single-click to open", "single click double"),
+    (DashPage::Containers, "Behavior", "Visible", "show hide"),
+    (DashPage::Containers, "Behavior", "Android Folder", "android"),
+    (DashPage::Containers, "Behavior", "Use shell context menu", "context menu right click"),
+    (DashPage::Containers, "Containers", "Show shortcut arrow", "arrow"),
+    (DashPage::Containers, "Containers", "View mode", "icons details"),
+    (DashPage::Containers, "Containers", "Icon size", "shortcut icon"),
+    (DashPage::Containers, "Containers", "Animation speed", "collapse expand speed"),
+    (DashPage::Containers, "Containers", "Shortcut names max lines", "classic lines wrap ellipsis two-line"),
+    (DashPage::Containers, "Containers", "Show item counter", "counter count"),
+    (DashPage::Containers, "Containers", "Auto-Sort Categories", "autosort categories"),
+    (DashPage::Containers, "Containers", "Import matching", "autosort import"),
+    (DashPage::Containers, "Containers", "Sort all", "autosort sort"),
+    (DashPage::Containers, "Colors", "Header Background", "header color"),
+    (DashPage::Containers, "Colors", "Body Background", "body color"),
+    (DashPage::Containers, "Colors", "Title Color", "color"),
+    (DashPage::Containers, "Colors", "Labels Color", "labels color"),
+    (DashPage::Containers, "Colors", "Gradient", "gradient"),
+    (DashPage::Containers, "Colors", "Header gradient", "gradient"),
+    (DashPage::Containers, "Colors", "Body gradient", "gradient"),
+    (DashPage::Containers, "Colors", "Opacity", "transparency"),
+    (DashPage::Containers, "Colors", "Body Opacity", "transparency"),
+    (DashPage::Containers, "Colors", "Opacity Inactive", "idle opacity"),
+    (DashPage::Containers, "Colors", "Opacity Active", "hover opacity"),
+    (DashPage::Containers, "Colors", "Corner radius", "rounding"),
+    (DashPage::Containers, "Colors", "Rounded Corners", "rounding"),
+    (DashPage::Containers, "Colors", "Show Border", "border"),
+    (DashPage::Containers, "Colors", "Border Color", "border"),
+    (DashPage::Containers, "Colors", "Show Title", "title"),
+    (DashPage::Containers, "Colors", "Title Font Size", "font"),
+    (DashPage::Containers, "Colors", "Icon size (header)", "header icon"),
+    (DashPage::Containers, "Colors", "Highlight on hover", "hover"),
+    (DashPage::Containers, "Colors", "Show resize handle", "handle"),
+    (DashPage::Containers, "Application Settings", "Enable filter", "filter"),
+    (DashPage::Containers, "Application Settings", "SVG Button Container", "svg"),
+    (DashPage::Containers, "Application Settings", "Type (filter)", "filter type"),
+    (DashPage::Containers, "Application Settings", "Pattern (filter)", "filter pattern"),
+    (DashPage::Containers, "Application Settings", "Title Font Family", "font"),
+    (DashPage::Containers, "Folder Portal", "Path", "folder portal directory sync"),
+    (DashPage::Containers, "Private Box", "Set Password", "private box password lock"),
+    (DashPage::Containers, "Backup & Administration", "Backup & Administration", "export import backup restore"),
+    // --- Defaults ---
+    (DashPage::Defaults, "Default Options", "Default Options", "defaults"),
+    (DashPage::Defaults, "Colors", "Opacity (inactive)", "idle"),
+    (DashPage::Defaults, "Colors", "Opacity (active)", "hover"),
+    (DashPage::Defaults, "Colors", "Opacity", "transparency"),
+    (DashPage::Defaults, "Colors", "Body Opacity", "transparency"),
+    (DashPage::Defaults, "Colors", "Icon size", "icon"),
+    (DashPage::Defaults, "Colors", "Anim. speed", "animation"),
+    (DashPage::Defaults, "Colors", "Corner radius", "rounding"),
+    (DashPage::Defaults, "Header", "Show title", "title"),
+    (DashPage::Defaults, "Header", "Title font size", "font"),
+    (DashPage::Defaults, "Header", "Title alignment", "align"),
+    (DashPage::Defaults, "Header", "Icon size", "header icon"),
+    (DashPage::Defaults, "Header", "Highlight on hover", "hover"),
+    (DashPage::Defaults, "Behavior", "Auto-hide", "autohide"),
+    (DashPage::Defaults, "Behavior", "Delay (ms)", "autohide delay"),
+    (DashPage::Defaults, "Behavior", "Collapsed height", "collapsed"),
+    (DashPage::Defaults, "Behavior", "Lock", "lock position"),
+    (DashPage::Defaults, "Behavior", "Open with single click", "single click double"),
+    (DashPage::Defaults, "Behavior", "Shortcut names max lines", "lines wrap ellipsis two-line"),
+    (DashPage::Defaults, "Behavior", "Rounded Corners", "rounding"),
+    (DashPage::Defaults, "Behavior", "Show Border", "border"),
+    (DashPage::Defaults, "Behavior", "Border Color", "border"),
+    (DashPage::Defaults, "Behavior", "Show Item Counter", "counter"),
+    (DashPage::Defaults, "Behavior", "Show shortcut arrow", "arrow"),
+    (DashPage::Defaults, "Behavior", "Show resize handle", "handle"),
+    (DashPage::Defaults, "Behavior", "Show Recycle Bin", "recycle bin"),
+    (DashPage::Defaults, "Behavior", "Only native shell menu on right-click", "shell context menu"),
+    (DashPage::Defaults, "Behavior", "Use shell context menu", "shell context menu"),
+    (DashPage::Defaults, "Behavior", "Auto-sort new desktop shortcuts", "autosort"),
+    (DashPage::Defaults, "Default Colors", "Header Background", "color"),
+    (DashPage::Defaults, "Default Colors", "Body Background", "color"),
+    (DashPage::Defaults, "Default Colors", "Gradient", "gradient"),
+    (DashPage::Defaults, "Default Colors", "Header gradient", "gradient"),
+    (DashPage::Defaults, "Default Colors", "Body gradient", "gradient"),
+    // --- Desk Settings ---
+    (DashPage::DeskSettings, "Global Theme", "Global opacity", "transparency theme"),
+    (DashPage::DeskSettings, "Widgets", "Show Dynamic Island on desktop", "island"),
+    (DashPage::DeskSettings, "Widgets", "Pin Now Playing bar to taskbar", "now playing bar taskbar"),
+    (DashPage::DeskSettings, "Now Playing", "Now Playing", "media bar cover seek controls"),
+    (DashPage::DeskSettings, "Snap / Grid", "Snap to screen edges and other containers", "snap grid magnet"),
+    (DashPage::DeskSettings, "Desktop", "Show resize handle", "handle"),
+    (DashPage::DeskSettings, "Desktop", "Open desktop icons with a single click", "single click overlay"),
+    (DashPage::DeskSettings, "Desktop", "Single-click: containers", "single click shortcuts android"),
+    (DashPage::DeskSettings, "Football", "Show crests", "football logos"),
+    (DashPage::DeskSettings, "Football", "Auto-refresh", "football refresh minutes"),
+    // --- Snapshots ---
+    (DashPage::Snapshots, "Snapshots", "Snapshots", "save restore snapshot layout"),
+    // --- Themes ---
+    (DashPage::Themes, "Themes Manager", "Themes Manager", "theme xaml create apply"),
+    // --- Plugins ---
+    (DashPage::Plugins, "Plugins Manager", "Plugins Manager", "plugins widgets gadgets"),
+    (DashPage::Plugins, "Football Settings", "Show Crests", "football logos"),
+    (DashPage::Plugins, "Football Settings", "Logo size", "football crest size"),
+    (DashPage::Plugins, "Football Settings", "Finished hours", "football past"),
+    (DashPage::Plugins, "Football Settings", "Finished Header", "football past header"),
+    (DashPage::Plugins, "Football Settings", "Finished Dates", "football past dates"),
+    (DashPage::Plugins, "Football Settings", "Card Theme", "football classic dark"),
+    (DashPage::Plugins, "Football Settings", "Card Size", "football scale"),
+    (DashPage::Plugins, "Football Settings", "Team name format", "football names full abbr compact"),
+    (DashPage::Plugins, "Football Settings", "Text colors", "football colors live finished"),
+    (DashPage::Plugins, "Football Settings", "Spacing / Gaps (px)", "football row card line vs team date gap"),
+    (DashPage::Plugins, "Football Settings", "Row gap (classic)", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "Card gap (dark)", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "Line gap (date to teams)", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "VS / score gap", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "Crest to team name gap", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "Gap after date band", "football spacing"),
+    (DashPage::Plugins, "Football Settings", "Show Live on Discord", "football discord"),
+    (DashPage::Plugins, "Football Settings", "Bg Opacity", "football widget opacity"),
+    (DashPage::Plugins, "Football Settings", "Border Width", "football widget border"),
+    (DashPage::Plugins, "Football Settings", "Corner Radius", "football widget corner"),
+    (DashPage::Plugins, "Football Settings", "Width", "football widget size"),
+    (DashPage::Plugins, "Football Settings", "Height", "football widget size"),
+    (DashPage::Plugins, "Football Settings", "Position X", "football widget position"),
+    (DashPage::Plugins, "Football Settings", "Position Y", "football widget position"),
+    (DashPage::Plugins, "Basic Settings", "Hide Header Bar", "widget header"),
+    (DashPage::Plugins, "Basic Settings", "Lock widget", "widget lock drag"),
+    (DashPage::Plugins, "Basic Settings", "Pin to taskbar", "widget pin"),
+    (DashPage::Plugins, "Basic Settings", "Show Seconds", "clock"),
+    (DashPage::Plugins, "Basic Settings", "24-Hour Format", "clock"),
+    (DashPage::Plugins, "Basic Settings", "Show CPU stats", "sysmon"),
+    (DashPage::Plugins, "Basic Settings", "Show Memory stats", "sysmon"),
+    (DashPage::Plugins, "Palisades", "Palisades", "container widget properties"),
+    // --- Dynamic Island ---
+    (DashPage::Island, "Dynamic Island", "Show Dynamic Island on desktop", "island"),
+    (DashPage::Island, "Dynamic Island", "Placement", "island position"),
+    (DashPage::Island, "Dynamic Island", "Offset X", "island position"),
+    (DashPage::Island, "Dynamic Island", "Offset Y", "island position"),
+    (DashPage::Island, "Dynamic Island", "Opacity", "island transparency"),
+    (DashPage::Island, "Dynamic Island", "Corner radius", "island rounding"),
+    (DashPage::Island, "Animations", "Hover open", "island animation ms"),
+    (DashPage::Island, "Animations", "Hover close", "island animation ms"),
+    (DashPage::Island, "Animations", "Expand", "island animation ms"),
+    (DashPage::Island, "Widgets in the island", "Widgets in the island", "island widgets clock radio football post-it portal"),
+    (DashPage::Island, "Widgets in the island", "Expanded height", "island height"),
+    // --- App Settings ---
+    (DashPage::AppSettings, "Application Settings", "Start with Windows", "autostart startup"),
+    (DashPage::AppSettings, "Application Settings", "Language", "english french"),
+    (DashPage::AppSettings, "Desktop Auto-Sort", "Auto-sort new desktop shortcuts", "autosort"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show what I listen to on Discord", "discord presence"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Private mode", "discord hide titles covers"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show when nothing is playing", "discord idle"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show when paused", "discord paused"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show elapsed timer", "discord elapsed"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show source app", "discord app"),
+    (DashPage::AppSettings, "Discord Rich Presence", "Show buttons on presence", "discord buttons"),
+    (DashPage::AppSettings, "Snapshots & Auto-backup", "Auto snapshot on resolution change", "snapshot backup"),
+    (DashPage::AppSettings, "Backup & Administration", "Backup & Administration", "export import backup restore reset database"),
+    (DashPage::AppSettings, "Updates", "Updates", "version update"),
+    (DashPage::AppSettings, "Performance", "Pause Palisades when a fullscreen app is focused", "fullscreen game pause performance"),
+    (DashPage::AppSettings, "Palisades", "Palisades", "version about"),
+];
+
+fn dash_page_title(page: DashPage) -> &'static str {
+    match page {
+        DashPage::Dashboard => "Dashboard",
+        DashPage::Containers => "Containers",
+        DashPage::Defaults => "Defaults",
+        DashPage::DeskSettings => "Desk Settings",
+        DashPage::Snapshots => "Snapshots",
+        DashPage::Themes => "Themes Manager",
+        DashPage::Plugins => "Plugins Manager",
+        DashPage::Island => "Dynamic Island",
+        DashPage::AppSettings => "App Settings",
+    }
+}
+
+/// Résultats de recherche du dashboard (page, section/carte, libellé).
+fn dash_search_results(
+    query: &str,
+    all_pages: bool,
+    current: DashPage,
+) -> Vec<(DashPage, &'static str, &'static str)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (page, section, label, keywords) in DASH_SEARCH_INDEX {
+        if !all_pages && *page != current {
+            continue;
+        }
+        let hay = format!("{} {} {}", section, label, keywords).to_lowercase();
+        if hay.contains(&q) {
+            out.push((*page, *section, *label));
+            if out.len() >= 80 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn search_result_row(ui: &mut Ui, page: &str, label: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+    let p = ui.painter().clone();
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x14));
+    }
+    let x = rect.left() + 24.0;
+    let max_w = (rect.width() - 32.0).max(20.0);
+    let title = truncate_to_width(ui, page, egui::FontId::proportional(9.0), max_w);
+    let lbl = truncate_to_width(ui, label, egui::FontId::proportional(11.0), max_w);
+    p.text(Pos2::new(x, rect.top() + 11.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(9.0), ACCENT);
+    p.text(Pos2::new(x, rect.top() + 25.0), egui::Align2::LEFT_CENTER, lbl, egui::FontId::proportional(11.0), GUI_TEXT);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
 fn semibold_family() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
 }
@@ -356,6 +621,35 @@ fn arctic_toggle(p: &egui::Painter, sw: Rect, value: bool, hovered: bool) {
 }
 
 /// Slider du thème Arctic : piste 4 px couleur bordure, pouce 12x20 accent.
+/// ComboBox « Shortcut names max lines » (1..3) pour les conteneurs classiques.
+fn shortcut_lines_combo(ui: &mut Ui, id_salt: &str, c: &mut Container) -> bool {
+    let cur = c.shortcut_max_lines() as u32;
+    let mut sel = cur;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Shortcut names max lines").size(10.0).color(MUTED));
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(90.0)
+            .selected_text(format!("{} line{}", sel, if sel > 1 { "s" } else { "" }))
+            .show_ui(ui, |ui| {
+                for n in 1..=3u32 {
+                    if ui
+                        .selectable_label(sel == n, format!("{} line{}", n, if n > 1 { "s" } else { "" }))
+                        .clicked()
+                    {
+                        sel = n;
+                    }
+                }
+            });
+    });
+    if sel != cur {
+        c.shortcut_lines = sel;
+        c.two_line_shortcuts = sel > 1;
+        true
+    } else {
+        false
+    }
+}
+
 fn arctic_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, label: &str) -> bool {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(label).size(10.0).color(MUTED));
@@ -415,6 +709,18 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 }
 
 fn card_title(ui: &mut Ui, text: &str) {
+    // Résultat de recherche du dashboard : amener la carte correspondante
+    // dans la zone visible du ScrollArea.
+    let target = ui.ctx().data(|d| d.get_temp::<String>(Id::new("dash_scroll_target")));
+    if let Some(t) = target {
+        if t.eq_ignore_ascii_case(text) {
+            ui.scroll_to_rect(
+                Rect::from_min_size(ui.cursor().min, Vec2::new(2.0, 2.0)),
+                Some(egui::Align::Center),
+            );
+            ui.ctx().data_mut(|d| d.remove::<String>(Id::new("dash_scroll_target")));
+        }
+    }
     ui.label(egui::RichText::new(text).size(16.0).strong().color(ACCENT));
     ui.add_space(8.0);
 }
@@ -572,6 +878,7 @@ impl PalisadesApp {
 
         let logo_tex = self.dash_logo_tex(ui.ctx());
         let mut nav_pick: Option<DashPage> = None;
+        let mut nav_section: Option<&'static str> = None;
         let mut do_reboot = false;
         egui::Panel::left("dash_nav")
             .exact_size(220.0)
@@ -606,14 +913,50 @@ impl PalisadesApp {
                         ui.label(egui::RichText::new("Desktop Customization Suite").size(10.0).color(SMALL));
                     });
                 });
-                ui.add_space(28.0);
+                // Barre de recherche : tout le dashboard ou seulement la page courante.
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    let w = 172.0;
+                    let _ = arctic_text_edit(ui, &mut self.dash_search, w, "Search settings...");
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    let all = self.dash_search_all;
+                    if ui.selectable_label(all, egui::RichText::new("All").size(10.0)).clicked() {
+                        self.dash_search_all = true;
+                    }
+                    if ui.selectable_label(!all, egui::RichText::new("This page").size(10.0)).clicked() {
+                        self.dash_search_all = false;
+                    }
+                });
+                ui.add_space(10.0);
                 let nav_h = (ui.available_height() - 116.0).max(120.0);
                 let dash_page = self.dash_page;
+                let search_all = self.dash_search_all;
+                let query = self.dash_search.trim().to_lowercase();
                 let cache = &mut self.dash_logo;
                 egui::ScrollArea::vertical()
                     .id_salt("dash_nav_scroll")
                     .max_height(nav_h)
                     .show(ui, |ui| {
+                        if !query.is_empty() {
+                            let results = dash_search_results(&query, search_all, dash_page);
+                            for (page, section, label) in &results {
+                                if search_result_row(ui, dash_page_title(*page), label) {
+                                    nav_pick = Some(*page);
+                                    nav_section = Some(section);
+                                }
+                            }
+                            if results.is_empty() {
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(24.0);
+                                    ui.label(egui::RichText::new("No matches").size(11.0).color(MUTED));
+                                });
+                            }
+                        } else {
                         let pages: [(DashPage, &str, NavIcon, &str); 8] = [
                             (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
                             (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
@@ -630,6 +973,7 @@ impl PalisadesApp {
                             if sidebar_button(ui, label, tex.as_ref(), icon, dash_page == page) {
                                 nav_pick = Some(page);
                             }
+                        }
                         }
                     });
                 let reboot_tex = Self::nav_icon_tex(ui.ctx(), cache, "RebootBtn");
@@ -649,6 +993,11 @@ impl PalisadesApp {
             });
         if let Some(p) = nav_pick {
             self.dash_page = p;
+            if let Some(sec) = nav_section {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
+                });
+            }
         }
         if do_reboot {
             if let Ok(exe) = std::env::current_exe() {
@@ -685,6 +1034,9 @@ impl PalisadesApp {
         if let Some(i) = remove_c.get() {
             if i < self.config.containers.len() {
                 self.config.containers.remove(i);
+                self.container_selected.clear();
+                self.container_rect_sel = None;
+                self.shortcut_drag = None;
                 if self.selected_container == Some(i) {
                     self.selected_container = None;
                 }
@@ -1864,7 +2216,7 @@ impl PalisadesApp {
                 });
                 changed |= arctic_slider(ui, &mut c.shortcut_icon_size, 24.0, 64.0, "Icon size");
                 changed |= arctic_slider(ui, &mut c.animation_speed_ms, 100.0, 1000.0, "Animation speed");
-                changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line shortcut names");
+                changed |= shortcut_lines_combo(ui, "cont_shortcut_lines", c);
                 changed |= arctic_switch(ui, &mut c.show_counter, "Show item counter");
                 ui.label("Auto-Sort Categories");
                 ui.horizontal_wrapped(|ui| {
@@ -1980,7 +2332,7 @@ impl PalisadesApp {
                     let c = &mut self.config.containers[i];
                     changed |= arctic_text_edit(ui, &mut c.folder_portal_path, edit_w, "C:\\Users\\...");
                 });
-                ui.label("Content is synced live from this folder.");
+                ui.label("Content is synced live from this folder (overrides stored shortcuts, including Android Folders).");
             });
 
             // -------- Private Box --------
@@ -2127,7 +2479,7 @@ impl PalisadesApp {
                 d.open_on_double_click = !single;
                 changed = true;
             }
-            changed |= arctic_switch(ui, &mut d.two_line_shortcuts, "Two-line shortcut names");
+            changed |= shortcut_lines_combo(ui, "default_shortcut_lines", d);
             changed |= arctic_switch(ui, &mut d.rounded_corners, "Rounded Corners");
             changed |= arctic_switch(ui, &mut d.show_border, "Show Border");
             if d.border_color.is_empty() {
@@ -3700,7 +4052,7 @@ impl PalisadesApp {
                 changed |= arctic_switch(ui, &mut c.rounded_corners, "Rounded Corners");
                 changed |= arctic_switch(ui, &mut c.show_border, "Show Border");
                 changed |= arctic_switch(ui, &mut c.show_counter, "Show item counter");
-                changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line shortcut names");
+                changed |= shortcut_lines_combo(ui, "palisades_shortcut_lines", c);
                 changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
                 changed |= arctic_switch(ui, &mut c.show_resize_handle, "Show resize handle");
                 changed |= arctic_switch(ui, &mut c.show_recycle_bin, "Show Recycle Bin");
@@ -4202,7 +4554,7 @@ impl PalisadesApp {
                         ("DateGap", "Gap after date band", 4.0, 30.0),
                     ] {
                         let mut v = fget_u(g, key, def) as f32;
-                        if arctic_slider(ui, &mut v, 0.0, max, label) {
+                        if arctic_slider(ui, &mut v, -max, max, label) {
                             custom_set(g, key, serde_json::json!(v));
                             changed = true;
                         }
@@ -5180,5 +5532,33 @@ impl PalisadesApp {
             }
         }
         ctx.request_repaint_after(Duration::from_millis(if self.media.playing { 500 } else { 1000 }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_search_filters_all_or_current_page() {
+        let all = dash_search_results("football", true, DashPage::Island);
+        assert!(all
+            .iter()
+            .any(|(p, sec, _)| *p == DashPage::Plugins && sec.contains("Football")));
+        let current = dash_search_results("football", false, DashPage::Island);
+        assert!(!current.is_empty());
+        assert!(current.iter().all(|(p, _, _)| *p == DashPage::Island));
+        let empty = dash_search_results("   ", true, DashPage::Island);
+        assert!(empty.is_empty());
+        let lines = dash_search_results("shortcut names max lines", true, DashPage::Defaults);
+        assert!(lines
+            .iter()
+            .any(|(p, _, l)| *p == DashPage::Defaults && l.contains("Shortcut names")));
+        let gaps = dash_search_results("row gap", true, DashPage::Island);
+        assert!(gaps
+            .iter()
+            .any(|(p, sec, l)| *p == DashPage::Plugins
+                && sec.contains("Football")
+                && l.contains("Row gap")));
     }
 }
