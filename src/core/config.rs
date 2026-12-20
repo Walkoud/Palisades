@@ -115,6 +115,11 @@ pub struct Settings {
     pub island_spring_stiffness: f32,
     #[serde(default = "d_island_spring_b")]
     pub island_spring_bounce: u32,
+    /// Migration unique : la build précédente avait enregistré Liquid Glass par
+    /// défaut pour l'îlot ; on remet Solid une fois pour retrouver le thème
+    /// AMOLED opaque d'origine. Ensuite le choix de l'utilisateur est respecté.
+    #[serde(default)]
+    pub island_glass_migrated: bool,
     // ---- Matériau / verre global (conteneurs, gadgets, dashboard, menus, barres) ----
     #[serde(default = "d_ui_material")]
     pub ui_material: String,
@@ -204,7 +209,7 @@ fn d_island_fade_ms() -> u64 { 240 }
 fn d_island_custom_left() -> f32 { 300.0 }
 fn d_island_custom_top() -> f32 { 8.0 }
 fn d_ui_material() -> String { "Solid".to_string() }
-fn d_island_material() -> String { "Liquid Glass".to_string() }
+fn d_island_material() -> String { "Solid".to_string() }
 fn d_island_glass_bg() -> f32 { 0.15 }
 fn d_island_glass_spec() -> f32 { 0.70 }
 fn d_island_glass_refr() -> f32 { 0.80 }
@@ -320,6 +325,7 @@ impl Default for Settings {
             island_blur_strength: d_island_blur(),
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
+            island_glass_migrated: false,
             ui_material: d_ui_material(),
             ui_glass_bg_opacity: d_island_glass_bg(),
             ui_glass_specular: d_island_glass_spec(),

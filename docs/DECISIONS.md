@@ -250,3 +250,11 @@ Décision : ajouter Settings.ui_glass_migrated (défaut false). Au chargement, s
 Raison : l'utilisateur voyait encore le verre partout et voulait retrouver l'apparence d'avant ; l'îlot conserve son matériau verre demandé séparément.
 
 Conséquence : test de migration ajouté, 89 tests verts.
+
+## ADR-038 - Dynamic Island : matériau Solid par défaut et migration (2026-12-20, accepté ; précise ADR-036)
+
+Décision : island_material par défaut = Solid (l'îlot suit le thème choisi, ex. AMOLED = noir opaque). Ajout Settings.island_glass_migrated (défaut false) : au chargement, si false, island_material est remis à Solid, le flag passe à true et la config est marquée modifiée. L'option Material (Solid/Acrylic/Liquid Glass) et les réglages verre restent dans la page Dynamic Island ; une fois le flag à true, le choix explicite de l'utilisateur est conservé.
+
+Raison : l'utilisateur avait le thème AMOLED mais voyait l'îlot en verre/acrylique à cause du défaut Liquid Glass enregistré par la build précédente.
+
+Conséquence : défaut et migration testés, 89 tests verts.

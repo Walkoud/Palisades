@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Dynamic Island : thème AMOLED de nouveau opaque (2026-12-20)
+- L'îlot avait `island_material = Liquid Glass` enregistré par la build précédente, d'où l'aspect verre/acrylique même avec le thème AMOLED.
+- Défaut remis à **Solid** + migration unique : `island_material` repasse à Solid au lancement (l'îlot redevient le noir AMOLED opaque d'origine). L'option Material reste dans la page Dynamic Island si tu veux le verre plus tard.
+- Tests : 89 verts.
+
 ### Verre et thèmes : options ajoutées, rien d'appliqué d'office (2026-12-20)
 - Migration unique : une config enregistrée avec `ui_material = Liquid Glass` par la build précédente revient à **Solid** (apparence d'origine sur conteneurs, Android Folder, gadgets, dashboard, menus et barres). L'îlot garde son verre.
 - Le matériau global par défaut reste **Solid** : conteneurs, Android Folder, gadgets, dashboard, menus et barres gardent leur apparence d'origine tant que l'utilisateur ne choisit pas Acrylic ou Liquid Glass.

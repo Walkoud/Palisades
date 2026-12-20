@@ -2272,6 +2272,14 @@ impl PalisadesApp {
             clamp_f32(&mut s.ui_glass_refraction, 0.05, 1.0, &mut android_fixed);
             clamp_f32(&mut s.ui_glass_magnify, 1.0, 1.5, &mut android_fixed);
             clamp_f32(&mut s.ui_blur_strength, 4.0, 36.0, &mut android_fixed);
+            if !s.island_glass_migrated {
+                if s.island_material != "Solid" {
+                    s.island_material = "Solid".to_string();
+                    android_fixed = true;
+                }
+                s.island_glass_migrated = true;
+                android_fixed = true;
+            }
             if !s.ui_glass_migrated {
                 if s.ui_material != "Solid" {
                     s.ui_material = "Solid".to_string();
@@ -9169,13 +9177,14 @@ mod tests {
         cfg.settings.island_fade_ms = 120;
         cfg.settings.island_corner_radius = 16.0;
         cfg.settings.island_opacity = 80.0;
+        cfg.settings.island_glass_migrated = true;
         cfg.settings.island_material = "Acrylic".into();
         cfg.settings.island_spring_stiffness = 320.0;
         cfg.settings.island_spring_bounce = 20;
         assert_eq!(cfg.settings.island_material, "Acrylic");
         assert_eq!(
             crate::core::config::Settings::default().island_material,
-            "Liquid Glass"
+            "Solid"
         );
         let cid = cfg.containers[0].id.clone();
         cfg.settings.island_widgets = vec!["Clock".into(), format!("ContainerPortal:{}", cid)];
