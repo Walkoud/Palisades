@@ -32,11 +32,32 @@ pub struct Tween {
     start: Instant,
     duration: Duration,
     easing: Easing,
+    /// Paramètres ressort (omega, zeta) si l'animation est un ressort amorti.
+    spring: Option<(f32, f32)>,
 }
 
 impl Tween {
     pub fn new(from: f32, to: f32, start: Instant, duration: Duration, easing: Easing) -> Self {
-        Tween { from, to, start, duration, easing }
+        Tween { from, to, start, duration, easing, spring: None }
+    }
+
+    /// Ressort amorti analytique : x(t) = 1 - e^(-ζωt)(cos(ωd t) + ζ/√(1-ζ²) sin(ωd t)).
+    pub fn new_spring(
+        from: f32,
+        to: f32,
+        start: Instant,
+        duration: Duration,
+        omega: f32,
+        zeta: f32,
+    ) -> Self {
+        Tween {
+            from,
+            to,
+            start,
+            duration,
+            easing: Easing::Linear,
+            spring: Some((omega.max(1.0), zeta.clamp(0.2, 1.5))),
+        }
     }
 
     pub fn target(&self) -> f32 {
@@ -59,6 +80,7 @@ impl Tween {
         self.start = now;
         self.duration = duration;
         self.easing = easing;
+        self.spring = None;
     }
 
     pub fn sample(&self, now: Instant) -> f32 {
@@ -70,6 +92,18 @@ impl Tween {
         let t = (elapsed / total).clamp(0.0, 1.0);
         if t >= 1.0 {
             return self.to;
+        }
+        if let Some((omega, zeta)) = self.spring {
+            let x = omega * self.duration.as_secs_f32() * t;
+            let step = if zeta >= 0.999 {
+                1.0 - (-x).exp() * (1.0 + x)
+            } else {
+                let wd = omega * (1.0 - zeta * zeta).sqrt();
+                let tt = self.duration.as_secs_f32() * t;
+                1.0 - (-zeta * omega * tt).exp()
+                    * ((wd * tt).cos() + zeta / (1.0 - zeta * zeta).sqrt() * (wd * tt).sin())
+            };
+            return self.from + (self.to - self.from) * step;
         }
         self.from + (self.to - self.from) * self.easing.apply(t)
     }
@@ -172,6 +206,44 @@ impl ExpandAnimator {
         (v, animating)
     }
 
+    /// Animation ressort amorti (inspirée Wacisland) : `stiffness` 160..460 et
+    /// `bounce` 0..40 (0 = critique sans dépassement, 40 = rebond marqué).
+    /// `duration_ms` borne le temps de stabilisation ; la valeur peut dépasser
+    /// 1 (ou passer sous 0) pendant le rebond.
+    pub fn update_spring(
+        &mut self,
+        expanded: bool,
+        now: Instant,
+        duration_ms: f32,
+        stiffness: f32,
+        bounce: u32,
+    ) -> (f32, bool) {
+        let to = if expanded { 1.0 } else { 0.0 };
+        let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
+        if (to - self.target).abs() > 0.001 {
+            if let Some(old) = self.tween.as_ref() {
+                self.value = old.sample(now);
+            }
+            // Omega calé sur la durée choisie (4.6 ≈ -ln(0.01) : stabilisé à ~1 %).
+            let omega = 4.6 / dur.as_secs_f32();
+            let zeta = (1.0 - (bounce.min(40) as f32) / 100.0).clamp(0.55, 1.0);
+            let tw = Tween::new_spring(self.value, to, now, dur, omega, zeta);
+            self.value = tw.sample(now);
+            self.tween = Some(tw);
+            self.target = to;
+        }
+        let (v, animating) = match &self.tween {
+            Some(tw) if tw.is_done(now) => {
+                self.tween = None;
+                (to, false)
+            }
+            Some(tw) => (tw.sample(now), true),
+            None => (to, false),
+        };
+        self.value = v;
+        (v, animating)
+    }
+
     /// Dernière progression calculée (0 = replié, 1 = étendu).
     pub fn value(&self) -> f32 {
         self.value
@@ -198,6 +270,33 @@ mod tests {
         // Hors bornes clampé
         assert_eq!(Easing::Linear.apply(-1.0), 0.0);
         assert_eq!(Easing::Linear.apply(2.0), 1.0);
+    }
+
+    #[test]
+    fn spring_easing_overshoots_with_bounce_and_settles() {
+        let start = Instant::now();
+        let mut a = ExpandAnimator::default();
+        // Bounce 34 -> zeta 0.66 : dépasse 1 puis revient à 1 à la fin.
+        let (v0, anim) = a.update_spring(true, start, 300.0, 290.0, 34);
+        assert!(anim);
+        assert_eq!(v0, 0.0);
+        let mut peak = 0.0f32;
+        for ms in 1..300 {
+            let (v, _) = a.update_spring(true, start + Duration::from_millis(ms), 300.0, 290.0, 34);
+            peak = peak.max(v);
+        }
+        assert!(peak > 1.02, "le ressort doit dépasser 1 (peak {peak})");
+        let (v_end, anim) = a.update_spring(true, start + Duration::from_millis(300), 300.0, 290.0, 34);
+        assert!(!anim);
+        assert_eq!(v_end, 1.0);
+        // Bounce 0 -> critique, aucun dépassement.
+        let mut b = ExpandAnimator::default();
+        let mut peak2 = 0.0f32;
+        for ms in 1..300 {
+            let (v, _) = b.update_spring(true, start + Duration::from_millis(ms), 300.0, 290.0, 0);
+            peak2 = peak2.max(v);
+        }
+        assert!(peak2 <= 1.0001, "sans bounce pas de dépassement (peak {peak2})");
     }
 
     #[test]

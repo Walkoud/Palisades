@@ -62,15 +62,68 @@ pub fn view_size_for(t: f32, expanded: (f32, f32)) -> (f32, f32) {
     )
 }
 
-#[derive(Debug, Default)]
+/// Position du contrôle Îlot (racine repliée) pour un placement du .NET :
+/// marges 12 px sur les bords gauche/droite, 12 px en bas, offsets signés
+/// (+X vers la droite, +Y vers le bas), position libre pour Custom.
+pub fn placement_xy_custom(
+    placement: &str,
+    screen_w: f32,
+    screen_h: f32,
+    size: (f32, f32),
+    off_x: f32,
+    off_y: f32,
+    custom_left: f32,
+    custom_top: f32,
+) -> (f32, f32) {
+    let (w, h) = size;
+    let (bx, by) = match placement {
+        "TopLeft" => (12.0 + off_x, off_y),
+        "TopRight" => (screen_w - w - 12.0 + off_x, off_y),
+        "BottomCenter" => (((screen_w - w) * 0.5).max(0.0), screen_h - h - 12.0 + off_y),
+        "BottomLeft" => (12.0 + off_x, screen_h - h - 12.0 + off_y),
+        "BottomRight" => (screen_w - w - 12.0 + off_x, screen_h - h - 12.0 + off_y),
+        "Custom" => (custom_left, custom_top),
+        // TopCenter (défaut)
+        _ => (((screen_w - w) * 0.5).max(0.0), off_y),
+    };
+    (
+        bx.clamp(0.0, (screen_w - w).max(0.0)),
+        by.clamp(0.0, (screen_h - h).max(0.0)),
+    )
+}
+
+#[derive(Debug)]
 pub struct IslandState {
     pub index: usize,
     pub expanded: bool,
     pub pinned: bool,
     anim: ExpandAnimator,
+    fade: ExpandAnimator,
+    spring_stiffness: f32,
+    spring_bounce: u32,
+}
+
+impl Default for IslandState {
+    fn default() -> Self {
+        IslandState {
+            index: 0,
+            expanded: false,
+            pinned: false,
+            anim: ExpandAnimator::default(),
+            fade: ExpandAnimator::default(),
+            spring_stiffness: 290.0,
+            spring_bounce: 34,
+        }
+    }
 }
 
 impl IslandState {
+    /// Règle les paramètres du ressort d'expand (Wacisland : stiffness/bounce).
+    pub fn set_spring(&mut self, stiffness: f32, bounce: u32) {
+        self.spring_stiffness = stiffness.clamp(160.0, 460.0);
+        self.spring_bounce = bounce.min(40);
+    }
+
     pub fn next(&mut self, count: usize) {
         if count > 0 {
             self.index = (self.index + 1) % count;
@@ -123,9 +176,60 @@ impl IslandState {
         ((iw, ih), pos, animating)
     }
 
+    /// Géométrie configurée (Largeur/Max width, Expand upwards, pin barre) :
+    /// nchor est le coin haut-gauche de la racine repliée (44 px de haut).
+    /// En Expand upwards ou en ancrage bas, la pastille reste fixe et le
+    /// panneau grandit vers le haut ; sinon le panneau grandit vers le bas.
+    pub fn viewport_configured(
+        &mut self,
+        now: Instant,
+        duration_ms: f32,
+        screen_w: f32,
+        screen_h: f32,
+        width: f32,
+        expanded_h: f32,
+        anchor: (f32, f32),
+        expand_up: bool,
+        bottom_anchored: bool,
+    ) -> ((f32, f32), (f32, f32), bool) {
+        let (t, animating) = self.anim.update_spring(
+            self.expanded,
+            now,
+            duration_ms,
+            self.spring_stiffness,
+            self.spring_bounce,
+        );
+        let tc = t.clamp(0.0, 1.0);
+        let collapsed_h = 44.0;
+        let h = collapsed_h + (expanded_h.max(collapsed_h) - collapsed_h) * tc;
+        let (ax, ay) = anchor;
+        let y = if expand_up || bottom_anchored {
+            ay + collapsed_h - h
+        } else {
+            ay
+        };
+        let x = ax.clamp(0.0, (screen_w - width).max(0.0));
+        let y = y.clamp(0.0, (screen_h - h).max(0.0));
+        ((width, h), (x, y), animating)
+    }
+
     /// Progression courante 0..1 (0 = pilule repliée, 1 = panneau étendu).
     pub fn anim_t(&self) -> f32 {
         self.anim.value()
+    }
+
+    /// Avance l'animation de fondu (durée ExpandFadeMs du .NET, indépendante de
+    /// la durée de dépliage) et retourne sa progression 0..1.
+    pub fn update_fade(&mut self, expanded: bool, now: Instant, duration_ms: f32) -> f32 {
+        self.fade.update(expanded, now, duration_ms).0
+    }
+
+    pub fn fade_t(&self) -> f32 {
+        self.fade.value()
+    }
+
+    pub fn fade_animating(&self) -> bool {
+        self.fade.is_animating()
     }
 
     pub fn is_animating(&self) -> bool {
@@ -166,6 +270,80 @@ mod tests {
         assert_eq!(placement_xy("BottomLeft", 1920.0, 1080.0, s, 0.0, 0.0), (6.0, 1018.0));
         assert_eq!(placement_xy("BottomCenter", 1920.0, 1080.0, s, 0.0, 0.0), (790.0, 1018.0));
         assert_eq!(placement_xy("TopCenter", 1920.0, 1080.0, s, 50.0, -20.0), (840.0, 0.0));
+    }
+
+    #[test]
+    fn configured_geometry_respects_width_expand_up_and_custom() {
+        // Placement du .NET : marges 12 px, offsets signés, Custom libre.
+        assert_eq!(
+            placement_xy_custom("TopLeft", 1920.0, 1080.0, (400.0, 44.0), 0.0, 8.0, 0.0, 0.0),
+            (12.0, 8.0)
+        );
+        assert_eq!(
+            placement_xy_custom("BottomCenter", 1920.0, 1080.0, (400.0, 44.0), 0.0, 8.0, 0.0, 0.0),
+            (760.0, 1032.0)
+        );
+        assert_eq!(
+            placement_xy_custom("Custom", 1920.0, 1080.0, (400.0, 44.0), 0.0, 8.0, 584.0, 839.0),
+            (584.0, 839.0)
+        );
+        // Largeur fixe + Expand upwards : la pastille reste collée en bas,
+        // le panneau grandit vers le haut.
+        let t0 = Instant::now();
+        let mut s = IslandState::default();
+        let anchor = (760.0, 1024.0);
+        let (size, pos, anim) =
+            s.viewport_configured(t0, 60.0, 1920.0, 1080.0, 400.0, 400.0, anchor, true, true);
+        assert_eq!((size, pos, anim), ((400.0, 44.0), anchor, false));
+        s.expanded = true;
+        let (_, _, anim) =
+            s.viewport_configured(t0, 60.0, 1920.0, 1080.0, 400.0, 400.0, anchor, true, true);
+        assert!(anim);
+        let (size, pos, anim) = s.viewport_configured(
+            t0 + Duration::from_millis(60),
+            60.0,
+            1920.0,
+            1080.0,
+            400.0,
+            400.0,
+            anchor,
+            true,
+            true,
+        );
+        assert!(!anim);
+        assert_eq!(size, (400.0, 400.0));
+        assert_eq!(pos, (760.0, 668.0));
+        assert!((pos.1 + size.1 - (anchor.1 + 44.0)).abs() < 0.01);
+        // Sans Expand upwards ni ancrage bas, la racine garde son haut et
+        // grandit vers le bas.
+        let mut down = IslandState::default();
+        down.expanded = true;
+        let (_, _, anim) = down.viewport_configured(
+            t0,
+            60.0,
+            1920.0,
+            1080.0,
+            400.0,
+            400.0,
+            (12.0, 8.0),
+            false,
+            false,
+        );
+        assert!(anim);
+        let (size, pos, anim) = down.viewport_configured(
+            t0 + Duration::from_millis(60),
+            60.0,
+            1920.0,
+            1080.0,
+            400.0,
+            400.0,
+            (12.0, 8.0),
+            false,
+            false,
+        );
+        assert!(!anim);
+        assert_eq!(size, (400.0, 400.0));
+        assert_eq!(pos, (12.0, 8.0));
     }
 
     #[test]

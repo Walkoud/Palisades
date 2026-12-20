@@ -151,7 +151,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::DeskSettings, "Desktop", "Single-click: containers", "single click shortcuts android"),
     (DashPage::DeskSettings, "Football", "Show crests", "football logos"),
     (DashPage::DeskSettings, "Football", "Auto-refresh", "football refresh minutes"),
-    // --- Snapshots ---
+    (DashPage::Dashboard, "Dynamic Island Widgets", "Dynamic Island Widgets", "island widgets clock radio football post-it portal"),
     (DashPage::Snapshots, "Snapshots", "Snapshots", "save restore snapshot layout"),
     // --- Themes ---
     (DashPage::Themes, "Themes Manager", "Themes Manager", "theme xaml create apply"),
@@ -191,16 +191,32 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Plugins, "Palisades", "Palisades", "container widget properties"),
     // --- Dynamic Island ---
     (DashPage::Island, "Dynamic Island", "Show Dynamic Island on desktop", "island"),
-    (DashPage::Island, "Dynamic Island", "Placement", "island position"),
-    (DashPage::Island, "Dynamic Island", "Offset X", "island position"),
-    (DashPage::Island, "Dynamic Island", "Offset Y", "island position"),
+    (DashPage::Island, "Dynamic Island", "Pin in front of the taskbar", "island pin taskbar bar"),
+    (DashPage::Island, "Dynamic Island", "Hide pinned island in fullscreen", "island fullscreen hide"),
+    (DashPage::Island, "Dynamic Island", "Expand upwards", "island direction up"),
+    (DashPage::Island, "Dynamic Island", "Expand on mouse hover", "island hover expand"),
+    (DashPage::Island, "Dynamic Island", "Theme", "island theme color"),
+    (DashPage::Island, "Dynamic Island", "Position", "island placement position"),
+    (DashPage::Island, "Dynamic Island", "Length", "island width size"),
+    (DashPage::Island, "Dynamic Island", "Max width", "island max width size"),
+    (DashPage::Island, "Dynamic Island", "Roundness", "island corner radius rounding"),
     (DashPage::Island, "Dynamic Island", "Opacity", "island transparency"),
-    (DashPage::Island, "Dynamic Island", "Corner radius", "island rounding"),
+    (DashPage::Island, "Dynamic Island", "Material", "island material glass acrylic blur liquid"),
+    (DashPage::Island, "Dynamic Island", "Glass tint", "island liquid glass opacity background"),
+    (DashPage::Island, "Dynamic Island", "Specular", "island liquid glass highlight shine"),
+    (DashPage::Island, "Dynamic Island", "Refraction", "island liquid glass bevel"),
+    (DashPage::Island, "Dynamic Island", "Magnify", "island liquid glass zoom"),
+    (DashPage::Island, "Dynamic Island", "Blur strength", "island acrylic blur frosted"),
+    (DashPage::Island, "Dynamic Island", "Spring stiffness", "island animation spring stiffness"),
+    (DashPage::Island, "Dynamic Island", "Spring bounce", "island animation spring bounce"),
     (DashPage::Island, "Animations", "Hover open", "island animation ms"),
     (DashPage::Island, "Animations", "Hover close", "island animation ms"),
     (DashPage::Island, "Animations", "Expand", "island animation ms"),
-    (DashPage::Island, "Widgets in the island", "Widgets in the island", "island widgets clock radio football post-it portal"),
-    (DashPage::Island, "Widgets in the island", "Expanded height", "island height"),
+    (DashPage::Island, "Animations", "Fade", "island animation fade ms"),
+    (DashPage::Island, "Widgets in the island", "Widgets in the island", "island widgets clock radio football post-it portal add"),
+    (DashPage::Island, "Widgets in the island", "Height", "island height expanded"),
+    (DashPage::Island, "Widgets in the island", "Add", "island add widget container portal"),
+    (DashPage::Island, "Widgets in the island", "Edit", "island edit widget customize"),
     // --- App Settings ---
     (DashPage::AppSettings, "Application Settings", "Start with Windows", "autostart startup"),
     (DashPage::AppSettings, "Application Settings", "Language", "english french"),
@@ -1832,6 +1848,7 @@ impl PalisadesApp {
                                     } else {
                                         self.selected_container = Some(i);
                                         self.selected_gadget = None;
+                                        self.island_selected_widget = None;
                                         self.dash_page = DashPage::Containers;
                                     }
                                 }
@@ -2001,6 +2018,7 @@ impl PalisadesApp {
                                             } else {
                                                 self.selected_container = Some(i);
                                                 self.selected_gadget = None;
+                                                self.island_selected_widget = None;
                                                 self.dash_page = DashPage::Containers;
                                             }
                                         }
@@ -2066,6 +2084,86 @@ impl PalisadesApp {
                                                     } else {
                                                         self.selected_gadget = Some(gi);
                                                         self.selected_container = None;
+                                                        self.island_selected_widget = None;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new("Dynamic Island Widgets")
+                                .font(semibold(16.0))
+                                .color(ACCENT),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        Frame::new()
+                            .fill(GUI_CARD)
+                            .stroke(Stroke::new(1.0, GUI_BORDER))
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                ui.set_min_width((left_w - 28.0).max(120.0));
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("dash_island_widgets_list")
+                                    .max_height(250.0)
+                                    .show(ui, |ui| {
+                                        let keys = self.config.settings.island_widgets.clone();
+                                        for key in keys {
+                                            let display = self.island_widget_label(&key);
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 48.0),
+                                                Sense::click(),
+                                            );
+                                            let r = rect.shrink2(Vec2::new(2.0, 1.0));
+                                            let sel = self.island_selected_widget.as_deref() == Some(key.as_str());
+                                            let p = ui.painter().clone();
+                                            p.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0x1C, 0x24, 0x2E));
+                                            p.rect_stroke(
+                                                r,
+                                                CornerRadius::same(6),
+                                                Stroke::new(
+                                                    1.0,
+                                                    if sel { ACCENT } else { Color32::from_rgb(0x2A, 0x35, 0x42) },
+                                                ),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            p.text(
+                                                Pos2::new(r.left() + 12.0, r.top() + 13.0),
+                                                egui::Align2::LEFT_CENTER,
+                                                truncate_name(&display, 26),
+                                                semibold(13.0),
+                                                GUI_TEXT,
+                                            );
+                                            p.text(
+                                                Pos2::new(r.left() + 12.0, r.top() + 31.0),
+                                                egui::Align2::LEFT_CENTER,
+                                                truncate_name(&key, 34),
+                                                egui::FontId::proportional(10.0),
+                                                SMALL,
+                                            );
+                                            let x_rect = Rect::from_center_size(
+                                                Pos2::new(r.right() - 14.0, r.center().y),
+                                                Vec2::new(20.0, 20.0),
+                                            );
+                                            paint_x(&p, x_rect.center(), 3.6, Color32::from_rgb(0xFF, 0x5F, 0x56), 1.4);
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
+                                            if resp.clicked() {
+                                                if let Some(pp) = resp.interact_pointer_pos() {
+                                                    if x_rect.contains(pp) {
+                                                        self.config.settings.island_widgets.retain(|k| k != &key);
+                                                        self.mark_dirty();
+                                                    } else {
+                                                        self.open_island_widget_editor(&key);
                                                     }
                                                 }
                                             }
@@ -2097,7 +2195,7 @@ impl PalisadesApp {
                             ui.set_min_size(Vec2::new(inner_w, panel_h));
                             let widget_sel = self.selected_container.is_none()
                                 && self.selected_gadget.map(|i| i < self.config.gadgets.len()).unwrap_or(false);
-                            if widget_sel {
+                            if widget_sel || self.island_selected_widget.is_some() {
                                 egui::ScrollArea::vertical()
                                     .id_salt("dash_widget_custom")
                                     .show(ui, |ui| {
@@ -2143,6 +2241,7 @@ impl PalisadesApp {
                             let nm = self.config.containers[i].name.clone();
                             if ui.selectable_label(sel_idx == Some(i), nm).clicked() {
                                 self.selected_container = Some(i);
+                                self.island_selected_widget = None;
                             }
                         }
                     });
@@ -4084,10 +4183,24 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("Dynamic Island").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
+        let available_all = self.island_available_widgets();
+        let mut edit_key: Option<String> = None;
         arctic_card_if(ui, "Dynamic Island", |ui| {
             ui.label("Floating pill hosting your widgets (Now Playing, Clock, System...). Scroll to switch, click to expand.");
             ui.add_space(4.0);
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
+            changed |= arctic_switch(ui, &mut self.config.settings.island_pin_taskbar, "Pin in front of the taskbar");
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.island_bar_hide_fullscreen,
+                "Hide pinned island in fullscreen",
+            );
+            changed |= arctic_switch(ui, &mut self.config.settings.island_expand_up, "Expand upwards");
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.island_expand_on_hover,
+                "Expand on mouse hover",
+            );
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Theme").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
@@ -4104,7 +4217,7 @@ impl PalisadesApp {
                     });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("Placement");
+                ui.label("Position");
                 let cur_p = self.config.settings.island_placement.clone();
                 egui::ComboBox::from_id_salt("island_placement_combo")
                     .width(180.0)
@@ -4117,56 +4230,118 @@ impl PalisadesApp {
                         }
                     });
             });
-            changed |= arctic_slider(ui, &mut self.config.settings.island_offset_x, -400.0, 400.0, "Offset X");
-            changed |= arctic_slider(ui, &mut self.config.settings.island_offset_y, -400.0, 400.0, "Offset Y");
-            changed |= arctic_slider(ui, &mut self.config.settings.island_opacity, 10.0, 100.0, "Opacity (%)");
-            changed |= arctic_slider(ui, &mut self.config.settings.island_corner_radius, 0.0, 64.0, "Corner radius");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_width, 180.0, 1600.0, "Length");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_max_width, 220.0, 1600.0, "Max width");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_corner_radius, 8.0, 32.0, "Roundness");
+            changed |= arctic_slider(ui, &mut self.config.settings.island_opacity, 20.0, 100.0, "Opacity");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Material").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                let cur_m = self.config.settings.island_material.clone();
+                egui::ComboBox::from_id_salt("island_material_combo")
+                    .width(180.0)
+                    .selected_text(cur_m)
+                    .show_ui(ui, |ui| {
+                        for m in ["Solid", "Acrylic", "Liquid Glass"] {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.island_material, m.to_string(), m)
+                                .changed();
+                        }
+                    });
+            });
+            match self.config.settings.island_material.as_str() {
+                "Liquid Glass" => {
+                    let mut bg_op = self.config.settings.island_glass_bg_opacity * 100.0;
+                    if arctic_slider(ui, &mut bg_op, 0.0, 80.0, "Glass tint") {
+                        self.config.settings.island_glass_bg_opacity = bg_op / 100.0;
+                        changed = true;
+                    }
+                    changed |= arctic_slider(
+                        ui,
+                        &mut self.config.settings.island_glass_specular,
+                        0.05,
+                        1.0,
+                        "Specular",
+                    );
+                    changed |= arctic_slider(
+                        ui,
+                        &mut self.config.settings.island_glass_refraction,
+                        0.05,
+                        1.0,
+                        "Refraction",
+                    );
+                    changed |= arctic_slider(
+                        ui,
+                        &mut self.config.settings.island_glass_magnify,
+                        1.0,
+                        1.5,
+                        "Magnify",
+                    );
+                }
+                "Acrylic" => {
+                    changed |= arctic_slider(
+                        ui,
+                        &mut self.config.settings.island_blur_strength,
+                        4.0,
+                        36.0,
+                        "Blur strength",
+                    );
+                }
+                _ => {}
+            }
+            changed |= arctic_slider(
+                ui,
+                &mut self.config.settings.island_spring_stiffness,
+                160.0,
+                460.0,
+                "Spring stiffness",
+            );
+            let mut bounce = self.config.settings.island_spring_bounce as f32;
+            if arctic_slider(ui, &mut bounce, 0.0, 40.0, "Spring bounce") {
+                self.config.settings.island_spring_bounce = bounce.round() as u32;
+                changed = true;
+            }
         });
         arctic_card_if(ui, "Animations", |ui| {
             let mut open_ms = self.config.settings.island_open_delay_ms as f32;
-            if arctic_slider(ui, &mut open_ms, 0.0, 1500.0, "Hover open (ms)") {
-                self.config.settings.island_open_delay_ms = open_ms as u64;
+            if arctic_slider(ui, &mut open_ms, 0.0, 1000.0, "Hover open (ms)") {
+                self.config.settings.island_open_delay_ms = open_ms.round() as u64;
                 changed = true;
             }
             let mut close_ms = self.config.settings.island_close_delay_ms as f32;
-            if arctic_slider(ui, &mut close_ms, 0.0, 3000.0, "Hover close (ms)") {
-                self.config.settings.island_close_delay_ms = close_ms as u64;
+            if arctic_slider(ui, &mut close_ms, 100.0, 2000.0, "Hover close (ms)") {
+                self.config.settings.island_close_delay_ms = close_ms.round() as u64;
                 changed = true;
             }
             let mut expand_ms = self.config.settings.island_expand_duration_ms as f32;
-            if arctic_slider(ui, &mut expand_ms, 50.0, 1500.0, "Expand (ms)") {
-                self.config.settings.island_expand_duration_ms = expand_ms as u64;
+            if arctic_slider(ui, &mut expand_ms, 100.0, 800.0, "Expand (ms)") {
+                self.config.settings.island_expand_duration_ms = expand_ms.round() as u64;
                 changed = true;
             }
+            let mut fade_ms = self.config.settings.island_fade_ms as f32;
+            if arctic_slider(ui, &mut fade_ms, 50.0, 500.0, "Fade (ms)") {
+                self.config.settings.island_fade_ms = fade_ms.round() as u64;
+                changed = true;
+            }
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(
+                    "Tip: drag the island background to place it anywhere (or ALT + drag from any spot).",
+                )
+                .size(11.0)
+                .italics()
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
         });
         arctic_card_if(ui, "Widgets in the island", |ui| {
-            ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows). Each widget has its own expanded height.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-            for (key, name) in [
-                ("NowPlaying", "Now Playing"),
-                ("Clock", "Clock"),
-                ("System", "System Monitor"),
-                ("Radio", "Radio"),
-                ("Football", "Football"),
-                ("PostIt", "Post-it"),
-                ("Portal", "Container Portal"),
-            ] {
-                let mut enabled = self.config.settings.island_widgets.iter().any(|k| k == key);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.checkbox(&mut enabled, name).changed() {
-                        if enabled {
-                            if !self.config.settings.island_widgets.iter().any(|k| k == key) {
-                                self.config.settings.island_widgets.push(key.to_string());
-                            }
-                        } else {
-                            self.config.settings.island_widgets.retain(|k| k != key);
-                        }
-                        changed = true;
-                    }
-                });
-            }
-            ui.separator();
+            ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows). New plugins appear here automatically.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
             let order = self.config.settings.island_widgets.clone();
             for (i, key) in order.iter().enumerate() {
+                let display = self.island_widget_label(key);
+                let mut remove = false;
+                let mut up = false;
+                let mut down = false;
+                let mut edit = false;
                 Frame::new()
                     .fill(GUI_BG)
                     .stroke(Stroke::new(1.0, GUI_BORDER))
@@ -4175,19 +4350,19 @@ impl PalisadesApp {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(key).size(13.0).strong().color(GUI_TEXT));
+                            ui.label(egui::RichText::new(&display).size(13.0).strong().color(GUI_TEXT));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("✕").clicked() {
-                                    self.config.settings.island_widgets.retain(|k| k != key);
-                                    changed = true;
+                                    remove = true;
                                 }
-                                if i + 1 < order.len() && ui.small_button("↓").clicked() {
-                                    self.config.settings.island_widgets.swap(i, i + 1);
-                                    changed = true;
+                                if i + 1 < order.len() && ui.small_button("▼").clicked() {
+                                    down = true;
                                 }
-                                if i > 0 && ui.small_button("↑").clicked() {
-                                    self.config.settings.island_widgets.swap(i, i - 1);
-                                    changed = true;
+                                if i > 0 && ui.small_button("▲").clicked() {
+                                    up = true;
+                                }
+                                if ui.small_button("Edit").clicked() {
+                                    edit = true;
                                 }
                             });
                         });
@@ -4195,22 +4370,109 @@ impl PalisadesApp {
                             .config
                             .settings
                             .island_widget_heights
-                            .get(key)
-                            .copied()
-                            .unwrap_or(300.0);
-                        if arctic_slider(ui, &mut h, 120.0, 600.0, "Expanded height") {
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                            .map(|(_, v)| *v)
+                            .unwrap_or(260.0);
+                        if arctic_slider(ui, &mut h, 120.0, 700.0, "Height") {
                             self.config.settings.island_widget_heights.insert(key.clone(), h);
                             changed = true;
                         }
                     });
+                if remove {
+                    self.config.settings.island_widgets.retain(|k| k != key);
+                    changed = true;
+                }
+                if up {
+                    self.config.settings.island_widgets.swap(i, i - 1);
+                    changed = true;
+                }
+                if down {
+                    self.config.settings.island_widgets.swap(i, i + 1);
+                    changed = true;
+                }
+                if edit {
+                    edit_key = Some(key.clone());
+                }
                 ui.add_space(4.0);
             }
+            let available: Vec<(String, String)> = available_all
+                .iter()
+                .filter(|(k, _)| !self.config.settings.island_widgets.iter().any(|p| p.eq_ignore_ascii_case(k)))
+                .cloned()
+                .collect();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Add").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                egui::ComboBox::from_id_salt("island_add_widget")
+                    .width(200.0)
+                    .selected_text("Select a widget...")
+                    .show_ui(ui, |ui| {
+                        for (key, name) in &available {
+                            if ui.selectable_label(false, name).clicked() {
+                                self.config.settings.island_widgets.push(key.clone());
+                                changed = true;
+                            }
+                        }
+                    });
+            });
         });
+        if let Some(key) = edit_key {
+            self.open_island_widget_editor(&key);
+        }
+        if self.island_widgets_len_changed() {
+            let n = self.config.settings.island_widgets.len();
+            if n > 0 {
+                self.island.index = self.island.index.min(n - 1);
+                self.config.settings.island_selected_index = self.island.index;
+            } else {
+                self.island.index = 0;
+            }
+        }
         if changed {
             self.mark_dirty();
         }
     }
 
+    fn island_widgets_len_changed(&self) -> bool {
+        let n = self.config.settings.island_widgets.len();
+        if n == 0 {
+            self.island.index != 0
+        } else {
+            self.island.index >= n
+        }
+    }
+
+    /// Équivalent de IslandOptionCustomize_Click / ShowIslandWidgetProperties :
+    /// ouvre le dashboard sur le widget de l'îlot à personnaliser.
+    pub(super) fn open_island_widget_editor(&mut self, key: &str) {
+        self.dash_page = DashPage::Dashboard;
+        if key.starts_with("ContainerPortal:") || key == "Portal" {
+            self.island_selected_widget = Some(key.to_string());
+            self.selected_container = None;
+            self.selected_gadget = None;
+            return;
+        }
+        let kind = match key {
+            "Clock" => Some(GadgetKind::Clock),
+            "System" | "SystemMonitor" | "Sysmon" => Some(GadgetKind::Sysmon),
+            "NowPlaying" => Some(GadgetKind::NowPlaying),
+            "Radio" => Some(GadgetKind::Radio),
+            "Football" => Some(GadgetKind::Football),
+            "PostIt" => Some(GadgetKind::PostIt),
+            _ => None,
+        };
+        if let Some(k) = kind {
+            if let Some(gi) = self.config.gadgets.iter().position(|g| g.kind == k) {
+                self.selected_gadget = Some(gi);
+                self.selected_container = None;
+                self.island_selected_widget = None;
+                return;
+            }
+        }
+        self.island_selected_widget = Some(key.to_string());
+        self.selected_container = None;
+        self.selected_gadget = None;
+    }
     fn page_app(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("App Settings").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
@@ -4469,7 +4731,108 @@ impl PalisadesApp {
             self.mark_dirty();
         }
     }
+    fn draw_island_widget_customization(&mut self, ui: &mut Ui, key: &str) {
+        const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
+        ui.label(egui::RichText::new("Widget Customization").size(16.0).strong().color(ACCENT));
+        ui.add_space(10.0);
+        if !key.starts_with("ContainerPortal:") && key != "Portal" {
+            ui.label(
+                egui::RichText::new(format!(
+                    "No desktop \"{}\" widget to customize. Add one from the Plugins page or use its right-click settings on the island.",
+                    key
+                ))
+                .size(11.0)
+                .color(SMALL),
+            );
+            return;
+        }
+        let cid = if let Some(id) = key.strip_prefix("ContainerPortal:") {
+            id.to_string()
+        } else {
+            self.config
+                .containers
+                .iter()
+                .find(|c| c.is_visible)
+                .map(|c| c.id.clone())
+                .unwrap_or_default()
+        };
+        if cid.is_empty() {
+            ui.label(egui::RichText::new("No container available.").size(11.0).color(SMALL));
+            return;
+        }
+        let cname = self
+            .config
+            .containers
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(&cid))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Container".to_string());
+        ui.label(egui::RichText::new(format!("Container: {}", cname)).size(10.0).color(SMALL));
+        section_label(ui, "Portal settings");
+        ui.add_space(6.0);
+        let mut changed = false;
+        {
+            let s = self
+                .config
+                .settings
+                .island_portals
+                .entry(cid.to_lowercase())
+                .or_default();
+            field_label(ui, "Display");
+            egui::ComboBox::from_id_salt("island_portal_style")
+                .width(ui.available_width())
+                .selected_text(s.style.clone())
+                .show_ui(ui, |ui| {
+                    for style in ["Grid", "Compact", "List", "Details"] {
+                        changed |= ui
+                            .selectable_value(&mut s.style, style.to_string(), style)
+                            .changed();
+                    }
+                });
+            ui.add_space(6.0);
+            changed |= arctic_switch(ui, &mut s.show_labels, "Show labels");
+            ui.add_space(4.0);
+            changed |= arctic_slider(ui, &mut s.icon_size, 24.0, 64.0, "Icon size");
+            ui.horizontal_wrapped(|ui| {
+                field_label(ui, "Columns");
+                let cur_cols = if s.columns == 0 {
+                    "Auto".to_string()
+                } else {
+                    s.columns.to_string()
+                };
+                egui::ComboBox::from_id_salt("island_portal_cols")
+                    .width(90.0)
+                    .selected_text(cur_cols)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(s.columns == 0, "Auto").clicked() {
+                            s.columns = 0;
+                            changed = true;
+                        }
+                        for c in [2u32, 3, 4, 5, 6] {
+                            if ui.selectable_label(s.columns == c, c.to_string()).clicked() {
+                                s.columns = c;
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+            changed |= arctic_slider(ui, &mut s.gap, 4.0, 16.0, "Spacing");
+            let mut op = s.bg_opacity * 100.0;
+            if arctic_slider(ui, &mut op, 0.0, 100.0, "Background opacity") {
+                s.bg_opacity = op / 100.0;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
     fn draw_customization(&mut self, ui: &mut Ui) {
+        if let Some(key) = self.island_selected_widget.clone() {
+            self.draw_island_widget_customization(ui, &key);
+            return;
+        }
         if let Some(i) = self.selected_container {
             if i >= self.config.containers.len() {
                 self.selected_container = None;
@@ -5152,9 +5515,237 @@ impl PalisadesApp {
         ui.label("Select a container or a widget.");
     }
 
+    /// Widget portail de conteneur dans l'Island : styles Grid / Compact / List /
+    /// Details, taille d'icônes, colonnes, espacement, libellés, opacité du fond.
+    fn draw_island_portal(&mut self, ui: &mut Ui, container_id: &str, fg: Color32, muted: Color32) {
+        let cont = self
+            .config
+            .containers
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(container_id))
+            .or_else(|| {
+                if container_id.is_empty() {
+                    self.config.containers.iter().find(|c| c.is_visible)
+                } else {
+                    None
+                }
+            })
+            .cloned();
+        let Some(c) = cont else {
+            ui.label(egui::RichText::new("No visible container").color(muted));
+            return;
+        };
+        let s = self
+            .config
+            .settings
+            .island_portals
+            .get(&c.id.to_lowercase())
+            .cloned()
+            .unwrap_or_default();
+        let items: Vec<Item> = c.filtered_items().into_iter().cloned().collect();
+        let rect = ui.max_rect();
+        let p = ui.painter().clone();
+        if s.bg_opacity > 0.001 {
+            p.rect_filled(
+                rect,
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(0, 0, 0, (s.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8),
+            );
+        }
+        if items.is_empty() {
+            ui.label(egui::RichText::new("No shortcuts").color(muted));
+            return;
+        }
+        let style = s.style.to_lowercase();
+        let compact = style == "compact";
+        let vertical = style == "list" || style == "details";
+        let details = style == "details";
+        let icon = if compact {
+            (s.icon_size * 0.7).max(16.0)
+        } else {
+            s.icon_size.max(16.0)
+        };
+        let gap = s.gap.max(2.0);
+        if vertical {
+            let mut y = rect.top() + 2.0;
+            for (ii, it) in items.iter().enumerate() {
+                if y + icon + 8.0 > rect.bottom() {
+                    break;
+                }
+                let row = Rect::from_min_size(
+                    Pos2::new(rect.left() + 2.0, y),
+                    Vec2::new((rect.width() - 4.0).max(20.0), icon + 6.0),
+                );
+                let resp = ui.interact(
+                    row,
+                    ui.id().with(("island_portal_row", c.id.clone(), ii)),
+                    Sense::click(),
+                );
+                if resp.hovered() {
+                    p.rect_filled(row, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let ir = Rect::from_center_size(
+                    Pos2::new(row.left() + 4.0 + icon * 0.5, row.center().y),
+                    Vec2::new(icon, icon),
+                );
+                if let Some(t) = self.icons.get(ui.ctx(), &it.icon_source()) {
+                    p.image(
+                        t.id,
+                        ir,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    let initials: String = it.display_name().chars().take(2).collect::<String>().to_uppercase();
+                    p.text(ir.center(), Align2::CENTER_CENTER, initials, semibold(11.0), fg);
+                }
+                if s.show_labels || details {
+                    let tx = ir.right() + 8.0;
+                    let maxw = (row.right() - tx - 4.0).max(10.0);
+                    let name = truncate_to_width(ui, &it.display_name(), FontId::proportional(11.0), maxw);
+                    let ty = if details { row.center().y - 5.0 } else { row.center().y };
+                    p.text(Pos2::new(tx, ty), Align2::LEFT_CENTER, name, FontId::proportional(11.0), fg);
+                    if details {
+                        let cat = truncate_to_width(ui, it.category(), FontId::proportional(9.0), maxw);
+                        p.text(
+                            Pos2::new(tx, row.center().y + 6.0),
+                            Align2::LEFT_CENTER,
+                            cat,
+                            FontId::proportional(9.0),
+                            muted,
+                        );
+                    }
+                }
+                if resp.clicked() {
+                    shell::launch(&it.launch_path());
+                }
+                y += icon + gap;
+            }
+        } else {
+            let cell_w = if s.columns > 0 {
+                ((rect.width() - gap) / s.columns as f32).max(24.0)
+            } else {
+                (icon + 28.0).max(48.0)
+            };
+            let label_h = if s.show_labels && !compact { 18.0 } else { 4.0 };
+            let cell_h = icon + label_h + 8.0;
+            let cols = if s.columns > 0 {
+                s.columns as usize
+            } else {
+                ((rect.width() / (cell_w + gap)).floor() as usize).max(1)
+            };
+            for (ii, it) in items.iter().enumerate() {
+                let col = ii % cols;
+                let rowi = ii / cols;
+                let x = rect.left() + 2.0 + col as f32 * (cell_w + gap);
+                let y = rect.top() + 2.0 + rowi as f32 * (cell_h + gap);
+                if y + cell_h > rect.bottom() + 4.0 {
+                    break;
+                }
+                let cell = Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_w, cell_h));
+                let resp = ui.interact(
+                    cell,
+                    ui.id().with(("island_portal_cell", c.id.clone(), ii)),
+                    Sense::click(),
+                );
+                if resp.hovered() {
+                    p.rect_filled(cell, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let ir = Rect::from_center_size(
+                    Pos2::new(cell.center().x, cell.top() + 4.0 + icon * 0.5),
+                    Vec2::new(icon, icon),
+                );
+                if let Some(t) = self.icons.get(ui.ctx(), &it.icon_source()) {
+                    p.image(
+                        t.id,
+                        ir,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    let initials: String = it.display_name().chars().take(2).collect::<String>().to_uppercase();
+                    p.text(ir.center(), Align2::CENTER_CENTER, initials, semibold(11.0), fg);
+                }
+                if s.show_labels && !compact {
+                    let name = truncate_to_width(ui, &it.display_name(), FontId::proportional(10.0), cell_w - 4.0);
+                    p.text(
+                        Pos2::new(cell.center().x, ir.bottom() + 4.0),
+                        Align2::CENTER_TOP,
+                        name,
+                        FontId::proportional(10.0),
+                        fg,
+                    );
+                }
+                if resp.clicked() {
+                    shell::launch(&it.launch_path());
+                }
+            }
+        }
+    }
+
+    fn island_widget_glyph(key: &str) -> &'static str {
+        if key.starts_with("ContainerPortal:") {
+            return "▣";
+        }
+        match key {
+            "Clock" => "◷",
+            "System" | "SystemMonitor" | "Sysmon" => "▦",
+            "NowPlaying" => "♪",
+            "Radio" => "◉",
+            "Football" => "⚽",
+            "PostIt" => "✎",
+            "Portal" => "▣",
+            _ => "◈",
+        }
+    }
+
+    fn island_widget_label(&self, key: &str) -> String {
+        if let Some(id) = key.strip_prefix("ContainerPortal:") {
+            return self
+                .config
+                .containers
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(id))
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "Container".to_string());
+        }
+        match key {
+            "Clock" => "Clock".to_string(),
+            "System" | "SystemMonitor" | "Sysmon" => "System Monitor".to_string(),
+            "NowPlaying" => "Now Playing".to_string(),
+            "Radio" => "Radio".to_string(),
+            "Football" => "Football".to_string(),
+            "PostIt" => "Post-it Note".to_string(),
+            "Portal" => "Container Portal".to_string(),
+            _ => "Widget".to_string(),
+        }
+    }
+
+    /// Widgets disponibles pour l'Island : gadgets intégrés + un portail par
+    /// conteneur (comme DynamicIslandViewModel.GetAllGadgetTypes du .NET).
+    fn island_available_widgets(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = vec![
+            ("NowPlaying".to_string(), "Now Playing".to_string()),
+            ("Clock".to_string(), "Clock".to_string()),
+            ("SystemMonitor".to_string(), "System Monitor".to_string()),
+            ("Radio".to_string(), "Radio".to_string()),
+            ("Football".to_string(), "Football".to_string()),
+            ("PostIt".to_string(), "Post-it Note".to_string()),
+        ];
+        for c in &self.config.containers {
+            let key = format!("ContainerPortal:{}", c.id);
+            if !v.iter().any(|(k, _)| k.eq_ignore_ascii_case(&key)) {
+                v.push((key, c.name.clone()));
+            }
+        }
+        v
+    }
+
     pub(super) fn draw_island(&mut self, ui: &mut Ui) {
         let th = theme::island_by_name(&self.config.settings.island_theme);
-        let island_opacity = (self.config.settings.island_opacity.clamp(0.0, 100.0) / 100.0).max(0.05);
+        let island_opacity = self.config.settings.island_opacity.clamp(20.0, 100.0) / 100.0;
         let bg = theme::parse_color(th.bg, island_opacity);
         let border = theme::parse_color(th.border, 1.0);
         let fg = theme::parse_color(th.fg, 1.0);
@@ -5162,34 +5753,26 @@ impl PalisadesApp {
         let accent = theme::parse_color(th.accent, 1.0);
         let anim_t = self.island.anim_t().clamp(0.0, 1.0);
         let expanded = island::layout_is_expanded(anim_t);
+        let expand_up = self.config.settings.island_pin_taskbar
+            || self.config.settings.island_expand_up;
+        let fade_ms = self.config.settings.island_fade_ms.max(1) as f32;
+        self.island
+            .update_fade(self.island.expanded, Instant::now(), fade_ms);
+        let fade_t = self.island.fade_t().clamp(0.0, 1.0);
         let widgets: Vec<String> = self.config.settings.island_widgets.clone();
         let n_widgets = widgets.len();
         let idx = if n_widgets > 0 { self.island.current(n_widgets) } else { 0 };
         let active_key = if n_widgets > 0 { widgets[idx].clone() } else { String::new() };
-        let label_for = |k: &str| -> &'static str {
-            match k {
-                "Clock" => "Clock",
-                "System" | "SystemMonitor" => "System Monitor",
-                "NowPlaying" => "Now Playing",
-                "Radio" => "Radio",
-                "Football" => "Football",
-                "PostIt" => "Post-it Note",
-                "Portal" => "Portal",
-                _ => "Widget",
-            }
-        };
-        let glyph_for = |k: &str| -> &'static str {
-            match k {
-                "Clock" => "◷",
-                "System" | "SystemMonitor" => "▦",
-                "NowPlaying" => "♪",
-                "Radio" => "◉",
-                "Football" => "⚽",
-                "PostIt" => "✎",
-                "Portal" => "▣",
-                _ => "◈",
-            }
-        };
+        let widget_labels: Vec<String> = widgets
+            .iter()
+            .map(|k| self.island_widget_label(k))
+            .collect();
+        let widget_glyphs: Vec<&'static str> = widgets
+            .iter()
+            .map(|k| Self::island_widget_glyph(k))
+            .collect();
+        let active_label = widget_labels.get(idx).cloned().unwrap_or_default();
+        let active_glyph = widget_glyphs.get(idx).copied().unwrap_or("◈");
         let np_pinned = widgets.iter().any(|w| w.eq_ignore_ascii_case("NowPlaying"));
         let current_is_np = active_key.eq_ignore_ascii_case("NowPlaying");
         let np_summary = expanded && !current_is_np;
@@ -5207,7 +5790,7 @@ impl PalisadesApp {
         );
         let _ = ly;
         let ctx = ui.ctx().clone();
-        let radius_root = self.config.settings.island_corner_radius.clamp(0.0, 64.0) as u8;
+        let radius_root = self.config.settings.island_corner_radius.clamp(8.0, 32.0) as u8;
         let widget_height = self
             .config
             .settings
@@ -5226,30 +5809,126 @@ impl PalisadesApp {
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
                 let full = ui.max_rect();
-                // Pilule repliée : 340×44 (padding 6,4 + CompactRow 34) centrée
-                // dans le viewport 340×56. Étendue : la racine occupe tout 380×300.
-                let root = if expanded {
-                    full
+                // Le viewport a la taille exacte de la racine (44 px replié,
+                // hauteur calculée étendu) : la racine occupe tout le viewport.
+                let root = full;
+                let mut p = ui.painter_at(root);
+                let material = self.config.settings.island_material.as_str();
+                let hovered = ui.rect_contains_pointer(root);
+                let hover_t = ui
+                    .ctx()
+                    .animate_bool_with_time(egui::Id::new("island_hover_glow"), hovered, 0.18);
+                let spec = self.config.settings.island_glass_specular.clamp(0.05, 1.0);
+                let refr = self.config.settings.island_glass_refraction.clamp(0.05, 1.0);
+                let mag = self.config.settings.island_glass_magnify.clamp(1.0, 1.5);
+                if material == "Liquid Glass" {
+                    // Fond de verre : faible opacité pour laisser voir le flou OS.
+                    let gbg = (self.config.settings.island_glass_bg_opacity.clamp(0.0, 0.8)
+                        * island_opacity)
+                        .clamp(0.0, 1.0);
+                    let glass_bg = theme::parse_color(th.bg, gbg);
+                    p.rect_filled(root, CornerRadius::same(radius_root), glass_bg);
+                    // Reflet vertical : bande haute claire (lumière venant du haut).
+                    let top_h = (root.height() * (0.42 + 0.06 * (mag - 1.0) / 0.5)).max(8.0);
+                    let top_band = Rect::from_min_size(root.min, Vec2::new(root.width(), top_h));
+                    let sheen_a = ((22.0 + 42.0 * spec) * (1.0 + 0.45 * hover_t) * island_opacity)
+                        .clamp(0.0, 140.0) as u8;
+                    p.rect_filled(
+                        top_band,
+                        CornerRadius { nw: radius_root, ne: radius_root, sw: 0, se: 0 },
+                        Color32::from_white_alpha(sheen_a),
+                    );
+                    // Ombre interne basse : donne l'épaisseur du verre.
+                    let bot_h = (root.height() * 0.35).max(6.0);
+                    let bot_band = Rect::from_min_max(
+                        Pos2::new(root.left(), root.bottom() - bot_h),
+                        root.max,
+                    );
+                    p.rect_filled(
+                        bot_band,
+                        CornerRadius { nw: 0, ne: 0, sw: radius_root, se: radius_root },
+                        Color32::from_black_alpha(((18.0 + 26.0 * refr) * island_opacity) as u8),
+                    );
+                    // Dispersion chromatique aux bords (franges cyan / magenta).
+                    let disp = (10.0 + 26.0 * refr) * island_opacity;
+                    p.rect_stroke(
+                        root.shrink(0.5),
+                        CornerRadius::same(radius_root),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xF3, 0xFF, disp as u8)),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.rect_stroke(
+                        root.shrink(1.5),
+                        CornerRadius::same(radius_root.saturating_sub(1)),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x9A, 0xD8, (disp * 0.55) as u8)),
+                        egui::StrokeKind::Inside,
+                    );
+                    // Réfraction : liseré lumineux interne (biseau) plus ou moins épais.
+                    let bevel = (1.0 + refr * 3.0) as f32;
+                    let rim_a = ((60.0 + 120.0 * spec) * (1.0 + 0.35 * hover_t) * island_opacity)
+                        .clamp(0.0, 230.0) as u8;
+                    let mut p_top = p.with_clip_rect(Rect::from_min_max(
+                        root.min,
+                        Pos2::new(root.max.x, root.center().y),
+                    ));
+                    p_top.rect_stroke(
+                        root.shrink(bevel),
+                        CornerRadius::same((radius_root as f32 - bevel).max(1.0) as u8),
+                        Stroke::new(1.2, Color32::from_white_alpha(rim_a)),
+                        egui::StrokeKind::Inside,
+                    );
+                    // Spéculaire ponctuel en haut à gauche (point de lumière).
+                    let glint_c = Pos2::new(root.left() + 22.0, root.top() + 5.0);
+                    let glint_r = (8.0 + 14.0 * spec * (1.0 + 0.4 * hover_t)) * (root.width() / 400.0).clamp(0.6, 1.4);
+                    p.circle_filled(glint_c, glint_r, Color32::from_white_alpha((rim_a / 2).min(110)));
+                    // Contour principal teinté (bord du verre).
+                    p.rect_stroke(
+                        root.shrink(0.25),
+                        CornerRadius::same(radius_root),
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+                } else if material == "Acrylic" {
+                    let alpha = (island_opacity * 0.72).clamp(0.0, 1.0);
+                    let ac_bg = theme::parse_color(th.bg, alpha);
+                    p.rect_filled(root, CornerRadius::same(radius_root), ac_bg);
+                    p.rect_filled(
+                        Rect::from_min_size(root.min, Vec2::new(root.width(), root.height() * 0.45)),
+                        CornerRadius { nw: radius_root, ne: radius_root, sw: 0, se: 0 },
+                        Color32::from_white_alpha((12.0 + 14.0 * hover_t) as u8),
+                    );
+                    p.rect_stroke(
+                        root,
+                        CornerRadius::same(radius_root),
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.rect_stroke(
+                        root.shrink(1.0),
+                        CornerRadius::same(radius_root.saturating_sub(1)),
+                        Stroke::new(1.0, Color32::from_white_alpha(28)),
+                        egui::StrokeKind::Inside,
+                    );
                 } else {
-                    Rect::from_min_size(
-                        Pos2::new(full.left(), full.top() + 6.0),
-                        Vec2::new(full.width(), 44.0),
-                    )
-                };
-                let p = ui.painter_at(root);
-                p.rect_filled(root, CornerRadius::same(radius_root), bg);
-                p.rect_stroke(
-                    root,
-                    CornerRadius::same(radius_root),
-                    Stroke::new(1.0, border),
-                    egui::StrokeKind::Inside,
-                );
+                    p.rect_filled(root, CornerRadius::same(radius_root), bg);
+                    p.rect_stroke(
+                        root,
+                        CornerRadius::same(radius_root),
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let inner = Rect::from_min_max(
                     Pos2::new(root.left() + 6.0, root.top() + 4.0),
                     Pos2::new(root.right() - 6.0, root.bottom() - 4.0),
                 );
+                let compact_y = if expanded && expand_up {
+                    inner.bottom() - 34.0
+                } else {
+                    inner.top()
+                };
                 let compact = Rect::from_min_size(
-                    Pos2::new(inner.left(), inner.top()),
+                    Pos2::new(inner.left(), compact_y),
                     Vec2::new(inner.width(), 34.0),
                 );
                 let cy = compact.center().y;
@@ -5306,7 +5985,7 @@ impl PalisadesApp {
                         media_artist.clone()
                     }
                 } else {
-                    label_for(&active_key).to_string()
+                    active_label.clone()
                 };
                 let center_font = FontId::proportional(11.0);
                 let center_txt = truncate_to_width(ui, &center_txt, center_font.clone(), (center_right_limit - center_x).max(10.0));
@@ -5318,7 +5997,7 @@ impl PalisadesApp {
                     muted,
                 );
                 // Clic sur la pilule (zone texte/fond) : toggle expand/collapse.
-                let r_compact = ui.interact(compact, ui.id().with("island_compact"), Sense::click());
+                let r_compact = ui.interact(compact, ui.id().with("island_compact"), Sense::click_and_drag());
                 let mut toggled_compact = false;
                 let mut toggle_play = false;
                 let mut toggle_chev = false;
@@ -5414,15 +6093,86 @@ impl PalisadesApp {
                     }
                     ui.ctx().request_repaint();
                 }
+                // Drag libre : glisser le fond de la pilule (ou ALT + glisser
+                // depuis n'importe où) déplace l'îlot ; en mode épinglé il
+                // déplace la barre (BarLeft/BarTop), sinon Placement = Custom.
+                let ppp_now = ui.ctx().pixels_per_point().max(0.01);
+                let (cur_px, cur_py) = crate::platform::dwm::cursor_pos();
+                let cursor_screen = (cur_px as f32 / ppp_now, cur_py as f32 / ppp_now);
+                let alt_down = ui.ctx().input(|i| i.modifiers.alt);
+                let primary_down = if self.island_drag.is_some() {
+                    crate::platform::dwm::left_button_down()
+                } else {
+                    ui.ctx().input(|i| i.pointer.primary_down())
+                };
+                let pointer_here = ui
+                    .ctx()
+                    .input(|i| i.pointer.interact_pos())
+                    .map(|p| root.contains(p))
+                    .unwrap_or(false);
+                let start_drag = |app: &mut PalisadesApp| {
+                    app.island_drag = Some((
+                        app.config.settings.island_pin_taskbar,
+                        cursor_screen.0,
+                        cursor_screen.1,
+                        app.island_origin.0,
+                        app.island_origin.1,
+                    ));
+                    app.island.expanded = false;
+                    app.island.pinned = false;
+                    app.island_hover_since = None;
+                    app.island_leave_since = None;
+                };
+                if self.island_drag.is_none() {
+                    let on_button = np_pinned
+                        && ui
+                            .ctx()
+                            .input(|i| i.pointer.interact_pos())
+                            .map(|p| play_rect.contains(p) || chev_rect.contains(p))
+                            .unwrap_or(false);
+                    if (r_compact.drag_started() && !on_button)
+                        || (alt_down && ui.ctx().input(|i| i.pointer.primary_pressed()) && pointer_here)
+                    {
+                        start_drag(self);
+                    }
+                }
+                if self.island_drag.is_some() {
+                    if !primary_down {
+                        self.island_drag = None;
+                        self.mark_dirty();
+                    } else if let Some((bar, sx, sy, ox, oy)) = self.island_drag {
+                        let nx = (ox + cursor_screen.0 - sx).max(0.0);
+                        let ny = (oy + cursor_screen.1 - sy).max(0.0);
+                        if bar {
+                            self.config.settings.island_bar_left = Some(nx);
+                            self.config.settings.island_bar_top = Some(ny);
+                        } else {
+                            self.config.settings.island_custom_left = nx;
+                            self.config.settings.island_custom_top = ny;
+                            self.config.settings.island_placement = "Custom".to_string();
+                        }
+                        self.mark_dirty();
+                        ui.ctx().request_repaint();
+                    }
+                }
 
                 // ---------- ExpandedPanel ----------
                 if expanded {
-                    let panel = Rect::from_min_max(
-                        Pos2::new(root.left() + 8.0, compact.bottom() + 4.0),
-                        Pos2::new(root.right() - 8.0, root.bottom() - 6.0),
-                    );
+                    let panel = if expand_up {
+                        Rect::from_min_max(
+                            Pos2::new(root.left() + 8.0, root.top() + 6.0),
+                            Pos2::new(root.right() - 8.0, compact.top() - 4.0),
+                        )
+                    } else {
+                        Rect::from_min_max(
+                            Pos2::new(root.left() + 8.0, compact.bottom() + 4.0),
+                            Pos2::new(root.right() - 8.0, root.bottom() - 6.0),
+                        )
+                    };
                     if panel.height() > 20.0 {
-                        let p2 = ui.painter_at(panel);
+                        p.set_opacity(fade_t);
+                        let mut p2 = ui.painter_at(panel);
+                        p2.set_opacity(fade_t);
                         p2.rect_filled(panel, CornerRadius::same(16), Color32::from_rgba_unmultiplied(255, 255, 255, 0x0D));
                         let pin = panel.shrink(10.0);
 
@@ -5435,7 +6185,12 @@ impl PalisadesApp {
                         let mut collapse_dbl = false;
                         for (i, key) in widgets.iter().enumerate() {
                             let sel = i == idx;
-                            let label = truncate_to_width(ui, label_for(key), FontId::proportional(12.0), 90.0);
+                            let label = truncate_to_width(
+                                ui,
+                                widget_labels.get(i).map(|s| s.as_str()).unwrap_or(""),
+                                FontId::proportional(12.0),
+                                90.0,
+                            );
                             let tw = p
                                 .layout_no_wrap(label.clone(), FontId::proportional(12.0), fg)
                                 .size()
@@ -5465,7 +6220,7 @@ impl PalisadesApp {
                             p.text(
                                 Pos2::new(cr.left() + 8.0, cr.center().y),
                                 Align2::LEFT_CENTER,
-                                glyph_for(key),
+                                widget_glyphs.get(i).copied().unwrap_or("◈"),
                                 FontId::proportional(13.0),
                                 accent,
                             );
@@ -5490,6 +6245,8 @@ impl PalisadesApp {
                         }
                         if let Some(i) = pick_idx {
                             self.island.index = i;
+                            self.config.settings.island_selected_index = i;
+                            self.mark_dirty();
                             ui.ctx().request_repaint();
                         }
                         if collapse_dbl {
@@ -5504,7 +6261,7 @@ impl PalisadesApp {
                         p.text(
                             box_r.center(),
                             Align2::CENTER_CENTER,
-                            glyph_for(&active_key),
+                            active_glyph,
                             FontId::proportional(22.0),
                             muted,
                         );
@@ -5534,7 +6291,7 @@ impl PalisadesApp {
                                 muted,
                             );
                         } else {
-                            let name = truncate_to_width(ui, label_for(&active_key), semibold(13.0), 140.0);
+                            let name = truncate_to_width(ui, &active_label, semibold(13.0), 140.0);
                             p.text(
                                 Pos2::new(pin.right(), box_r.center().y - 8.0),
                                 Align2::RIGHT_CENTER,
@@ -5766,25 +6523,15 @@ impl PalisadesApp {
                                         }
                                     }
                                     "Portal" => {
-                                        if let Some(c) = self.config.containers.iter().find(|c| c.is_visible).cloned() {
-                                            ui.label(
-                                                egui::RichText::new(format!("{} ({} items)", c.name, c.filtered_items().len()))
-                                                    .color(fg)
-                                                    .strong(),
-                                            );
-                                            let items: Vec<Item> = c.filtered_items().into_iter().take(8).cloned().collect();
-                                            ui.horizontal_wrapped(|ui| {
-                                                for it in &items {
-                                                    if ui.small_button(truncate_name(&it.display_name(), 14)).clicked() {
-                                                        shell::launch(&it.launch_path());
-                                                    }
-                                                }
-                                            });
-                                        } else {
-                                            ui.label(egui::RichText::new("No visible container").color(muted));
-                                        }
+                                        self.draw_island_portal(ui, "", fg, muted);
                                     }
-                                    _ => {
+                                    _ if active_key.starts_with("ContainerPortal:") => {
+                                        let id = active_key
+                                            .strip_prefix("ContainerPortal:")
+                                            .unwrap_or("")
+                                            .to_string();
+                                        self.draw_island_portal(ui, &id, fg, muted);
+                                    }                                    _ => {
                                         ui.label(
                                             egui::RichText::new("No widgets in the island (Dashboard > Dynamic Island).")
                                                 .color(muted),
@@ -5809,7 +6556,9 @@ impl PalisadesApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                         }
                         if r_grip.dragged() {
-                            let nh = (widget_height + r_grip.drag_delta().y).clamp(120.0, 700.0);
+                            let delta_y = r_grip.drag_delta().y;
+                            let dy = if expand_up { -delta_y } else { delta_y };
+                            let nh = (widget_height + dy).clamp(120.0, 700.0);
                             self.config
                                 .settings
                                 .island_widget_heights
@@ -5834,9 +6583,13 @@ impl PalisadesApp {
             if scroll > 1.0 {
                 self.island.prev(n_widgets);
                 self.island_last_switch = Instant::now();
+                self.config.settings.island_selected_index = self.island.current(n_widgets);
+                self.mark_dirty();
             } else if scroll < -1.0 {
                 self.island.next(n_widgets);
                 self.island_last_switch = Instant::now();
+                self.config.settings.island_selected_index = self.island.current(n_widgets);
+                self.mark_dirty();
             }
         }
         // Clic droit sur l'Island (pilule ou widget déployé) : menu affiché dans l'overlay.
@@ -5853,9 +6606,12 @@ impl PalisadesApp {
                 c.request_repaint();
             }
         }
-        let hovered = ctx.input(|i| i.pointer.hover_pos().is_some());
+        let hovered = ctx.input(|i| i.pointer.hover_pos().is_some()) && self.island_drag.is_none();
         let now = Instant::now();
-        if hovered {
+        if self.island_drag.is_some() {
+            self.island_hover_since = None;
+            self.island_leave_since = None;
+        } else if hovered {
             self.island_leave_since = None;
             if self.island_hover_since.is_none() {
                 self.island_hover_since = Some(now);
@@ -5887,6 +6643,9 @@ impl PalisadesApp {
                     }
                 }
             }
+        }
+        if self.island.fade_animating() {
+            ui.ctx().request_repaint();
         }
         let repaint = if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
             1000

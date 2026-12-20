@@ -1,4 +1,4 @@
-﻿use crate::core::container::{Container, GadgetInstance};
+use crate::core::container::{Container, GadgetInstance};
 use crate::gadgets::radio::Station;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,43 @@ pub struct Settings {
     pub island_expand_up: bool,
     #[serde(default = "dtrue2")]
     pub island_expand_on_hover: bool,
+    #[serde(default = "d_island_width")]
+    pub island_width: f32,
+    #[serde(default = "d_island_max_width")]
+    pub island_max_width: f32,
+    #[serde(default = "d_island_fade_ms")]
+    pub island_fade_ms: u64,
+    #[serde(default = "dtrue2")]
+    pub island_bar_hide_fullscreen: bool,
+    #[serde(default = "d_island_custom_left")]
+    pub island_custom_left: f32,
+    #[serde(default = "d_island_custom_top")]
+    pub island_custom_top: f32,
+    #[serde(default)]
+    pub island_bar_left: Option<f32>,
+    #[serde(default)]
+    pub island_bar_top: Option<f32>,
+    #[serde(default)]
+    pub island_selected_index: usize,
+    #[serde(default)]
+    pub island_portals: HashMap<String, ContainerPortalSettings>,
+    // ---- Dynamic Island : matériaux verre / animations ressort (inspiré Wacisland) ----
+    #[serde(default = "d_island_material")]
+    pub island_material: String,
+    #[serde(default = "d_island_glass_bg")]
+    pub island_glass_bg_opacity: f32,
+    #[serde(default = "d_island_glass_spec")]
+    pub island_glass_specular: f32,
+    #[serde(default = "d_island_glass_refr")]
+    pub island_glass_refraction: f32,
+    #[serde(default = "d_island_glass_mag")]
+    pub island_glass_magnify: f32,
+    #[serde(default = "d_island_blur")]
+    pub island_blur_strength: f32,
+    #[serde(default = "d_island_spring_k")]
+    pub island_spring_stiffness: f32,
+    #[serde(default = "d_island_spring_b")]
+    pub island_spring_bounce: u32,
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
@@ -141,7 +178,53 @@ fn d_topcenter() -> String { "TopCenter".to_string() }
 fn d96() -> f32 { 96.0 }
 fn d28f() -> f32 { 28.0 }
 fn d_island_widgets() -> Vec<String> {
-    ["NowPlaying", "Clock", "System", "Radio", "Football"].into_iter().map(|s| s.to_string()).collect()
+    ["NowPlaying", "Clock", "SystemMonitor", "Radio", "Football"].into_iter().map(|s| s.to_string()).collect()
+}
+fn d_island_width() -> f32 { 340.0 }
+fn d_island_max_width() -> f32 { 460.0 }
+fn d_island_fade_ms() -> u64 { 240 }
+fn d_island_custom_left() -> f32 { 300.0 }
+fn d_island_custom_top() -> f32 { 8.0 }
+fn d_island_material() -> String { "Liquid Glass".to_string() }
+fn d_island_glass_bg() -> f32 { 0.15 }
+fn d_island_glass_spec() -> f32 { 0.70 }
+fn d_island_glass_refr() -> f32 { 0.80 }
+fn d_island_glass_mag() -> f32 { 1.12 }
+fn d_island_blur() -> f32 { 4.0 }
+fn d_island_spring_k() -> f32 { 290.0 }
+fn d_island_spring_b() -> u32 { 34 }
+
+/// Réglages du widget portail de conteneur dans la Dynamic Island (mêmes
+/// options que ContainerPortalSettings du .NET : Grid/Compact/List/Details).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ContainerPortalSettings {
+    #[serde(default = "d_portal_style")]
+    pub style: String,
+    #[serde(default = "d_portal_icon")]
+    pub icon_size: f32,
+    #[serde(default)]
+    pub columns: u32,
+    #[serde(default = "d_portal_gap")]
+    pub gap: f32,
+    #[serde(default = "dtrue2")]
+    pub show_labels: bool,
+    #[serde(default)]
+    pub bg_opacity: f32,
+}
+fn d_portal_style() -> String { "Grid".to_string() }
+fn d_portal_icon() -> f32 { 36.0 }
+fn d_portal_gap() -> f32 { 8.0 }
+impl Default for ContainerPortalSettings {
+    fn default() -> Self {
+        ContainerPortalSettings {
+            style: d_portal_style(),
+            icon_size: d_portal_icon(),
+            columns: 0,
+            gap: d_portal_gap(),
+            show_labels: true,
+            bg_opacity: 0.0,
+        }
+    }
 }
 fn d_np_layout() -> String { "Classic".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
@@ -176,9 +259,9 @@ impl Default for Settings {
             radio_favorites: Vec::new(),
             now_playing_bar: false,
             island_theme: disland(),
-            island_open_delay_ms: 250,
+            island_open_delay_ms: 0,
             island_close_delay_ms: 700,
-            island_expand_duration_ms: 380,
+            island_expand_duration_ms: 180,
             plugins_enabled: HashMap::new(),
             football_favorites: Vec::new(),
             snap_enabled: true,
@@ -192,14 +275,32 @@ impl Default for Settings {
             radio_volume: 0.8,
             island_placement: d_topcenter(),
             island_offset_x: 0.0,
-            island_offset_y: 0.0,
-            island_opacity: 96.0,
-            island_corner_radius: 28.0,
+            island_offset_y: 8.0,
+            island_opacity: 100.0,
+            island_corner_radius: 22.0,
             island_widgets: d_island_widgets(),
             island_widget_heights: HashMap::new(),
             island_pin_taskbar: false,
             island_expand_up: false,
             island_expand_on_hover: true,
+            island_width: d_island_width(),
+            island_max_width: d_island_max_width(),
+            island_fade_ms: d_island_fade_ms(),
+            island_bar_hide_fullscreen: true,
+            island_custom_left: d_island_custom_left(),
+            island_custom_top: d_island_custom_top(),
+            island_bar_left: None,
+            island_bar_top: None,
+            island_selected_index: 0,
+            island_portals: HashMap::new(),
+            island_material: d_island_material(),
+            island_glass_bg_opacity: d_island_glass_bg(),
+            island_glass_specular: d_island_glass_spec(),
+            island_glass_refraction: d_island_glass_refr(),
+            island_glass_magnify: d_island_glass_mag(),
+            island_blur_strength: d_island_blur(),
+            island_spring_stiffness: d_island_spring_k(),
+            island_spring_bounce: d_island_spring_b(),
             nowplaying_layout: d_np_layout(),
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),

@@ -200,6 +200,11 @@ struct PalisadesApp {
     island_last_switch: Instant,
     island_hover_since: Option<Instant>,
     island_leave_since: Option<Instant>,
+    /// Drag de l'Island : (mode barre épinglée, curseur x, y, position x, y).
+    island_drag: Option<(bool, f32, f32, f32, f32)>,
+    /// Coin haut-gauche de la racine repliée (pour le drag libre).
+    island_origin: (f32, f32),
+    island_glass_mode: String,
     open_curtains: HashSet<String>,
     /// Curtains venant d'être fermés au clic sur le chevron : restent fermés
     /// tant que la souris n'a pas quitté leur zone (évite que le survol les
@@ -218,6 +223,9 @@ struct PalisadesApp {
     dash_page: DashPage,
     selected_container: Option<usize>,
     selected_gadget: Option<usize>,
+    /// Widget de l'îlot sélectionné dans le dashboard (portail ou gadget sans
+    /// instance bureau) pour afficher ses réglages dans le panneau de droite.
+    island_selected_widget: Option<String>,
     search_open: HashSet<String>,
     editing_title: Option<(usize, String)>,
     lock_inputs: HashMap<String, String>,
@@ -2187,6 +2195,12 @@ impl PalisadesApp {
         // Corrige les dossiers Android créés avant le correctif de taille
         // (la tuile .NET fait toujours 96x96) en conservant leur centre.
         let mut android_fixed = false;
+        for w in &mut config.settings.island_widgets {
+            if w.eq_ignore_ascii_case("System") {
+                *w = "SystemMonitor".to_string();
+                android_fixed = true;
+            }
+        }
         for c in &mut config.containers {
             if c.is_android_folder && (c.width > 160.0 || c.height > 160.0) {
                 let cx = c.x + c.width * 0.5;
@@ -2195,6 +2209,49 @@ impl PalisadesApp {
                 c.height = 96.0;
                 c.x = (cx - 48.0).max(0.0);
                 c.y = (cy - 48.0).max(0.0);
+                android_fixed = true;
+            }
+        }
+        // Normalisation Dynamic Island : mêmes bornes que DynamicIslandService.Load
+        // du .NET (les sliders d'offset ont été retirés, on remet 0/8).
+        {
+            let s = &mut config.settings;
+            if s.island_offset_x != 0.0 || s.island_offset_y != 8.0 {
+                s.island_offset_x = 0.0;
+                s.island_offset_y = 8.0;
+                android_fixed = true;
+            }
+            let clamp_f32 = |v: &mut f32, lo: f32, hi: f32, dirty: &mut bool| {
+                let c = v.clamp(lo, hi);
+                if (c - *v).abs() > 0.001 {
+                    *v = c;
+                    *dirty = true;
+                }
+            };
+            clamp_f32(&mut s.island_width, 180.0, 1600.0, &mut android_fixed);
+            clamp_f32(&mut s.island_max_width, 220.0, 1600.0, &mut android_fixed);
+            clamp_f32(&mut s.island_corner_radius, 8.0, 32.0, &mut android_fixed);
+            clamp_f32(&mut s.island_opacity, 20.0, 100.0, &mut android_fixed);
+            let clamp_u64 = |v: &mut u64, lo: u64, hi: u64, dirty: &mut bool| {
+                let c = (*v).clamp(lo, hi);
+                if c != *v {
+                    *v = c;
+                    *dirty = true;
+                }
+            };
+            clamp_u64(&mut s.island_open_delay_ms, 0, 1000, &mut android_fixed);
+            clamp_u64(&mut s.island_close_delay_ms, 100, 2000, &mut android_fixed);
+            clamp_u64(&mut s.island_expand_duration_ms, 100, 800, &mut android_fixed);
+            clamp_u64(&mut s.island_fade_ms, 50, 500, &mut android_fixed);
+            clamp_f32(&mut s.island_glass_bg_opacity, 0.0, 0.8, &mut android_fixed);
+            clamp_f32(&mut s.island_glass_specular, 0.05, 1.0, &mut android_fixed);
+            clamp_f32(&mut s.island_glass_refraction, 0.05, 1.0, &mut android_fixed);
+            clamp_f32(&mut s.island_glass_magnify, 1.0, 1.5, &mut android_fixed);
+            clamp_f32(&mut s.island_blur_strength, 4.0, 36.0, &mut android_fixed);
+            clamp_f32(&mut s.island_spring_stiffness, 160.0, 460.0, &mut android_fixed);
+            let b = s.island_spring_bounce.min(40);
+            if b != s.island_spring_bounce {
+                s.island_spring_bounce = b;
                 android_fixed = true;
             }
         }
@@ -2272,6 +2329,7 @@ impl PalisadesApp {
             // les containers Palisades les remplacent (restaurées à la sortie).
             let _ = desktop::hide_icons();
         }
+        let island_selected_index = config.settings.island_selected_index;
         let config_io_path = path
             .parent()
             .map(|p| p.join("config_export.json"))
@@ -2308,10 +2366,17 @@ impl PalisadesApp {
             crest_cache: HashMap::new(),
             sysmon: sysmon::SysmonState::default(),
             last_sysmon_update: Instant::now() - Duration::from_secs(2),
-            island: IslandState::default(),
+            island: {
+                let mut st = IslandState::default();
+                st.index = island_selected_index;
+                st
+            },
             island_last_switch: Instant::now(),
             island_hover_since: None,
             island_leave_since: None,
+            island_drag: None,
+            island_origin: (0.0, 0.0),
+            island_glass_mode: String::new(),
             open_curtains: HashSet::new(),
             curtain_suppressed: HashSet::new(),
             container_suppressed: HashSet::new(),
@@ -2324,6 +2389,7 @@ impl PalisadesApp {
             dash_page: DashPage::Dashboard,
             selected_container: None,
             selected_gadget: None,
+            island_selected_widget: None,
             search_open: HashSet::new(),
             editing_title: None,
             lock_inputs: HashMap::new(),
@@ -2836,6 +2902,7 @@ impl PalisadesApp {
             "edit" => {
                 self.selected_gadget = Some(gi);
                 self.selected_container = None;
+                self.island_selected_widget = None;
                 self.dash_page = DashPage::Dashboard;
                 self.dashboard_open = true;
                 self.dashboard_focus = 3;
@@ -3300,7 +3367,7 @@ impl PalisadesApp {
                     .map(|g| g.custom.clone())
                     .unwrap_or(serde_json::json!({})),
             ),
-            "System" | "Sysmon" => (
+            "System" | "SystemMonitor" | "Sysmon" => (
                 Some(GadgetKind::Sysmon),
                 self.config
                     .gadgets
@@ -3312,6 +3379,7 @@ impl PalisadesApp {
             "NowPlaying" => (Some(GadgetKind::NowPlaying), serde_json::json!({})),
             "Radio" => (Some(GadgetKind::Radio), serde_json::json!({})),
             "Football" => (Some(GadgetKind::Football), serde_json::json!({})),
+            "PostIt" => (Some(GadgetKind::PostIt), serde_json::json!({})),
             _ => (None, serde_json::json!({})),
         };
         if let Some(k) = kind {
@@ -3322,21 +3390,141 @@ impl PalisadesApp {
             }
             v.extend(extras);
         }
+        if let Some(cid) = key.strip_prefix("ContainerPortal:") {
+            let s = self
+                .config
+                .settings
+                .island_portals
+                .get(&cid.to_lowercase())
+                .cloned()
+                .unwrap_or_default();
+            let style_cur = s.style.to_lowercase();
+            let mut sub = Vec::new();
+            sub.push(menu::Entry::sub(
+                "Display",
+                ["Grid", "Compact", "List", "Details"]
+                    .iter()
+                    .map(|style| {
+                        menu::Entry::check(
+                            &format!("portal_style:{}", style),
+                            style,
+                            style_cur == style.to_lowercase(),
+                        )
+                    })
+                    .collect(),
+            ));
+            sub.push(menu::Entry::check(
+                "portal_labels",
+                "Show labels",
+                s.show_labels,
+            ));
+            sub.push(menu::Entry::sub(
+                "Icon size",
+                [24.0f32, 32.0, 40.0, 48.0, 64.0]
+                    .iter()
+                    .map(|sz| {
+                        menu::Entry::check(
+                            &format!("portal_icon:{}", *sz as i32),
+                            &format!("{}", *sz as i32),
+                            (s.icon_size - *sz).abs() < 0.6,
+                        )
+                    })
+                    .collect(),
+            ));
+            let mut cols = vec![menu::Entry::check("portal_cols:0", "Auto", s.columns == 0)];
+            for c in [2u32, 3, 4, 5, 6] {
+                cols.push(menu::Entry::check(
+                    &format!("portal_cols:{}", c),
+                    &c.to_string(),
+                    s.columns == c,
+                ));
+            }
+            sub.push(menu::Entry::sub("Columns", cols));
+            sub.push(menu::Entry::sub(
+                "Spacing",
+                [4.0f32, 6.0, 8.0, 12.0, 16.0]
+                    .iter()
+                    .map(|g| {
+                        menu::Entry::check(
+                            &format!("portal_gap:{}", *g as i32),
+                            &format!("{}", *g as i32),
+                            (s.gap - *g).abs() < 0.6,
+                        )
+                    })
+                    .collect(),
+            ));
+            sub.push(menu::Entry::sub(
+                "Background opacity",
+                [0i32, 25, 50, 75, 100]
+                    .iter()
+                    .map(|p| {
+                        menu::Entry::check(
+                            &format!("portal_opacity:{}", p),
+                            &format!("{}%", p),
+                            (s.bg_opacity - (*p as f32 / 100.0)).abs() < 0.02,
+                        )
+                    })
+                    .collect(),
+            ));
+            v.push(menu::Entry::sub("Portal settings", sub));
+        }
         v.push(menu::Entry::sep());
         v.push(menu::Entry::item("island_remove", "Remove from island"));
         v.push(menu::Entry::item("island_edit", "Edit Properties..."));
         v
     }
     fn apply_island_menu(&mut self, id: &str, key: &str) {
+        if id.starts_with("portal_") {
+            if let Some(cid) = key.strip_prefix("ContainerPortal:") {
+                let cid = cid.to_lowercase();
+                let s = self.config.settings.island_portals.entry(cid).or_default();
+                if let Some(v) = id.strip_prefix("portal_style:") {
+                    s.style = v.to_string();
+                } else if id == "portal_labels" {
+                    s.show_labels = !s.show_labels;
+                } else if let Some(v) = id.strip_prefix("portal_icon:") {
+                    if let Ok(n) = v.parse::<f32>() {
+                        s.icon_size = n;
+                    }
+                } else if let Some(v) = id.strip_prefix("portal_cols:") {
+                    if let Ok(n) = v.parse::<u32>() {
+                        s.columns = n;
+                    }
+                } else if let Some(v) = id.strip_prefix("portal_gap:") {
+                    if let Ok(n) = v.parse::<f32>() {
+                        s.gap = n;
+                    }
+                } else if let Some(v) = id.strip_prefix("portal_opacity:") {
+                    if let Ok(n) = v.parse::<f32>() {
+                        s.bg_opacity = n / 100.0;
+                    }
+                }
+                self.mark_dirty();
+                return;
+            }
+        }
+        if id == "island_unpin" {
+            self.config.settings.island_pin_taskbar = false;
+            self.mark_dirty();
+            return;
+        }
         if id == "island_remove" {
             self.config.settings.island_widgets.retain(|k| k != key);
+            let n = self.config.settings.island_widgets.len();
+            if n == 0 {
+                self.island.index = 0;
+                self.config.settings.island_selected_index = 0;
+            } else if self.island.index >= n {
+                self.island.index = n - 1;
+                self.config.settings.island_selected_index = self.island.index;
+            }
             self.mark_dirty();
             return;
         }
         if id == "island_edit" {
-            self.dash_page = DashPage::Island;
             self.dashboard_open = true;
-                self.dashboard_focus = 3;
+            self.dashboard_focus = 3;
+            self.open_island_widget_editor(key);
             return;
         }
         if id == "island_props" {
@@ -3363,10 +3551,11 @@ impl PalisadesApp {
         // Réglages widget : gadget du même type s'il existe, sinon réglages globaux.
         let kind = match key {
             "Clock" => Some(GadgetKind::Clock),
-            "System" | "Sysmon" => Some(GadgetKind::Sysmon),
+            "System" | "SystemMonitor" | "Sysmon" => Some(GadgetKind::Sysmon),
             "NowPlaying" => Some(GadgetKind::NowPlaying),
             "Radio" => Some(GadgetKind::Radio),
             "Football" => Some(GadgetKind::Football),
+            "PostIt" => Some(GadgetKind::PostIt),
             _ => None,
         };
         if let Some(k) = kind {
@@ -4771,7 +4960,13 @@ impl PalisadesApp {
         // progression et la géométrie (taille + position centrée) sont mises à jour
         // avant le rendu de l'overlay pour que les framestats voient l'état exact.
         let island_geom = if self.config.settings.island_enabled {
-            let (exp_h, mut placement, off_x, off_y) = {
+            let pinned = self.config.settings.island_pin_taskbar;
+            let hide_fs = pinned
+                && self.config.settings.island_bar_hide_fullscreen
+                && dwm::foreground_is_fullscreen();
+            if hide_fs {
+                None
+            } else {
                 let widgets = &self.config.settings.island_widgets;
                 let n = widgets.len();
                 let active_key = if n > 0 {
@@ -4787,46 +4982,69 @@ impl PalisadesApp {
                     .find(|(k, _)| k.eq_ignore_ascii_case(active_key))
                     .map(|(_, v)| (*v).clamp(120.0, 700.0))
                     .unwrap_or(260.0);
-                // Hauteur = chrome du panneau (pilule 44 + sélecteur + header +
-                // poignée + paddings) + hauteur du widget + contrôles média si le
-                // widget courant n'est pas Now Playing (comme le window SizeToContent .NET).
                 let np_pinned = widgets.iter().any(|w| w.eq_ignore_ascii_case("NowPlaying"));
                 let current_is_np = active_key.eq_ignore_ascii_case("NowPlaying");
                 let chrome = if np_pinned && !current_is_np { 228.0 } else { 166.0 };
                 let exp_h = (widget_h + chrome).min(sh - 12.0).max(180.0);
-                (
-                    exp_h,
-                    self.config.settings.island_placement.clone(),
-                    self.config.settings.island_offset_x,
-                    self.config.settings.island_offset_y,
-                )
-            };
-            if self.config.settings.island_expand_up {
-                placement = match placement.as_str() {
-                    "TopCenter" => "BottomCenter".to_string(),
-                    "TopLeft" => "BottomLeft".to_string(),
-                    "TopRight" => "BottomRight".to_string(),
-                    _ => placement,
+                let raw_w = if self.config.settings.island_width > 0.0 {
+                    self.config.settings.island_width
+                } else {
+                    self.config.settings.island_max_width
                 };
+                let width = raw_w.clamp(180.0, 1600.0).min(sw);
+                let expand_up = pinned || self.config.settings.island_expand_up;
+                let placement = self.config.settings.island_placement.clone();
+                let off_x = self.config.settings.island_offset_x;
+                let off_y = self.config.settings.island_offset_y;
+                let bottom_anchored = placement.starts_with("Bottom");
+                let (ax, ay) = if pinned {
+                    match (
+                        self.config.settings.island_bar_left,
+                        self.config.settings.island_bar_top,
+                    ) {
+                        (Some(x), Some(y))
+                            if x >= -2.0 && y >= -2.0 && x <= sw + 2.0 && y <= sh + 2.0 =>
+                        {
+                            (x, y)
+                        }
+                        _ => (((sw - width) * 0.5).max(0.0), (sh - 44.0).max(0.0)),
+                    }
+                } else {
+                    island::placement_xy_custom(
+                        &placement,
+                        sw,
+                        sh,
+                        (width, 44.0),
+                        off_x,
+                        off_y,
+                        self.config.settings.island_custom_left,
+                        self.config.settings.island_custom_top,
+                    )
+                };
+                self.island_origin = (ax, ay);
+                self.island.set_spring(
+                    self.config.settings.island_spring_stiffness,
+                    self.config.settings.island_spring_bounce,
+                );
+                let (size, pos, animating) = self.island.viewport_configured(
+                    Instant::now(),
+                    self.config.settings.island_expand_duration_ms as f32,
+                    sw,
+                    sh,
+                    width,
+                    exp_h,
+                    (ax, ay),
+                    expand_up,
+                    bottom_anchored,
+                );
+                if animating {
+                    ctx.request_repaint();
+                }
+                Some((size, pos))
             }
-            let (size, pos, animating) = self.island.viewport_sized(
-                Instant::now(),
-                self.config.settings.island_expand_duration_ms as f32,
-                sw,
-                sh,
-                (380.0, exp_h),
-                &placement,
-                off_x,
-                off_y,
-            );
-            if animating {
-                ctx.request_repaint();
-            }
-            Some((size, pos))
         } else {
             None
-        };
-        let prof_t_overlay = Instant::now();
+        };        let prof_t_overlay = Instant::now();
         let prof_top_ms = prof_t_overlay.saturating_duration_since(prof_upd_start).as_secs_f64() * 1000.0;
         let app = &mut *self;
         ctx.show_viewport_immediate(
@@ -4906,6 +5124,19 @@ impl PalisadesApp {
             // réapplique le découpage 1 px (ligne blanche DWM) dès que la
             // taille réelle a changé.
             dwm::cut_top_line("Palisades Island");
+            // Verre liquide / Acrylique : flou réel du bureau derrière la pilule
+            // (SetWindowCompositionAttribute, comme Wacisland). Solid = aucun flou.
+            let mat = self.config.settings.island_material.clone();
+            if mat != self.island_glass_mode {
+                let (enable, tint) = match mat.as_str() {
+                    "Acrylic" => (true, 0x66_18_14_10u32),
+                    "Liquid Glass" => (true, 0x33_18_14_10u32),
+                    _ => (false, 0),
+                };
+                let _ = self.config.settings.island_blur_strength;
+                dwm::set_window_acrylic("Palisades Island", enable, tint);
+                self.island_glass_mode = mat;
+            }
         }
         prof_island_ms = prof_t_island.elapsed().as_secs_f64() * 1000.0;
         let prof_t_bar = Instant::now();
@@ -7693,12 +7924,18 @@ impl PalisadesApp {
         if let Some((mpos, expanded, key)) = self.island_menu.clone() {
             let entries = if expanded {
                 self.island_widget_menu_entries(&key)
+            } else if self.config.settings.island_pin_taskbar {
+                vec![menu::Entry::item("island_unpin", "Unpin Dynamic Island")]
             } else {
                 let s = &self.config.settings;
                 vec![
                     menu::Entry::item("island_props", "Edit Properties..."),
                     menu::Entry::sep(),
-                    menu::Entry::check("island_pin", "Pin to taskbar", s.island_pin_taskbar),
+                    menu::Entry::check(
+                        "island_pin",
+                        "Pin in front of the taskbar",
+                        s.island_pin_taskbar,
+                    ),
                     menu::Entry::check("island_up", "Expand upwards", s.island_expand_up),
                     menu::Entry::check(
                         "island_hover",
@@ -8744,6 +8981,57 @@ mod tests {
             assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
         }
     }
+    #[test]
+    fn island_options_and_portal_render_headless() {
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        cfg.settings.island_enabled = true;
+        cfg.settings.island_width = 420.0;
+        cfg.settings.island_max_width = 600.0;
+        cfg.settings.island_expand_up = true;
+        cfg.settings.island_fade_ms = 120;
+        cfg.settings.island_corner_radius = 16.0;
+        cfg.settings.island_opacity = 80.0;
+        cfg.settings.island_material = "Acrylic".into();
+        cfg.settings.island_spring_stiffness = 320.0;
+        cfg.settings.island_spring_bounce = 20;
+        assert_eq!(cfg.settings.island_material, "Acrylic");
+        assert_eq!(
+            crate::core::config::Settings::default().island_material,
+            "Liquid Glass"
+        );
+        let cid = cfg.containers[0].id.clone();
+        cfg.settings.island_widgets = vec!["Clock".into(), format!("ContainerPortal:{}", cid)];
+        cfg.settings.island_portals.insert(
+            cid.to_lowercase(),
+            crate::core::config::ContainerPortalSettings {
+                style: "Details".into(),
+                icon_size: 32.0,
+                columns: 0,
+                gap: 6.0,
+                show_labels: true,
+                bg_opacity: 0.5,
+            },
+        );
+        let mut app = PalisadesApp::for_test(cfg);
+        app.island.expanded = true;
+        app.island.pinned = true;
+        app.island.index = 1;
+        let _ = test_frame(&ctx, (420.0, 300.0), |ui| app.draw_island(ui));
+        let out = test_frame(&ctx, (420.0, 300.0), |ui| app.draw_island(ui));
+        assert!(!out.shapes.is_empty());
+        app.dash_page = DashPage::Island;
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        app.dash_page = DashPage::Dashboard;
+        app.island_selected_widget = Some(format!("ContainerPortal:{}", cid));
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        let entries = app.island_widget_menu_entries(&format!("ContainerPortal:{}", cid));
+        assert!(entries
+            .iter()
+            .any(|e| matches!(e, menu::Entry::Item(mi) if mi.label == "Portal settings")));
+    }
+
     #[test]
     fn nowplaying_bar_renders_headless() {
         let ctx = test_ctx();

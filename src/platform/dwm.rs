@@ -19,6 +19,61 @@ pub fn cursor_pos() -> (f32, f32) {
     (p.x as f32, p.y as f32)
 }
 
+/// Active/désactive le flou acrylique OS derrière une fenêtre (flou réel du
+/// bureau, comme Wacisland). `tint` = AABBGGRR. Sans effet si l'API manque.
+pub fn set_window_acrylic(title: &str, enable: bool, tint: u32) {
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut core::ffi::c_void,
+        cb_data: usize,
+    }
+    let Some(hwnd) = find_by_title(title) else {
+        return;
+    };
+    unsafe {
+        let Ok(user32) = windows::Win32::System::LibraryLoader::GetModuleHandleW(
+            windows::core::w!("user32.dll"),
+        ) else {
+            return;
+        };
+        let Some(proc_fn) = windows::Win32::System::LibraryLoader::GetProcAddress(
+            user32,
+            windows::core::s!("SetWindowCompositionAttribute"),
+        ) else {
+            return;
+        };
+        type SetWca = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+        let set_wca: SetWca = std::mem::transmute(proc_fn);
+        let mut policy = AccentPolicy {
+            accent_state: if enable { 4 } else { 0 },
+            accent_flags: 2,
+            gradient_color: tint,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: 19,
+            pv_data: &mut policy as *mut AccentPolicy as *mut core::ffi::c_void,
+            cb_data: std::mem::size_of::<AccentPolicy>(),
+        };
+        let _ = set_wca(hwnd, &mut data);
+    }
+}
+
+/// Bouton gauche de la souris enfoncé (état global Win32, fiable pendant un
+/// drag même si le viewport de l'Island bouge sous le curseur).
+pub fn left_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+}
+
 fn find_by_title(title: &str) -> Option<windows::Win32::Foundation::HWND> {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let hwnd = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) }.ok()?;
@@ -387,11 +442,19 @@ pub fn foreground_is_fullscreen() -> bool {
         if h.0.is_null() {
             return false;
         }
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() } {
+            return false;
+        }
         let mut cls = [0u16; 64];
         let n = GetClassNameW(h, &mut cls);
         if n > 0 {
             let name = String::from_utf16_lossy(&cls[..n as usize]);
-            if name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" {
+            if name == "Progman"
+                || name == "WorkerW"
+                || name == "Shell_TrayWnd"
+                || name == "Shell_SecondaryTrayWnd"
+                || name == "XamlExplorerHostIslandWindow"
+            {
                 return false;
             }
         }

@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Dynamic Island : parité complète avec l'ancien .NET + verre liquide et animations ressort (inspiré Wacisland) (2026-12-20)
+- **Dashboard > Dynamic Island** : tous les réglages du .NET sont là : Show Dynamic Island, Pin in front of the taskbar, Hide pinned island in fullscreen, Expand upwards, Expand on mouse hover, Theme (10), Position (7), Length, Max width, Roundness (8..32), Opacity (20..100), Animations (Hover open, Hover close, Expand, Fade), astuce drag, liste des widgets avec Edit / ▲ / ▼ / ✕ / Height (120..700) et combo Add (y compris portails de conteneurs).
+- **Dashboard** : nouvelle liste « Dynamic Island Widgets » avec retrait par ✕ et ouverture du réglage du widget ; panneau Widget Customization pour les portails de conteneurs (Display Grid/Compact/List/Details, Show labels, Icon size, Columns Auto/2..6, Spacing, Background opacity).
+- **Îlot** : 7 placements (dont Custom), largeur fixe + Max width, expansion vers le haut (ou vers le bas), ancrage barre des tâches + masquage en plein écran, drag libre à la souris (ALT + drag), sélection de widget persistée, fade indépendant, portails conteneurs en 4 styles.
+- **Menus clic droit** : pilule repliée (Edit Properties, Pin in front of the taskbar, Expand upwards, Expand on mouse hover), barre épinglée (Unpin Dynamic Island), widget étendu (réglages + Portal settings pour les portails, Remove from island, Edit Properties).
+- **Nouveau — verre & animations (Wacisland)** : choix **Material** Solid / Acrylic / Liquid Glass. Liquid Glass = fond de verre peu opaque, flou réel du bureau via l'API Windows, reflet haut, ombre basse, dispersion chromatique cyan/magenta, biseau lumineux (Refraction), reflet spéculaire (Specular), point de lumière (Magnify), brillance au survol. Acrylic = flou dépoli + liseré. Réglages : Glass tint (0..80 %), Specular, Refraction, Magnify (1.00..1.50), Blur strength (4..36). Expand/collapse animé par ressort amorti réglable (Spring stiffness 160..460, Spring bounce 0..40, dépassement puis retour).
+- Tests : 88 verts (nouveaux tests ressort avec/sans rebond, géométrie configurée largeur/Expand upwards/Custom, rendu headless Liquid Glass + portail + menu Portal settings).
+
 ### Correctifs : la recherche de page n'affiche plus les cartes conditionnelles d'un autre type de conteneur (2026-12-20)
 - **Dashboard > Containers > Search this page** : avec un conteneur classique sélectionné (ex. Médias), la recherche « idle » ne propose plus la carte Android Folder Settings (ni Android Folder Appearance, ni Configure SVG Buttons) — seuls les réglages réellement affichés pour le conteneur sélectionné apparaissent dans le filtre et la navigation 1/5. Les cartes Android reviennent quand un Android Folder est sélectionné.
 - Tests : 85 verts (`dashboard_current_page_search_filters_cards_headless` vérifie l'absence de la carte Android pour un conteneur classique et sa présence pour un Android Folder).
