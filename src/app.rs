@@ -4250,7 +4250,16 @@ impl PalisadesApp {
                         } else {
                             CornerRadius { nw: 0, ne: radius_u8, sw: 0, se: radius_u8 }
                         };
-                        painter.rect_filled(strip_rect, strip_round, header_c);
+                        // Le header (bande verticale du curtain latéral) suit le même
+                        // dégradé que le corps/header normal quand le thème l'active.
+                        match (c.header_gradient_enabled, gradient_end) {
+                            (true, Some(end_c)) => {
+                                gradient_rounded_rect(&painter, strip_rect, strip_round, header_c, end_c, c.gradient_angle)
+                            }
+                            _ => {
+                                painter.rect_filled(strip_rect, strip_round, header_c);
+                            }
+                        }
                         let mode = c.curtain_header_mode.to_lowercase();
                         if mode != "hidden" && strip_rect.width() > 4.0 && strip_rect.height() > 12.0 {
                             let tsize = if c.title_font_size > 1.0 { c.title_font_size } else { 14.0 };
@@ -7739,6 +7748,53 @@ mod tests {
             app.open_curtains.contains(&app.config.containers[0].id),
             "clic sur la bande ouvre le curtain"
         );
+    }
+
+    #[test]
+    fn side_curtain_header_uses_theme_gradient_headless() {
+        for dir in ["RightToLeft", "LeftToRight"] {
+            let ctx = test_ctx();
+            let mut cfg = AppConfig::default_config();
+            cfg.containers.truncate(1);
+            {
+                let c = &mut cfg.containers[0];
+                c.name = "Side".into();
+                c.x = if dir == "RightToLeft" { 1280.0 - 48.0 } else { 0.0 };
+                c.y = 100.0;
+                c.width = 48.0;
+                c.height = 300.0;
+                c.is_curtain_mode = true;
+                c.is_curtain_pinned = true;
+                c.curtain_direction = dir.into();
+                c.curtain_open_width = 300.0;
+                c.show_title = true;
+                c.auto_hide = false;
+                c.is_expanded = true;
+                c.body_gradient_enabled = false;
+                c.header_gradient_enabled = true;
+                c.header_color = "#FF000000".into();
+                c.body_color = "#FF000000".into();
+                c.gradient_end_color = Some("#FF1A1A2E".into());
+                c.gradient_angle = 248.0;
+                c.shortcuts.clear();
+            }
+            let size = (1280.0, 720.0);
+            let mut app = PalisadesApp::for_test(cfg);
+            let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+            let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+            let mut header_mesh = false;
+            for cs in &out.shapes {
+                if let egui::Shape::Mesh(m) = &cs.shape {
+                    let ys: Vec<f32> = m.vertices.iter().map(|v| v.pos.y).collect();
+                    let ymin = ys.iter().cloned().fold(f32::INFINITY, f32::min);
+                    let ymax = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    if ymax - ymin > 100.0 {
+                        header_mesh = true;
+                    }
+                }
+            }
+            assert!(header_mesh, "header du curtain {} doit utiliser le dégradé du thème", dir);
+        }
     }
 
     #[test]

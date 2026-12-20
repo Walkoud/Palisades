@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Curtains latéraux : dégradé du thème appliqué au header (2026-12-20)
+- **Header (bande verticale) des curtains gauche/droite** : il utilisait un aplat `header_color` alors que le corps utilisait le dégradé du thème (`header_gradient_enabled` + `gradient_end_color`/`gradient_angle`). La bande verticale dessine maintenant le même dégradé que le reste du thème.
+- Test : `side_curtain_header_uses_theme_gradient_headless` (LeftToRight et RightToLeft) — 55 tests verts.
+
 ### Presse-papiers dans le dashboard/overlay : bridge sur les viewports immédiats (2026-12-20)
 - **Cause du Ctrl+C/X/V inopérant dans le dashboard** : `App::raw_input_hook` et `App::output_hook` d'eframe ne sont appelés que pour le viewport racine (hôte 1x1) ; les viewports immédiats (dashboard, overlay, Island, barre Now Playing) passent directement par `render_immediate_viewport` sans ces hooks. La traduction Ctrl+C/X/V et l'écriture Windows des `CopyText` sont maintenant appliquées au début et à la fin de chaque passe de viewport immédiat (`clipboard_bridge_begin`/`clipboard_bridge_end`).
 - **Presse-papiers fichiers** : `clipboard_get_text` lit `CF_UNICODETEXT`, sinon `CF_TEXT`, sinon le premier chemin d'un `CF_HDROP` (fichier/dossier copié dans l'Explorateur) pour coller directement un chemin dans « Shortcut / folder path ».
