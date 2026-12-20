@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Verre, blur et thèmes partout (2026-12-20)
+- **Matériau global** (Dashboard > Desk Settings > Global Theme) : Solid / Acrylic / Liquid Glass + Glass tint, Specular, Refraction, Magnify, Blur strength. Appliqué aux **conteneurs**, **dossiers/panneaux Android**, **gadgets**, **barre Now Playing**, **dashboard** (fond, cartes), **menus contextuels** et **barre de titre**.
+- **Par conteneur** (Dashboard > Containers > Colors) : combo **Theme** (tous les thèmes, y compris les nouveaux thèmes verre) et combo **Material** (Inherit global / Solid / Acrylic / Liquid Glass).
+- **Nouveaux thèmes verre** : Liquid Glass, Acrylic, Aurora Glass, Neon Glass, Frosted Blur — les appliquer (Themes Manager ou combo conteneur) règle aussi le matériau.
+- **Flou réel du bureau** (API Windows) sur les fenêtres dédiées : îlot, barre Now Playing, dashboard quand le matériau n'est pas Solid.
+- **Effets verre** : fond peu opaque, reflet haut, ombre basse, dispersion cyan/magenta, biseau lumineux, spéculaire, point de lumière, brillance au survol.
+- Tests : 89 verts (`glass_material_and_themes_apply_everywhere_headless`).
+
 ### Dynamic Island : parité complète avec l'ancien .NET + verre liquide et animations ressort (inspiré Wacisland) (2026-12-20)
 - **Dashboard > Dynamic Island** : tous les réglages du .NET sont là : Show Dynamic Island, Pin in front of the taskbar, Hide pinned island in fullscreen, Expand upwards, Expand on mouse hover, Theme (10), Position (7), Length, Max width, Roundness (8..32), Opacity (20..100), Animations (Hover open, Hover close, Expand, Fade), astuce drag, liste des widgets avec Edit / ▲ / ▼ / ✕ / Height (120..700) et combo Add (y compris portails de conteneurs).
 - **Dashboard** : nouvelle liste « Dynamic Island Widgets » avec retrait par ✕ et ouverture du réglage du widget ; panneau Widget Customization pour les portails de conteneurs (Display Grid/Compact/List/Details, Show labels, Icon size, Columns Auto/2..6, Spacing, Background opacity).

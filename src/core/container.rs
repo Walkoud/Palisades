@@ -187,6 +187,9 @@ pub struct Container {
     pub view_mode: String,
     #[serde(default)]
     pub container_theme_name: String,
+    /// Matériau du conteneur : "" = matériau global, sinon Solid/Acrylic/Liquid Glass.
+    #[serde(default)]
+    pub material: String,
     #[serde(default = "d400")]
     pub animation_speed_ms: f32,
     #[serde(default)]
@@ -345,7 +348,7 @@ impl Default for Container {
             two_line_shortcuts: false, shortcut_lines: 0, show_shortcut_arrow: true,
             show_resize_handle: true, show_hamburger: true, show_search: true,
             show_collapse_button: true, show_recycle_bin: true,
-            view_mode: "Icons".to_string(), container_theme_name: String::new(),
+            view_mode: "Icons".to_string(), container_theme_name: String::new(), material: String::new(),
             animation_speed_ms: 400.0, is_curtain_mode: false,
             curtain_header_mode: String::new(), curtain_open_width: 300.0,
             curtain_open_height: 300.0, curtain_shortcut_icon_size: 50.0,

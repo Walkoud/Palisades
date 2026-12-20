@@ -78,6 +78,8 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Containers", "Import matching", "autosort import"),
     (DashPage::Containers, "Containers", "Sort all", "autosort sort"),
     (DashPage::Containers, "Colors", "Header Background", "header color"),
+    (DashPage::Containers, "Colors", "Theme", "container theme glass acrylic liquid glass preset"),
+    (DashPage::Containers, "Colors", "Material", "container material glass acrylic blur liquid glass"),
     (DashPage::Containers, "Colors", "Body Background", "body color"),
     (DashPage::Containers, "Colors", "Title Color", "color"),
     (DashPage::Containers, "Colors", "Labels Color", "labels color"),
@@ -142,6 +144,12 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Defaults, "Default Colors", "Body gradient", "gradient"),
     // --- Desk Settings ---
     (DashPage::DeskSettings, "Global Theme", "Global opacity", "transparency theme"),
+    (DashPage::DeskSettings, "Global Theme", "Material (containers, gadgets, dashboard, menus)", "material glass acrylic blur liquid glass everywhere containers gadgets dashboard menus"),
+    (DashPage::DeskSettings, "Global Theme", "Glass tint", "liquid glass opacity background"),
+    (DashPage::DeskSettings, "Global Theme", "Specular", "liquid glass highlight shine"),
+    (DashPage::DeskSettings, "Global Theme", "Refraction", "liquid glass bevel"),
+    (DashPage::DeskSettings, "Global Theme", "Magnify", "liquid glass zoom"),
+    (DashPage::DeskSettings, "Global Theme", "Blur strength", "acrylic blur frosted"),
     (DashPage::DeskSettings, "Widgets", "Show Dynamic Island on desktop", "island"),
     (DashPage::DeskSettings, "Widgets", "Pin Now Playing bar to taskbar", "now playing bar taskbar"),
     (DashPage::DeskSettings, "Now Playing", "Now Playing", "media bar cover seek controls"),
@@ -776,9 +784,20 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     // et passer sous le panneau latéral quand un enfant est trop large).
     let outer_w = ui.available_width();
     let inner_w = (outer_w - 40.0).max(120.0);
+    let mat = crate::core::glass::active_material();
+    let card_fill = match mat {
+        crate::core::glass::MAT_SOLID => GUI_CARD,
+        crate::core::glass::MAT_ACRYLIC => Color32::from_rgba_unmultiplied(0x1A, 0x22, 0x2D, 224),
+        _ => Color32::from_rgba_unmultiplied(0x1A, 0x22, 0x2D, 196),
+    };
+    let card_stroke = if mat == crate::core::glass::MAT_SOLID {
+        Stroke::new(1.0, GUI_BORDER)
+    } else {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x9A, 0xC8, 0xE8, 70))
+    };
     let resp = Frame::new()
-        .fill(GUI_CARD)
-        .stroke(Stroke::new(1.0, GUI_BORDER))
+        .fill(card_fill)
+        .stroke(card_stroke)
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
@@ -1078,6 +1097,15 @@ impl PalisadesApp {
     }
 
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
+        crate::core::glass::set_active(
+            &self.config.settings.ui_material,
+            crate::core::glass::GlassParams {
+                bg_opacity: self.config.settings.ui_glass_bg_opacity,
+                specular: self.config.settings.ui_glass_specular,
+                refraction: self.config.settings.ui_glass_refraction,
+                magnify: self.config.settings.ui_glass_magnify,
+            },
+        );
         if ui.ctx().input(|i| i.viewport().close_requested()) {
             self.dashboard_open = false;
         }
@@ -1096,7 +1124,12 @@ impl PalisadesApp {
         // Fond opaque : la fenêtre est déclarée transparente au niveau OS (pour
         // ne plus afficher de chrome Windows), donc on peint nous-mêmes le fond
         // et la bordure 1 px du XAML Arctic Shelter.
-        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), GUI_BG);
+        let dash_bg = match crate::core::glass::active_material() {
+            crate::core::glass::MAT_SOLID => GUI_BG,
+            crate::core::glass::MAT_ACRYLIC => Color32::from_rgba_unmultiplied(0x11, 0x16, 0x1B, 225),
+            _ => Color32::from_rgba_unmultiplied(0x11, 0x16, 0x1B, 200),
+        };
+        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), dash_bg);
         self.dashboard_titlebar(ui);
 
         let remove_c = std::cell::Cell::new(None::<usize>);
@@ -2832,6 +2865,61 @@ impl PalisadesApp {
             // -------- Colors --------
             arctic_card_if(ui, "Colors", |ui| {
                 let c = &mut self.config.containers[i];
+                field_label(ui, "Theme");
+                let cur_ct = if c.container_theme_name.is_empty() {
+                    "Custom".to_string()
+                } else {
+                    c.container_theme_name.clone()
+                };
+                egui::ComboBox::from_id_salt("cont_theme_combo")
+                    .width(200.0)
+                    .selected_text(cur_ct)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(c.container_theme_name.is_empty(), "Custom").clicked() {
+                            c.container_theme_name.clear();
+                            changed = true;
+                        }
+                        for t in theme::presets() {
+                            if ui
+                                .selectable_label(c.container_theme_name == t.name, t.name)
+                                .clicked()
+                            {
+                                c.header_color = t.header.to_string();
+                                c.body_color = t.body.to_string();
+                                c.title_color = t.title.to_string();
+                                c.labels_color = t.labels.to_string();
+                                c.container_theme_name = t.name.to_string();
+                                if let Some(m) = theme::material_for(t.name) {
+                                    c.material = m.to_string();
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    field_label(ui, "Material");
+                    let cur_m = if c.material.is_empty() {
+                        "Inherit global".to_string()
+                    } else {
+                        c.material.clone()
+                    };
+                    egui::ComboBox::from_id_salt("cont_material_combo")
+                        .width(160.0)
+                        .selected_text(cur_m)
+                        .show_ui(ui, |ui| {
+                            for (val, label) in [
+                                ("", "Inherit global"),
+                                ("Solid", "Solid"),
+                                ("Acrylic", "Acrylic"),
+                                ("Liquid Glass", "Liquid Glass"),
+                            ] {
+                                if ui.selectable_label(c.material == val, label).clicked() {
+                                    c.material = val.to_string();
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
                 field_label(ui, "Header Background");
                 changed |= color_swatches(ui, &mut c.header_color);
                 hex_field(ui, "Custom", &mut c.header_color);
@@ -3123,6 +3211,37 @@ impl PalisadesApp {
                 self.theme_combo(ui);
             });
             changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Material (containers, gadgets, dashboard, menus)").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+                let cur_m = self.config.settings.ui_material.clone();
+                egui::ComboBox::from_id_salt("ui_material_combo")
+                    .width(180.0)
+                    .selected_text(cur_m)
+                    .show_ui(ui, |ui| {
+                        for m in ["Solid", "Acrylic", "Liquid Glass"] {
+                            changed |= ui
+                                .selectable_value(&mut self.config.settings.ui_material, m.to_string(), m)
+                                .changed();
+                        }
+                    });
+            });
+            match self.config.settings.ui_material.as_str() {
+                "Liquid Glass" => {
+                    let mut bg_op = self.config.settings.ui_glass_bg_opacity * 100.0;
+                    if arctic_slider(ui, &mut bg_op, 0.0, 80.0, "Glass tint") {
+                        self.config.settings.ui_glass_bg_opacity = bg_op / 100.0;
+                        changed = true;
+                    }
+                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_specular, 0.05, 1.0, "Specular");
+                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_refraction, 0.05, 1.0, "Refraction");
+                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_magnify, 1.0, 1.5, "Magnify");
+                }
+                "Acrylic" => {
+                    changed |= arctic_slider(ui, &mut self.config.settings.ui_blur_strength, 4.0, 36.0, "Blur strength");
+                }
+                _ => {}
+            }
         });
         arctic_card_if(ui, "Widgets", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
@@ -3701,6 +3820,12 @@ impl PalisadesApp {
                     }
                 }
                 self.config.settings.theme_name = name.clone();
+                if let Some(m) = theme::material_for(&name) {
+                    self.config.settings.ui_material = m.to_string();
+                    for c in self.config.containers.iter_mut() {
+                        c.material = m.to_string();
+                    }
+                }
                 if let Some(t) = &custom {
                     apply_all_custom = Some(t.clone());
                 }
@@ -3784,11 +3909,19 @@ impl PalisadesApp {
             .stroke(Stroke::new(1.0, GUI_BORDER))
             .min_size(Vec2::new(btn_w, 30.0));
         if ui.add(apply_btn).clicked() {
+            let mat = theme::material_for(cur.name);
+            if let Some(m) = mat {
+                self.config.settings.ui_material = m.to_string();
+            }
             for c in self.config.containers.iter_mut() {
                 c.header_color = cur.header.to_string();
                 c.body_color = cur.body.to_string();
                 c.title_color = cur.title.to_string();
                 c.labels_color = cur.labels.to_string();
+                c.container_theme_name = cur.name.to_string();
+                if let Some(m) = mat {
+                    c.material = m.to_string();
+                }
             }
             *changed = true;
         }
@@ -3826,6 +3959,10 @@ impl PalisadesApp {
                     c.body_color = cur.body.to_string();
                     c.title_color = cur.title.to_string();
                     c.labels_color = cur.labels.to_string();
+                    c.container_theme_name = cur.name.to_string();
+                    if let Some(m) = theme::material_for(cur.name) {
+                        c.material = m.to_string();
+                    }
                     *changed = true;
                 }
             }
@@ -3884,6 +4021,10 @@ impl PalisadesApp {
                 c.body_color = cur.body.to_string();
                 c.title_color = cur.title.to_string();
                 c.labels_color = cur.labels.to_string();
+                c.container_theme_name = cur.name.to_string();
+                if let Some(m) = theme::material_for(cur.name) {
+                    c.material = m.to_string();
+                }
                 *changed = true;
             }
         }
@@ -6666,10 +6807,21 @@ impl PalisadesApp {
         let show_seek = st.nowplaying_show_seek_bar;
         let show_resize = st.nowplaying_bar_show_resize_handle;
         let dark = st.nowplaying_dark_mode;
-        let bar_bg = if dark {
+        let bar_bg0 = if dark {
             Color32::from_rgb(8, 12, 18)
         } else {
             theme::parse_color(&st.nowplaying_bg_color, 0.95)
+        };
+        let bar_mat = crate::core::glass::active_material();
+        let bar_bg = if bar_mat == crate::core::glass::MAT_SOLID {
+            bar_bg0
+        } else {
+            crate::core::glass::glass_fill(bar_bg0, bar_mat, 242)
+        };
+        let bar_stroke = if bar_mat == crate::core::glass::MAT_SOLID {
+            Stroke::new(1.0, theme::parse_color(&st.nowplaying_accent_color, 1.0))
+        } else {
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 100))
         };
         let bar_fg = if dark {
             Color32::WHITE
@@ -6684,7 +6836,7 @@ impl PalisadesApp {
             .show(ui, |ui| {
                 Frame::new()
                     .fill(bar_bg)
-                    .stroke(Stroke::new(1.0, bar_accent))
+                    .stroke(bar_stroke)
                     .corner_radius(CornerRadius::same(26))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {

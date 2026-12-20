@@ -342,9 +342,22 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_opacity(alpha);
+            let mat = crate::core::glass::active_material();
+            let menu_fill = if mat == crate::core::glass::MAT_SOLID {
+                MENU_BG
+            } else if mat == crate::core::glass::MAT_ACRYLIC {
+                Color32::from_rgba_premultiplied(0x17, 0x1D, 0x24, 0xE0)
+            } else {
+                Color32::from_rgba_premultiplied(0x17, 0x1D, 0x24, 0xC8)
+            };
+            let menu_stroke = if mat == crate::core::glass::MAT_SOLID {
+                Stroke::new(1.0, MENU_BORDER)
+            } else {
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x9A, 0xC8, 0xE8, 0x55))
+            };
             egui::Frame::new()
-                .fill(MENU_BG)
-                .stroke(Stroke::new(1.0, MENU_BORDER))
+                .fill(menu_fill)
+                .stroke(menu_stroke)
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(6))
                 .shadow(egui::epaint::Shadow {

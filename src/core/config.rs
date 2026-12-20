@@ -115,6 +115,19 @@ pub struct Settings {
     pub island_spring_stiffness: f32,
     #[serde(default = "d_island_spring_b")]
     pub island_spring_bounce: u32,
+    // ---- Matériau / verre global (conteneurs, gadgets, dashboard, menus, barres) ----
+    #[serde(default = "d_island_material")]
+    pub ui_material: String,
+    #[serde(default = "d_island_glass_bg")]
+    pub ui_glass_bg_opacity: f32,
+    #[serde(default = "d_island_glass_spec")]
+    pub ui_glass_specular: f32,
+    #[serde(default = "d_island_glass_refr")]
+    pub ui_glass_refraction: f32,
+    #[serde(default = "d_island_glass_mag")]
+    pub ui_glass_magnify: f32,
+    #[serde(default = "d_island_blur")]
+    pub ui_blur_strength: f32,
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
@@ -301,6 +314,12 @@ impl Default for Settings {
             island_blur_strength: d_island_blur(),
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
+            ui_material: d_island_material(),
+            ui_glass_bg_opacity: d_island_glass_bg(),
+            ui_glass_specular: d_island_glass_spec(),
+            ui_glass_refraction: d_island_glass_refr(),
+            ui_glass_magnify: d_island_glass_mag(),
+            ui_blur_strength: d_island_blur(),
             nowplaying_layout: d_np_layout(),
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),

@@ -1502,7 +1502,25 @@ impl PalisadesApp {
                     );
                 }
                 let (bgc, endc, gradient_on) = android_panel_fill_colors(&c, None);
-                if gradient_on {
+                let p_mat = if c.material.is_empty() {
+                    crate::core::glass::active_material()
+                } else {
+                    crate::core::glass::material_id(&c.material)
+                };
+                let p_border = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
+                if p_mat != crate::core::glass::MAT_SOLID {
+                    crate::core::glass::paint_glass(
+                        &p,
+                        panel_rect,
+                        rad,
+                        rad.nw as f32,
+                        bgc,
+                        p_border,
+                        p_mat,
+                        &crate::core::glass::active_params(),
+                        open_t,
+                    );
+                } else if gradient_on {
                     gradient_rounded_rect(&p, panel_rect, rad, bgc, endc, c.android_panel_gradient_angle);
                 } else {
                     p.rect_filled(panel_rect, rad, bgc);
@@ -2249,6 +2267,11 @@ impl PalisadesApp {
             clamp_f32(&mut s.island_glass_magnify, 1.0, 1.5, &mut android_fixed);
             clamp_f32(&mut s.island_blur_strength, 4.0, 36.0, &mut android_fixed);
             clamp_f32(&mut s.island_spring_stiffness, 160.0, 460.0, &mut android_fixed);
+            clamp_f32(&mut s.ui_glass_bg_opacity, 0.0, 0.8, &mut android_fixed);
+            clamp_f32(&mut s.ui_glass_specular, 0.05, 1.0, &mut android_fixed);
+            clamp_f32(&mut s.ui_glass_refraction, 0.05, 1.0, &mut android_fixed);
+            clamp_f32(&mut s.ui_glass_magnify, 1.0, 1.5, &mut android_fixed);
+            clamp_f32(&mut s.ui_blur_strength, 4.0, 36.0, &mut android_fixed);
             let b = s.island_spring_bounce.min(40);
             if b != s.island_spring_bounce {
                 s.island_spring_bounce = b;
@@ -4906,6 +4929,15 @@ impl PalisadesApp {
             self.fonts_ready = true;
             install_system_fonts(ctx);
         }
+        crate::core::glass::set_active(
+            &self.config.settings.ui_material,
+            crate::core::glass::GlassParams {
+                bg_opacity: self.config.settings.ui_glass_bg_opacity,
+                specular: self.config.settings.ui_glass_specular,
+                refraction: self.config.settings.ui_glass_refraction,
+                magnify: self.config.settings.ui_glass_magnify,
+            },
+        );
         self.poll_channels(ctx);
         self.handle_dropped(ctx);
         let ppp_now = ctx.pixels_per_point().max(0.01);
@@ -5128,15 +5160,23 @@ impl PalisadesApp {
             // (SetWindowCompositionAttribute, comme Wacisland). Solid = aucun flou.
             let mat = self.config.settings.island_material.clone();
             if mat != self.island_glass_mode {
-                let (enable, tint) = match mat.as_str() {
-                    "Acrylic" => (true, 0x66_18_14_10u32),
-                    "Liquid Glass" => (true, 0x33_18_14_10u32),
-                    _ => (false, 0),
-                };
+                let mat = self.config.settings.island_material.clone();
                 let _ = self.config.settings.island_blur_strength;
-                dwm::set_window_acrylic("Palisades Island", enable, tint);
+                dwm::set_window_acrylic("Palisades Island", mat != "Solid", 0x33_18_14_10u32);
                 self.island_glass_mode = mat;
             }
+        }
+        // Flou OS des autres fenêtres dédiées (barre Now Playing, dashboard)
+        // quand le matériau global n'est pas Solid.
+        {
+            let umat = self.config.settings.ui_material.clone();
+            let on = umat != "Solid";
+            dwm::set_window_acrylic("Palisades Now Playing", on, 0x55_14_10_0C);
+            dwm::set_window_acrylic(
+                "Palisades Dashboard",
+                on,
+                if umat == "Liquid Glass" { 0xCC_0F_0B_08 } else { 0xE6_0F_0B_08 },
+            );
         }
         prof_island_ms = prof_t_island.elapsed().as_secs_f64() * 1000.0;
         let prof_t_bar = Instant::now();
@@ -5650,7 +5690,24 @@ impl PalisadesApp {
                         // (alpha 230 × opacité tuile fermée), sans voile sombre.
                         let (tile_start, tile_end, tile_gradient) =
                             android_tile_fill_colors(&c, closed_alpha);
-                        if tile_gradient {
+                        let t_mat = if c.material.is_empty() {
+                            crate::core::glass::active_material()
+                        } else {
+                            crate::core::glass::material_id(&c.material)
+                        };
+                        if t_mat != crate::core::glass::MAT_SOLID {
+                            crate::core::glass::paint_glass(
+                                &painter,
+                                r,
+                                rad,
+                                c.android_tile_corner_radius.clamp(0.0, 40.0),
+                                tile_start,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (0x2E as f32 * closed_alpha) as u8),
+                                t_mat,
+                                &crate::core::glass::active_params(),
+                                hov_t,
+                            );
+                        } else if tile_gradient {
                             gradient_rounded_rect(
                                 &painter,
                                 r,
@@ -5928,13 +5985,43 @@ impl PalisadesApp {
                         }
                     }
                     let painter = ui.painter().clone();
-                    // Fond : dégradé linéaire (angle du modèle) ou aplat, coins arrondis exacts.
-                    match (c.body_gradient_enabled, gradient_end) {
-                        (true, Some(end_c)) => {
-                            gradient_rounded_rect(&painter, frame, CornerRadius::same(radius_u8), body_c, end_c, c.gradient_angle)
-                        }
-                        _ => {
-                            painter.rect_filled(frame, CornerRadius::same(radius_u8), body_c);
+                    // Matériau du conteneur : override local sinon matériau global.
+                    let c_mat = if c.material.is_empty() {
+                        self.config.settings.ui_material.as_str()
+                    } else {
+                        c.material.as_str()
+                    };
+                    let c_mat_id = crate::core::glass::material_id(c_mat);
+                    let gparams = crate::core::glass::GlassParams {
+                        bg_opacity: self.config.settings.ui_glass_bg_opacity,
+                        specular: self.config.settings.ui_glass_specular,
+                        refraction: self.config.settings.ui_glass_refraction,
+                        magnify: self.config.settings.ui_glass_magnify,
+                    };
+                    let c_border_c = theme::parse_color(
+                        if c.border_color.is_empty() { "#25FFFFFF" } else { &c.border_color },
+                        alpha,
+                    );
+                    if c_mat_id != crate::core::glass::MAT_SOLID {
+                        crate::core::glass::paint_glass(
+                            &painter,
+                            frame,
+                            CornerRadius::same(radius_u8),
+                            radius,
+                            body_c,
+                            c_border_c,
+                            c_mat_id,
+                            &gparams,
+                            hover_t,
+                        );
+                    } else {
+                        match (c.body_gradient_enabled, gradient_end) {
+                            (true, Some(end_c)) => {
+                                gradient_rounded_rect(&painter, frame, CornerRadius::same(radius_u8), body_c, end_c, c.gradient_angle)
+                            }
+                            _ => {
+                                painter.rect_filled(frame, CornerRadius::same(radius_u8), body_c);
+                            }
                         }
                     }
                     // Curtain latéral : bande (titre vertical) dessinée côté écran.
@@ -7484,13 +7571,36 @@ impl PalisadesApp {
                         }
                     }
                     let p = ui.painter().clone();
-                    p.rect(
-                        rect,
-                        CornerRadius::same(radius_g),
-                        bg_fill,
-                        Stroke::new(border_w.max(0.0), border_c),
-                        egui::StrokeKind::Inside,
-                    );
+                    let g_mat = crate::core::glass::material_id(&self.config.settings.ui_material);
+                    if !is_postit && g_mat != crate::core::glass::MAT_SOLID {
+                        let gparams = crate::core::glass::GlassParams {
+                            bg_opacity: self.config.settings.ui_glass_bg_opacity,
+                            specular: self.config.settings.ui_glass_specular,
+                            refraction: self.config.settings.ui_glass_refraction,
+                            magnify: self.config.settings.ui_glass_magnify,
+                        };
+                        crate::core::glass::paint_glass(
+                            &p,
+                            rect,
+                            CornerRadius::same(radius_g),
+                            radius_g as f32,
+                            bg_fill,
+                            border_c,
+                            g_mat,
+                            &gparams,
+                            0.0,
+                        );
+                    } else {
+                        p.rect_filled(rect, CornerRadius::same(radius_g), bg_fill);
+                    }
+                    if border_w > 0.0 {
+                        p.rect_stroke(
+                            rect,
+                            CornerRadius::same(radius_g),
+                            Stroke::new(border_w.max(0.0), border_c),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     let mut header_h = 0.0f32;
                     if !hide_header {
                         header_h = 28.0;
@@ -8981,6 +9091,37 @@ mod tests {
             assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
         }
     }
+    #[test]
+    fn glass_material_and_themes_apply_everywhere_headless() {
+        // Thèmes verre : matériau associé.
+        assert_eq!(crate::core::theme::material_for("Liquid Glass"), Some("Liquid Glass"));
+        assert_eq!(crate::core::theme::material_for("Acrylic"), Some("Acrylic"));
+        assert_eq!(crate::core::theme::material_for("Dark"), None);
+        assert!(crate::core::theme::presets().iter().any(|t| t.name == "Aurora Glass"));
+        // Matériau global + override conteneur + rendu headless.
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        cfg.settings.ui_material = "Liquid Glass".into();
+        cfg.settings.ui_glass_bg_opacity = 0.25;
+        cfg.settings.ui_glass_specular = 0.9;
+        cfg.containers[0].material = "Acrylic".into();
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert_eq!(
+            crate::core::glass::active_material(),
+            crate::core::glass::MAT_LIQUID
+        );
+        assert_eq!(
+            crate::core::glass::material_id(&app.config.containers[0].material),
+            crate::core::glass::MAT_ACRYLIC
+        );
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        app.dash_page = DashPage::DeskSettings;
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+    }
+
     #[test]
     fn island_options_and_portal_render_headless() {
         let ctx = test_ctx();
