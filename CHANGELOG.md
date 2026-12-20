@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Correctifs : surbrillance du réglage exact dans la recherche dashboard, idle close 0 = fermeture immédiate (2026-12-20)
+- **Recherche dashboard > navigation** : le compteur **1/5, 2/5...** compte maintenant chaque réglage résultat (et non plus une carte/sous-catégorie). ◀ / ▶ défile directement sur le libellé exact du réglage et l'illumine précisément (cadre bleu pulsé autour du texte, ~2 s) au lieu de toute la carte. Si la cible est une carte conditionnelle (Android Folder Settings / Appearance, Configure SVG Buttons), le conteneur compatible est sélectionné automatiquement.
+- **Idle close à 0** : le délai 0 des conteneurs classiques et du panneau Android Folder ne retombe plus sur 1000 ms : la fermeture se déclenche dès la première frame sans activité (libellé « Idle close delay (ms, 0 = instant) »).
+- Tests : 85 verts (localisation du libellé exact et fermeture immédiate à délai 0 dans `classic_auto_hide_closes_after_idle_headless`, `dashboard_current_page_search_filters_cards_headless`).
+
 ### Correctifs et nouveautés : resize par bords des conteneurs, idle time close classique, recherche de page Strict + navigation 1/5 avec surbrillance (2026-12-20)
 - **Resize des conteneurs classiques** : bords de 6 px comme les curtains (gauche, droite, haut, bas) + coin bas-droit ; au survol le bord s'illumine en bleu et le curseur change (↔, ↕, ⤡). Le redimensionnement est continu (plus de saut sur la grille d'icônes) et reste actif même si « Show resize handle » est désactivé ; le bord gauche/droit déplace X, le bord haut déplace Y.
 - **Idle time close pour les conteneurs** : l'option des conteneurs classiques s'appelle maintenant « Auto-close when idle (or on mouse leave) » + « Idle close delay (ms, 0 = 1000) » (Behavior, Defaults et recherche). Un conteneur classique Auto-close se replie après le délai sans mouvement/clic/scroll/clavier, comme le panneau Android Folder ; le libellé Android passe à « Idle close delay (ms, 0 = 1000) ».

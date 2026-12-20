@@ -257,8 +257,10 @@ struct PalisadesApp {
     dash_match_key: String,
     /// Index du résultat courant (affiché « 1/5 », « 2/5 »...).
     dash_match_index: usize,
-    /// Carte à mettre en surbrillance après navigation vers un résultat.
-    dash_highlight_section: Option<(String, Instant)>,
+    /// Réglage ciblé (section, libellé) à mettre en surbrillance après navigation.
+    dash_highlight_label: Option<(String, String, Instant)>,
+    /// Réglage (section, libellé) vers lequel défiler au prochain rendu.
+    dash_scroll_label: Option<(String, String)>,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
@@ -2352,7 +2354,8 @@ impl PalisadesApp {
             dash_page_strict: false,
             dash_match_key: String::new(),
             dash_match_index: 0,
-            dash_highlight_section: None,
+            dash_highlight_label: None,
+            dash_scroll_label: None,
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
@@ -4083,11 +4086,12 @@ impl PalisadesApp {
                         self.auto_hide_leave.insert(id.clone(), now);
                     }
                     let last = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
-                    let delay = Duration::from_secs_f32(
-                        (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
-                    );
+                    let delay = Duration::from_secs_f32((delay_ms.max(0.0)) / 1000.0);
                     let elapsed = now.saturating_duration_since(last);
-                    if elapsed >= delay && !ctx.input(|i| i.pointer.primary_down()) {
+                    if elapsed >= delay
+                        && !ctx.input(|i| i.pointer.primary_down())
+                        && !(delay.is_zero() && active)
+                    {
                         self.android_closing = true;
                         self.android_rename = None;
                         if self.menu_for == Some(idx) {
@@ -4140,9 +4144,7 @@ impl PalisadesApp {
             let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0, 1.0);
             let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect)
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
-            let delay = Duration::from_secs_f32(
-                (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
-            );
+            let delay = Duration::from_secs_f32((delay_ms.max(0.0)) / 1000.0);
             if hovered {
                 if !expanded {
                     self.config.containers[idx].is_expanded = true;
@@ -4166,7 +4168,7 @@ impl PalisadesApp {
                 let busy = ctx.input(|i| i.pointer.primary_down())
                     || self.drag_origin.is_some()
                     || self.resize_origin.is_some();
-                if elapsed >= delay && !busy {
+                if elapsed >= delay && !busy && !(delay.is_zero() && active) {
                     self.config.containers[idx].is_expanded = false;
                     self.container_suppressed.insert(id.clone());
                     self.auto_hide_leave.remove(&id);
@@ -10589,13 +10591,21 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(visible, vec!["android folder settings"]);
         assert!(!app.dash_match_key.is_empty());
-        app.dash_highlight_section = Some(("android folder settings".to_string(), Instant::now()));
-        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
-        let hl: Option<(String, f32)> = ctx.data(|d| d.get_temp(Id::new("dash_highlight_card")));
-        assert!(hl.is_some(), "carte résultat mise en surbrillance");
         app.dash_page_search.clear();
         app.dash_page_strict = false;
         let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        app.dash_highlight_label = Some((
+            "shortcuts".to_string(),
+            "shortcuts".to_string(),
+            Instant::now(),
+        ));
+        app.dash_scroll_label = Some(("shortcuts".to_string(), "shortcuts".to_string()));
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(
+            app.dash_scroll_label.is_none(),
+            "libellé exact du réglage retrouvé et scroll appliqué"
+        );
+        assert!(app.dash_highlight_label.is_some(), "réglage ciblé mis en surbrillance");
         let gone: Option<Vec<String>> = ctx.data(|d| d.get_temp(Id::new("dash_visible_sections")));
         assert!(gone.is_none(), "filtre retiré quand la recherche est vide");
     }
@@ -10615,19 +10625,18 @@ mod tests {
             c.height = 250.0;
             c.is_expanded = true;
             c.auto_hide = true;
-            c.auto_hide_delay_ms = 500.0;
+            c.auto_hide_delay_ms = 0.0;
             c.is_android_folder = false;
         }
         let size = (1280.0, 720.0);
         let mut app = PalisadesApp::for_test(cfg);
-        // Curseur posé sur le conteneur, puis inactivité (aucun événement) :
-        // la dernière activité date de 5 s, le conteneur doit se replier.
+        // Curseur posé sur le conteneur (activité = mouvement) : reste ouvert.
         let pos = Pos2::new(200.0, 200.0);
         let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
-        app.auto_hide_leave
-            .insert("classic-idle".to_string(), Instant::now() - Duration::from_secs(5));
+        assert!(app.config.containers[0].is_expanded, "activité garde le conteneur ouvert");
+        // Délai 0 : dès la frame sans activité, le conteneur se replie.
         let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
-        assert!(!app.config.containers[0].is_expanded, "conteneur classique replié après inactivité");
+        assert!(!app.config.containers[0].is_expanded, "conteneur classique replié immédiatement (délai 0)");
         assert!(app.container_suppressed.contains("classic-idle"));
     }
 }

@@ -33,7 +33,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Settings", "Panel height", "android size"),
     (DashPage::Containers, "Android Folder Settings", "View mode", "android icons details list line by line"),
     (DashPage::Containers, "Android Folder Settings", "Auto-close panel when idle", "android idle time close timeout auto-close"),
-    (DashPage::Containers, "Android Folder Settings", "Idle close delay (ms, 0 = 1000)", "android idle time close timeout delay"),
+    (DashPage::Containers, "Android Folder Settings", "Idle close delay (ms, 0 = instant)", "android idle time close timeout delay"),
     (DashPage::Containers, "Android Folder Settings", "Icon size", "android grid icon"),
     (DashPage::Containers, "Android Folder Settings", "Icon spacing", "android gap"),
     (DashPage::Containers, "Android Folder Settings", "Shortcut names max lines", "android lines wrap ellipsis"),
@@ -55,7 +55,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Appearance", "Animation duration", "android speed"),
     (DashPage::Containers, "Android Folder Appearance", "Backdrop dimming", "android backdrop"),
     (DashPage::Containers, "Behavior", "Auto-close when idle", "autohide idle time close inactive"),
-    (DashPage::Containers, "Behavior", "Idle close delay (ms, 0 = 1000)", "autohide idle time close delay"),
+    (DashPage::Containers, "Behavior", "Idle close delay (ms, 0 = instant)", "autohide idle time close delay"),
     (DashPage::Containers, "Behavior", "Curtain Mode", "curtain"),
     (DashPage::Containers, "Behavior", "Curtain pinned", "curtain pin"),
     (DashPage::Containers, "Behavior", "Curtain direction", "curtain side"),
@@ -259,31 +259,49 @@ fn dash_search_results(
     out
 }
 
-/// Sections/cartes de la page courante qui correspondent à la recherche locale.
-/// Mode strict : chaque mot de la requête doit correspondre ; sinon un seul
-/// mot (ou la requête entière) suffit.
-fn dash_matching_sections_mode(query: &str, page: DashPage, strict: bool) -> Vec<&'static str> {
+/// Réglages (section, libellé) de la page courante qui correspondent à la
+/// recherche locale. Mode strict : chaque mot de la requête doit correspondre
+/// au titre de la carte ou au libellé du réglage (sans les mots-clés) ; sinon
+/// la sous-chaîne est cherchée dans titre/libellé/mots-clés.
+fn dash_matching_entries(
+    query: &str,
+    page: DashPage,
+    strict: bool,
+) -> Vec<(&'static str, &'static str)> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
     let tokens: Vec<&str> = q.split_whitespace().collect();
-    let mut out: Vec<&'static str> = Vec::new();
+    let mut out: Vec<(&'static str, &'static str)> = Vec::new();
     for (p, section, label, keywords) in DASH_SEARCH_INDEX {
         if *p != page {
             continue;
         }
         let hay = format!("{} {} {}", section, label, keywords).to_lowercase();
         let matched = if strict {
-            // Strict : chaque mot doit apparaître dans le titre de la carte ou
-            // le libellé du réglage (les mots-clés seuls ne suffisent plus).
             let visible = format!("{} {}", section, label).to_lowercase();
             !tokens.is_empty() && tokens.iter().all(|t| visible.contains(t))
         } else {
             hay.contains(&q) || section.to_lowercase().contains(&q)
         };
-        if matched && !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
-            out.push(*section);
+        if matched
+            && !out
+                .iter()
+                .any(|(s, l)| s.eq_ignore_ascii_case(section) && l.eq_ignore_ascii_case(label))
+        {
+            out.push((*section, *label));
+        }
+    }
+    out
+}
+
+/// Sections/cartes uniques correspondant à la recherche (filtrage des cartes).
+fn dash_matching_sections_mode(query: &str, page: DashPage, strict: bool) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (section, _label) in dash_matching_entries(query, page, strict) {
+        if !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
+            out.push(section);
         }
     }
     out
@@ -753,7 +771,7 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.add_space(12.0);
 }
 
-/// Effets de navigation : scroll vers la carte ciblée + surbrillance animée.
+/// Effet de navigation : scroll vers la carte ciblée (recherche globale/sidebar).
 fn dash_card_fx(ui: &mut Ui, title: &str, rect: Rect) {
     let target = ui.ctx().data(|d| d.get_temp::<String>(Id::new("dash_scroll_target")));
     if let Some(t) = target {
@@ -762,30 +780,65 @@ fn dash_card_fx(ui: &mut Ui, title: &str, rect: Rect) {
             ui.ctx().data_mut(|d| d.remove::<String>(Id::new("dash_scroll_target")));
         }
     }
-    if let Some((hl, elapsed)) = ui
-        .ctx()
-        .data(|d| d.get_temp::<(String, f32)>(Id::new("dash_highlight_card")))
-    {
-        if hl.eq_ignore_ascii_case(title) {
-            let t = elapsed.clamp(0.0, 2.0);
-            let fade_in = (t / 0.15).clamp(0.0, 1.0);
-            let fade_out = ((2.0 - t) / 0.45).clamp(0.0, 1.0);
-            let pulse = 0.65 + 0.35 * (t * 9.0).sin().abs();
-            let a = (fade_in * fade_out * pulse).clamp(0.0, 1.0);
-            let p = ui.painter();
-            p.rect_filled(
-                rect,
-                CornerRadius::same(8),
-                Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 42.0) as u8),
-            );
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(8),
-                Stroke::new(3.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 255.0) as u8)),
-                egui::StrokeKind::Inside,
-            );
+}
+
+/// Retrouve le rectangle du libellé exact d'un réglage dans les shapes peintes
+/// par la page (après le titre de la carte `section`).
+fn dash_text_rect_in_shapes(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    start: usize,
+    section: &str,
+    label: &str,
+) -> Option<Rect> {
+    ctx.graphics(|g| {
+        let list = g.get(layer)?;
+        let entries: Vec<&egui::epaint::ClippedShape> = list.all_entries().skip(start).collect();
+        let text_of = |cs: &egui::epaint::ClippedShape| -> Option<(String, Rect)> {
+            if let egui::Shape::Text(ts) = &cs.shape {
+                let txt = ts.galley.text().trim().to_lowercase();
+                if txt.is_empty() {
+                    return None;
+                }
+                let rect = Rect::from_min_size(ts.pos, ts.galley.size());
+                Some((txt, rect))
+            } else {
+                None
+            }
+        };
+        let mut card_idx = 0usize;
+        if !section.is_empty() {
+            for (i, cs) in entries.iter().enumerate() {
+                if let Some((txt, _)) = text_of(cs) {
+                    if txt == section {
+                        card_idx = i;
+                        break;
+                    }
+                }
+            }
         }
-    }
+        let mut best: Option<(u8, Rect)> = None;
+        for cs in entries.iter().skip(card_idx) {
+            if let Some((txt, rect)) = text_of(cs) {
+                let score = if txt == label {
+                    10
+                } else if txt.contains(label) {
+                    8
+                } else if label.contains(&txt) && txt.len() >= 4 {
+                    5
+                } else {
+                    0
+                };
+                if score > 0 && best.map_or(true, |(s, _)| score > s) {
+                    best = Some((score, rect));
+                    if score == 10 {
+                        break;
+                    }
+                }
+            }
+        }
+        best.map(|(_, r)| r)
+    })
 }
 
 fn card_title(ui: &mut Ui, text: &str) {
@@ -964,6 +1017,39 @@ impl PalisadesApp {
         texture_from_bytes(ctx, &format!("nav_{}", key), bytes, cache)
     }
 
+    /// Sélectionne un conteneur compatible avant de naviguer vers une carte qui
+    /// n'est affichée que pour un type de conteneur (Android Folder, SVG...).
+    fn dash_ensure_section(&mut self, section: &str) {
+        let sec = section.to_lowercase();
+        let wants_android = sec.contains("android folder");
+        let wants_svg = sec.contains("svg");
+        if !wants_android && !wants_svg {
+            return;
+        }
+        let ok = self
+            .selected_container
+            .and_then(|i| self.config.containers.get(i))
+            .map(|c| {
+                if wants_android {
+                    c.is_android_folder
+                } else {
+                    c.is_svg_button_container
+                }
+            })
+            .unwrap_or(false);
+        if !ok {
+            if let Some(i) = self.config.containers.iter().position(|c| {
+                if wants_android {
+                    c.is_android_folder
+                } else {
+                    c.is_svg_button_container
+                }
+            }) {
+                self.selected_container = Some(i);
+            }
+        }
+    }
+
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
         if ui.ctx().input(|i| i.viewport().close_requested()) {
             self.dashboard_open = false;
@@ -1104,7 +1190,8 @@ impl PalisadesApp {
             self.dash_page_search.clear();
             self.dash_match_key.clear();
             self.dash_match_index = 0;
-            self.dash_highlight_section = None;
+            self.dash_highlight_label = None;
+            self.dash_scroll_label = None;
             if let Some(sec) = nav_section {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
@@ -1131,9 +1218,10 @@ impl PalisadesApp {
                 // Recherche de la page courante : en haut de la page (filtre les
                 // cartes/sections sans rapport avec la requête). Mode Strict =
                 // tous les mots doivent correspondre ; Prev/Next navigue entre
-                // les cartes résultats (1/5, 2/5...) avec scroll + surbrillance.
+                // les réglages résultats (1/5, 2/5...) avec scroll + surbrillance
+                // du libellé exact du réglage.
                 let mut query_changed = false;
-                let mut nav_sections: Vec<&'static str> = Vec::new();
+                let mut nav_entries: Vec<(&'static str, &'static str)> = Vec::new();
                 let mut page_q = String::new();
                 let dash_page = self.dash_page;
                 ui.horizontal(|ui| {
@@ -1149,7 +1237,7 @@ impl PalisadesApp {
                     }
                     if ui
                         .selectable_label(self.dash_page_strict, "Strict")
-                        .on_hover_text("Only show cards matching every word")
+                        .on_hover_text("Only show settings matching every word")
                         .clicked()
                     {
                         self.dash_page_strict = !self.dash_page_strict;
@@ -1162,15 +1250,16 @@ impl PalisadesApp {
                             page_q.clear();
                             query_changed = true;
                         }
-                        nav_sections =
-                            dash_matching_sections_mode(&page_q, dash_page, self.dash_page_strict);
-                        let total = nav_sections.len();
+                        nav_entries =
+                            dash_matching_entries(&page_q, dash_page, self.dash_page_strict);
+                        let total = nav_entries.len();
                         if total > 0 {
                             let key = format!("{:?}|{}|{}", dash_page, page_q, self.dash_page_strict);
                             if query_changed || self.dash_match_key != key {
                                 self.dash_match_key = key;
                                 self.dash_match_index = 0;
-                                self.dash_highlight_section = None;
+                                self.dash_highlight_label = None;
+                                self.dash_scroll_label = None;
                             }
                             if self.dash_match_index >= total {
                                 self.dash_match_index = 0;
@@ -1179,11 +1268,11 @@ impl PalisadesApp {
                             ui.separator();
                             if ui.small_button("◀").on_hover_text("Previous match").clicked() {
                                 self.dash_match_index = (cur + total - 1) % total;
-                                let sec = nav_sections[self.dash_match_index];
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
-                                });
-                                self.dash_highlight_section = Some((sec.to_lowercase(), Instant::now()));
+                                let (sec, lbl) = nav_entries[self.dash_match_index];
+                                self.dash_ensure_section(sec);
+                                let key = (sec.to_lowercase(), lbl.to_lowercase());
+                                self.dash_scroll_label = Some(key.clone());
+                                self.dash_highlight_label = Some((key.0, key.1, Instant::now()));
                                 ui.ctx().request_repaint();
                             }
                             ui.label(
@@ -1194,11 +1283,11 @@ impl PalisadesApp {
                             );
                             if ui.small_button("▶").on_hover_text("Next match").clicked() {
                                 self.dash_match_index = (cur + 1) % total;
-                                let sec = nav_sections[self.dash_match_index];
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
-                                });
-                                self.dash_highlight_section = Some((sec.to_lowercase(), Instant::now()));
+                                let (sec, lbl) = nav_entries[self.dash_match_index];
+                                self.dash_ensure_section(sec);
+                                let key = (sec.to_lowercase(), lbl.to_lowercase());
+                                self.dash_scroll_label = Some(key.clone());
+                                self.dash_highlight_label = Some((key.0, key.1, Instant::now()));
                                 ui.ctx().request_repaint();
                             }
                         }
@@ -1209,8 +1298,14 @@ impl PalisadesApp {
                     ui.ctx()
                         .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
                 } else {
-                    let sections =
-                        dash_matching_sections_mode(&page_q, self.dash_page, self.dash_page_strict);
+                    let entries =
+                        dash_matching_entries(&page_q, self.dash_page, self.dash_page_strict);
+                    let mut sections: Vec<&'static str> = Vec::new();
+                    for (sec, _) in &entries {
+                        if !sections.iter().any(|s| s.eq_ignore_ascii_case(sec)) {
+                            sections.push(sec);
+                        }
+                    }
                     if sections.is_empty() {
                         ui.ctx()
                             .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
@@ -1230,24 +1325,11 @@ impl PalisadesApp {
                         d.insert_temp(Id::new("dash_visible_sections"), list)
                     });
                 }
-                // Surbrillance animée de la carte ciblée par la navigation.
-                if let Some((title, t0)) = self.dash_highlight_section.clone() {
-                    let el = t0.elapsed().as_secs_f32();
-                    if el >= 2.0 {
-                        self.dash_highlight_section = None;
-                        ui.ctx()
-                            .data_mut(|d| d.remove::<(String, f32)>(Id::new("dash_highlight_card")));
-                    } else {
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(Id::new("dash_highlight_card"), (title, el))
-                        });
-                        ui.ctx().request_repaint();
-                    }
-                } else {
-                    ui.ctx()
-                        .data_mut(|d| d.remove::<(String, f32)>(Id::new("dash_highlight_card")));
-                }
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
+                    let layer = ui.layer_id();
+                    let start_idx = ui
+                        .ctx()
+                        .graphics(|g| g.get(layer).map(|p| p.next_idx().0).unwrap_or(0));
                     match self.dash_page {
                         DashPage::Dashboard => self.page_dashboard(ui, &remove_c, &remove_g),
                         DashPage::Containers => self.page_containers(ui, &remove_c),
@@ -1258,6 +1340,51 @@ impl PalisadesApp {
                         DashPage::Plugins => self.page_plugins(ui, &remove_g),
                         DashPage::Island => self.page_island(ui),
                         DashPage::AppSettings => self.page_app(ui),
+                    }
+                    // Localise le libellé exact du réglage ciblé dans les shapes
+                    // peintes par la page, scrolle dessus et l'illumine (~2 s).
+                    let target = self
+                        .dash_highlight_label
+                        .as_ref()
+                        .map(|(s, l, _)| (s.clone(), l.clone()))
+                        .or_else(|| self.dash_scroll_label.clone());
+                    if let Some((sec, lbl)) = target {
+                        if let Some(rect) =
+                            dash_text_rect_in_shapes(ui.ctx(), layer, start_idx, &sec, &lbl)
+                        {
+                            if self.dash_scroll_label.is_some() {
+                                ui.scroll_to_rect(rect.expand(36.0), Some(egui::Align::Center));
+                                self.dash_scroll_label = None;
+                            }
+                            if let Some((_, _, t0)) = self.dash_highlight_label.clone() {
+                                let el = t0.elapsed().as_secs_f32();
+                                if el >= 2.0 {
+                                    self.dash_highlight_label = None;
+                                } else {
+                                    let fade_in = (el / 0.15).clamp(0.0, 1.0);
+                                    let fade_out = ((2.0 - el) / 0.45).clamp(0.0, 1.0);
+                                    let pulse = 0.65 + 0.35 * (el * 9.0).sin().abs();
+                                    let a = (fade_in * fade_out * pulse).clamp(0.0, 1.0);
+                                    let r = rect.expand2(Vec2::new(10.0, 6.0));
+                                    let p = ui.painter();
+                                    p.rect_filled(
+                                        r,
+                                        CornerRadius::same(6),
+                                        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 60.0) as u8),
+                                    );
+                                    p.rect_stroke(
+                                        r,
+                                        CornerRadius::same(6),
+                                        Stroke::new(2.5, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 255.0) as u8)),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+                        } else if self.dash_highlight_label.is_some() {
+                            // Libellé pas encore trouvé (carte repliée/anim) : réessayer.
+                            ui.ctx().request_repaint();
+                        }
                     }
                 });
             });
@@ -2273,7 +2400,7 @@ impl PalisadesApp {
                     });
                     changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close panel when idle");
                     if c.auto_hide {
-                        changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
+                        changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
                     }
                     ui.add_space(4.0);
                     section_label(ui, "Grid");
@@ -2424,7 +2551,7 @@ impl PalisadesApp {
             arctic_card_if(ui, "Behavior", |ui| {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close when idle (or on mouse leave)");
-                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
+                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
                 ui.horizontal_wrapped(|ui| {
@@ -2733,7 +2860,7 @@ impl PalisadesApp {
         arctic_card_if(ui, "Behavior", |ui| {
             let d = &mut self.config.defaults;
             changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (or on mouse leave)");
-            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
+            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
             changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
             changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
             let mut single = !d.open_on_double_click;
