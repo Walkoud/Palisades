@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Correctifs : délai idle close exact et conteneur ciblé visible dans le dashboard (2026-12-20)
+- **Dashboard > Containers** : les cartes « Behavior » et « Android Folder Settings » affichent maintenant **Container: \<nom\>** pour voir quel conteneur est en cours d'édition, et un champ **Exact delay** permet de saisir précisément la valeur en ms (ex. 3000) au lieu du slider approximatif.
+- **Idle close** : vérifié par test headless qu'un conteneur classique avec 3000 ms reste ouvert après la sortie de la souris puis se replie une fois les 3000 ms écoulées (0 = immédiat).
+- Tests : 85 verts.
+
 ### Correctifs : un conteneur Auto-close reste ouvert tant que la souris est dessus (Médias) (2026-12-20)
 - **Conteneurs classiques Auto-close** : le repli après inactivité ne se déclenche plus quand la souris est encore sur le conteneur (le conteneur « Médias » s'ouvrait puis se refermait aussitôt). Tant que la souris est dessus, il reste ouvert ; dès qu'elle quitte la zone, la fermeture se déclenche après le délai (0 = immédiat). Le panneau Android Folder garde sa fermeture par inactivité.
 - Tests : 85 verts (`classic_auto_hide_closes_after_idle_headless` vérifie ouverture au survol, maintien tant que la souris est dessus, repli immédiat à la sortie avec délai 0).

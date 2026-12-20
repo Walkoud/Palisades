@@ -2382,6 +2382,11 @@ impl PalisadesApp {
             if self.config.containers[i].is_android_folder {
                 arctic_card_if(ui, "Android Folder Settings", |ui| {
                     let c = &mut self.config.containers[i];
+                    ui.label(
+                        egui::RichText::new(format!("Container: {}", c.name))
+                            .size(10.0)
+                            .color(MUTED),
+                    );
                     changed |= arctic_switch(ui, &mut c.android_open_at_click, "Open the panel where you clicked");
                     changed |= arctic_slider(ui, &mut c.android_panel_width, 280.0, 900.0, "Panel width");
                     changed |= arctic_slider(ui, &mut c.android_panel_height, 200.0, 700.0, "Panel height");
@@ -2401,6 +2406,17 @@ impl PalisadesApp {
                     changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close panel when idle");
                     if c.auto_hide {
                         changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("Exact delay").size(10.0).color(MUTED));
+                            let r = ui.add(
+                                egui::DragValue::new(&mut c.auto_hide_delay_ms)
+                                    .range(0.0..=10000.0)
+                                    .speed(25.0)
+                                    .max_decimals(0)
+                                    .suffix(" ms"),
+                            );
+                            changed |= r.changed();
+                        });
                     }
                     ui.add_space(4.0);
                     section_label(ui, "Grid");
@@ -2550,8 +2566,24 @@ impl PalisadesApp {
             // -------- Behavior --------
             arctic_card_if(ui, "Behavior", |ui| {
                 let c = &mut self.config.containers[i];
+                ui.label(
+                    egui::RichText::new(format!("Container: {}", c.name))
+                        .size(10.0)
+                        .color(MUTED),
+                );
                 changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close when idle (when mouse leaves)");
                 changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Exact delay").size(10.0).color(MUTED));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut c.auto_hide_delay_ms)
+                            .range(0.0..=10000.0)
+                            .speed(25.0)
+                            .max_decimals(0)
+                            .suffix(" ms"),
+                    );
+                    changed |= r.changed();
+                });
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
                 ui.horizontal_wrapped(|ui| {

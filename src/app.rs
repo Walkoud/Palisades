@@ -10618,5 +10618,16 @@ mod tests {
         let out = Pos2::new(1000.0, 600.0);
         let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
         assert!(!app.config.containers[0].is_expanded, "conteneur classique replié dès que la souris sort (délai 0)");
+        // Délai 3000 ms : reste ouvert après la sortie, puis se replie une fois écoulé.
+        app.config.containers[0].auto_hide_delay_ms = 3000.0;
+        app.container_suppressed.clear();
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.config.containers[0].is_expanded, "survol rouvre le conteneur");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.config.containers[0].is_expanded, "reste ouvert après la sortie (délai 3000 ms)");
+        app.auto_hide_leave
+            .insert("classic-idle".to_string(), Instant::now() - Duration::from_secs(4));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.config.containers[0].is_expanded, "se replie après 3000 ms hors zone");
     }
 }

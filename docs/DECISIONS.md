@@ -190,3 +190,10 @@ Décision : pour les conteneurs classiques avec uto_hide, le survol ouvre le co
 Raison : la fermeture par inactivité pendant le survol repliait le conteneur « Médias » aussitôt ouvert alors que la souris était dessus.
 
 Conséquence : le test headless vérifie l'ouverture au survol, le maintien sans mouvement et le repli immédiat à la sortie avec délai 0.
+## ADR-030 - Délai idle close exact et conteneur sélectionné visible dans le dashboard (2026-12-20, accepté ; précise ADR-029)
+
+Décision : les cartes Behavior (conteneurs classiques) et Android Folder Settings affichent « Container: <nom> » du conteneur sélectionné et un champ DragValue « Exact delay » (0..10000 ms, suffixe ms) en plus du slider, pour régler précisément uto_hide_delay_ms. Le comportement de fermeture reste : conteneur classique ouvert tant que la souris est dessus, repli après le délai quand elle sort (0 = immédiat) ; panneau Android par inactivité.
+
+Raison : l'utilisateur a réglé 3000 ms sur un autre conteneur que « Médias » (le dashboard gardait la sélection précédente hors écran) et le slider ne permettait pas une valeur exacte.
+
+Conséquence : un test headless vérifie qu'avec 3000 ms le conteneur reste ouvert après la sortie puis se replie après l'écoulement du délai.
