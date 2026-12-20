@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Dynamic Island : animation de transition entre widgets + toutes les têtes de widgets visibles (2026-12-20)
+- **Transition entre widgets** : comme le .NET, quand on change de widget (molette, clic sur une carte), le contenu du widget fait un fondu + glissement latéral de 24 px dans le sens du scroll (durée = Expand / 2 bornée 120..260 ms, ease-out). Déclenché aussi au clic sur les cartes.
+- **Têtes de widgets** : le sélecteur passe à la ligne automatiquement quand il y a beaucoup de widgets ; le dernier widget n'est plus coupé hors du panneau. L'en-tête, les contrôles et le contenu s'adaptent à la hauteur des rangées.
+- Tests : 88 verts.
+
 ### Dynamic Island : molette réparée (seuil 1 cran) et menu clic droit au-dessus de l'îlot (2026-12-20)
 - **Molette** : un cran de molette vaut exactement 1.0 (egui) ou 120/120 = 1.0 (hook global), or le test était `> 1.0` / `< -1.0` : un cran n'était jamais pris en compte. Seuil passé à `> 0.01` / `< -0.01`, throttle réduit à 120 ms, repaint immédiat au changement de widget.
 - **Clic droit sur la Dynamic Island** : le menu est maintenant dessiné dans une fenêtre popup always-on-top dédiée (« Palisades Island Menu ») au lieu de l'overlay bureau ; il n'est plus caché derrière l'îlot. Un clic dans la zone transparente du popup ou à côté le ferme, les sous-menus (Portal settings, etc.) restent utilisables.

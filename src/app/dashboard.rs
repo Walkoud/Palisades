@@ -5763,10 +5763,44 @@ impl PalisadesApp {
         self.island
             .update_fade(self.island.expanded, Instant::now(), fade_ms);
         let fade_t = self.island.fade_t().clamp(0.0, 1.0);
+        // Transition entre widgets (fade + slide latéral, sens du scroll) comme
+        // le .NET : ms = ExpandDurationMs / 2 borné 120..260, ease-out.
+        let switch_ms = ((self.config.settings.island_expand_duration_ms as f32) * 0.5)
+            .clamp(120.0, 260.0);
+        let switch_t = if let Some(t0) = self.island_switch_start {
+            let t = (t0.elapsed().as_secs_f32() * 1000.0 / switch_ms).clamp(0.0, 1.0);
+            if t >= 1.0 {
+                self.island_switch_start = None;
+            }
+            t
+        } else {
+            1.0
+        };
+        let switch_ease = 1.0 - (1.0 - switch_t).powi(3);
+        let switch_dx = self.island_switch_dir * 24.0 * (1.0 - switch_ease);
+        if self.island_switch_start.is_some() {
+            ui.ctx().request_repaint();
+        }
         let widgets: Vec<String> = self.config.settings.island_widgets.clone();
         let n_widgets = widgets.len();
         let idx = if n_widgets > 0 { self.island.current(n_widgets) } else { 0 };
         let active_key = if n_widgets > 0 { widgets[idx].clone() } else { String::new() };
+        if self.island_last_widget_idx != Some(idx) {
+            if self.island_last_widget_idx.is_some() && expanded {
+                let dir = if self
+                    .island_last_widget_idx
+                    .map(|p| idx >= p)
+                    .unwrap_or(true)
+                {
+                    1.0
+                } else {
+                    -1.0
+                };
+                self.island_switch_start = Some(Instant::now());
+                self.island_switch_dir = dir;
+            }
+            self.island_last_widget_idx = Some(idx);
+        }
         let widget_labels: Vec<String> = widgets
             .iter()
             .map(|k| self.island_widget_label(k))
@@ -6085,13 +6119,50 @@ impl PalisadesApp {
                         // donc en Expand upwards / Bottom*, on inverse tout :
                         // grip en haut, host, contrôles, header, sélecteur en bas.
                         let cards_h = 24.0f32;
+                        let card_gap = 4.0f32;
+                        // Toutes les têtes de widgets, sur plusieurs rangées si besoin
+                        // (sinon les derniers widgets disparaissaient hors panneau).
+                        let mut card_layout: Vec<(usize, f32, String, &'static str)> = Vec::new();
+                        let mut card_rows = 1usize;
+                        let mut row_w = 0.0f32;
+                        for (i, _key) in widgets.iter().enumerate() {
+                            let label = truncate_to_width(
+                                ui,
+                                widget_labels.get(i).map(|s| s.as_str()).unwrap_or(""),
+                                FontId::proportional(12.0),
+                                90.0,
+                            );
+                            let tw = p
+                                .layout_no_wrap(label.clone(), FontId::proportional(12.0), fg)
+                                .size()
+                                .x;
+                            let glyph_w = 19.0f32;
+                            let cw = 8.0 + glyph_w + tw + 8.0;
+                            if row_w + cw > (pin.width() - 3.0).max(20.0) && row_w > 0.0 {
+                                card_rows += 1;
+                                row_w = 0.0;
+                            }
+                            row_w += cw + 6.0;
+                            card_layout.push((
+                                i,
+                                cw,
+                                label,
+                                widget_glyphs.get(i).copied().unwrap_or("?"),
+                            ));
+                        }
+                        let cards_total_h = card_rows as f32 * cards_h
+                            + card_rows.saturating_sub(1) as f32 * card_gap;
                         let np_ctrl_h = 18.0 + 6.0 + 32.0 + 6.0;
                         let grip_cy = if layout_up { pin.top() + 4.0 } else { panel.bottom() - 10.0 };
-                        let cards_y = if layout_up { pin.bottom() - cards_h } else { pin.top() };
+                        let cards_y = if layout_up {
+                            pin.bottom() - cards_total_h
+                        } else {
+                            pin.top()
+                        };
                         let header_y = if layout_up {
                             cards_y - 8.0 - 44.0
                         } else {
-                            cards_y + cards_h + 8.0
+                            cards_y + cards_total_h + 8.0
                         };
                         let controls_y = if layout_up {
                             if np_summary {
@@ -6119,28 +6190,18 @@ impl PalisadesApp {
                             panel.bottom() - 10.0 - (12.0 + 4.0)
                         };
 
-                        // 1) Sélecteur de widgets (cartes horizontales 24 px).
+                        // 1) Sélecteur de widgets (cartes 24 px, retour à la ligne auto).
                         let mut cx = pin.left();
+                        let mut cy = cards_y;
                         let mut pick_idx: Option<usize> = None;
                         let mut collapse_dbl = false;
-                        for (i, key) in widgets.iter().enumerate() {
-                            let sel = i == idx;
-                            let label = truncate_to_width(
-                                ui,
-                                widget_labels.get(i).map(|s| s.as_str()).unwrap_or(""),
-                                FontId::proportional(12.0),
-                                90.0,
-                            );
-                            let tw = p
-                                .layout_no_wrap(label.clone(), FontId::proportional(12.0), fg)
-                                .size()
-                                .x;
-                            let glyph_w = 19.0f32;
-                            let cw = 8.0 + glyph_w + tw + 8.0;
+                        for (i, cw, label, glyph) in card_layout.iter().cloned() {
                             if cx + cw > pin.right() && cx > pin.left() {
-                                break;
+                                cx = pin.left();
+                                cy += cards_h + card_gap;
                             }
-                            let cr = Rect::from_min_size(Pos2::new(cx + 3.0, cards_y), Vec2::new(cw, cards_h));
+                            let sel = i == idx;
+                            let cr = Rect::from_min_size(Pos2::new(cx + 3.0, cy), Vec2::new(cw, cards_h));
                             let resp = ui.interact(
                                 cr,
                                 ui.id().with(("island_wcard", i)),
@@ -6160,12 +6221,12 @@ impl PalisadesApp {
                             p.text(
                                 Pos2::new(cr.left() + 8.0, cr.center().y),
                                 Align2::LEFT_CENTER,
-                                widget_glyphs.get(i).copied().unwrap_or("◈"),
+                                glyph,
                                 FontId::proportional(13.0),
                                 accent,
                             );
                             p.text(
-                                Pos2::new(cr.left() + 8.0 + glyph_w, cr.center().y),
+                                Pos2::new(cr.left() + 8.0 + 19.0, cr.center().y),
                                 Align2::LEFT_CENTER,
                                 label,
                                 FontId::proportional(12.0),
@@ -6375,8 +6436,10 @@ impl PalisadesApp {
                             Vec2::new(pin.width(), host_h),
                         );
                         if host.height() > 10.0 {
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(host), |ui| {
+                            let host_draw = host.translate(Vec2::new(switch_dx, 0.0));
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(host_draw), |ui| {
                                 ui.set_clip_rect(host.intersect(ui.clip_rect()));
+                                ui.multiply_opacity(switch_ease);
                                 match active_key.as_str() {
                                     "Clock" => clock::draw(ui, true, true, 42.0, fg),
                                     "System" | "SystemMonitor" => self.sysmon.draw(ui, true, true),

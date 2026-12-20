@@ -200,6 +200,9 @@ struct PalisadesApp {
     last_sysmon_update: Instant,
     island: IslandState,
     island_last_switch: Instant,
+    island_last_widget_idx: Option<usize>,
+    island_switch_start: Option<Instant>,
+    island_switch_dir: f32,
     island_hover_since: Option<Instant>,
     island_leave_since: Option<Instant>,
     /// Drag de l'Island : (mode barre épinglée, curseur x, y, position x, y).
@@ -2368,6 +2371,9 @@ impl PalisadesApp {
                 st
             },
             island_last_switch: Instant::now(),
+            island_last_widget_idx: None,
+            island_switch_start: None,
+            island_switch_dir: 1.0,
             island_hover_since: None,
             island_leave_since: None,
             island_drag: None,

@@ -282,3 +282,11 @@ Décision : le changement de widget au scroll accepte un cran (delta 1.0 egui ou
 Raison : un cran de molette valait exactement 1.0 donc n'était jamais > 1.0 (molette inerte) ; et l'overlay étant en couche bureau, le menu passait derrière la fenêtre îlot always-on-top.
 
 Conséquence : 88 tests verts, aucune dépendance nouvelle.
+
+## ADR-042 - Dynamic Island : animation de changement de widget et sélecteur multi-rangées (2026-12-20, accepté)
+
+Décision : au changement de widget en mode étendu, le contenu (hôte) est animé en fondu + glissement latéral (24 px, sens = index nouveau >= ancien ? +1 : -1, durée = ExpandDurationMs/2 bornée 120..260 ms, ease-out cubic), comme AnimateWidgetSwitch du .NET ; l'état (island_last_widget_idx, island_switch_start, island_switch_dir) vit dans PalisadesApp. Le sélecteur de têtes de widgets est pré-layouté en rangées (retour à la ligne auto à la largeur du panneau) ; la hauteur totale des rangées décale l'en-tête, les contrôles et le contenu en mode haut et bas.
+
+Raison : l'utilisateur ne voyait pas d'animation au changement de widget et le dernier widget disparaissait quand il y en avait beaucoup.
+
+Conséquence : 88 tests verts, aucune dépendance nouvelle.
