@@ -273,7 +273,14 @@ pub struct Snapshot {
     /// 0.0 = ancien snapshot sans opacité globale enregistrée.
     #[serde(default)]
     pub global_opacity: f32,
+    /// Dimensions de l'écran au moment du snapshot (pour l'aperçu miniature).
+    #[serde(default = "d_snap_w")]
+    pub screen_w: f32,
+    #[serde(default = "d_snap_h")]
+    pub screen_h: f32,
 }
+fn d_snap_w() -> f32 { 1920.0 }
+fn d_snap_h() -> f32 { 1080.0 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {

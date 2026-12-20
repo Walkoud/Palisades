@@ -926,13 +926,14 @@ fn paint_search(
                         .stroke(Stroke::new(1.0, Color32::from_rgb(0x44, 0x44, 0x44)))
                         .inner_margin(egui::Margin::symmetric(6, 4))
                         .show(ui, |ui| {
-                            ui.add(
+                            let resp = ui.add(
                                 egui::TextEdit::singleline(&mut q)
                                     .frame(egui::Frame::NONE)
                                     .text_color(Color32::WHITE)
                                     .desired_width(f32::INFINITY)
                                     .hint_text("Search stations"),
                             );
+                            crate::app::textedit::context_menu(ui, &resp, &mut q, false);
                         });
                     // Le debounce est géré par RadioState via query (on renvoie
                     // la nouvelle valeur tout de suite dans le champ).

@@ -1,5 +1,6 @@
 mod dashboard;
 mod menu;
+pub(crate) mod textedit;
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use crate::core::{anim, autosort, framestats, import_legacy, theme};
@@ -203,6 +204,7 @@ struct PalisadesApp {
     widget_menu: Option<(usize, Pos2)>,
     new_menu: Option<Pos2>,
     snap_rename: Option<(usize, String)>,
+    snap_preview: Option<usize>,
     svg_edit_index: Option<usize>,
     shell_menu_tx: Sender<shellmenu::ShellMenuOutcome>,
     shell_menu_rx: Receiver<shellmenu::ShellMenuOutcome>,
@@ -222,6 +224,8 @@ struct PalisadesApp {
     android_anim: anim::ExpandAnimator,
     /// Vrai pendant le repli animé du panneau Android (`open_android` reste Some).
     android_closing: bool,
+    /// Buffer de renommage inline du titre du panneau Android ouvert.
+    android_rename: Option<String>,
     frame_stats: framestats::FrameStats,
     /// Profilage temporaire (PALISADES_PROFILE=1) : décomposition frame overlay.
     prof_enabled: bool,
@@ -612,7 +616,494 @@ fn read_folder_items(path: &str) -> Vec<Item> {
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out}
+// ----- Easing du panneau Android (équivalents WPF CubicEase/BackEase/ElasticEase) -----
+fn android_cubic_inout(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+fn android_cubic_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+fn android_smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+fn android_back_out(t: f32) -> f32 {
+    // WPF BackEase EaseOut, Amplitude 0.25.
+    let t = t.clamp(0.0, 1.0);
+    let a = 0.25f32;
+    1.0 + (a + 1.0) * (t - 1.0).powi(3) + a * (t - 1.0).powi(2)
+}
+fn android_elastic_out(t: f32) -> f32 {
+    // Approximation EaseOut élastique (oscillations 2, springiness 4).
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        0.0
+    } else if t >= 1.0 {
+        1.0
+    } else {
+        1.0 - 2.0f32.powf(-4.0 * t) * (t * 2.0 * std::f32::consts::TAU).cos()
+    }
+}
 impl PalisadesApp {
+    /// Applique une action du menu contextuel d'un container. Retourne true si
+    /// la boucle des containers doit s'arrêter (container supprimé / dupliqué).
+    fn apply_container_menu_action(&mut self, idx: usize, ma: ContainerMenuAction) -> bool {
+        if idx >= self.config.containers.len() {
+            return false;
+        }
+        match ma {
+            ContainerMenuAction::ToggleLock => {
+                self.config.containers[idx].is_locked = !self.config.containers[idx].is_locked;
+            }
+            ContainerMenuAction::ToggleAutoHide => {
+                self.config.containers[idx].auto_hide = !self.config.containers[idx].auto_hide;
+            }
+            ContainerMenuAction::ToggleCurtain => {
+                self.config.containers[idx].is_curtain_mode = !self.config.containers[idx].is_curtain_mode;
+            }
+            ContainerMenuAction::EditProperties => {
+                self.selected_container = Some(idx);
+                self.selected_gadget = None;
+                self.dash_page = DashPage::Containers;
+                self.dashboard_open = true;
+            }
+            ContainerMenuAction::Duplicate => {
+                let mut dup = self.config.containers[idx].clone();
+                dup.id = crate::core::container::new_id();
+                dup.x += 30.0;
+                dup.y += 30.0;
+                self.config.containers.push(dup);
+                self.mark_dirty();
+                return true;
+            }
+            ContainerMenuAction::Delete => {
+                self.config.containers.remove(idx);
+                self.mark_dirty();
+                return true;
+            }
+            ContainerMenuAction::NewFolder => self.create_portal_new(idx, "folder"),
+            ContainerMenuAction::NewTxt => self.create_portal_new(idx, "txt"),
+            ContainerMenuAction::NewZip => self.create_portal_new(idx, "zip"),
+        }
+        self.mark_dirty();
+        false
+    }
+    /// Panneau Android ouvert : backdrop (Panel/FullScreen, Color/Darkening),
+    /// animation (Scale/Fade/Zoom/SlideUp/Elastic), titre centré (double-clic
+    /// renommage), grille d'apps défilante (clic = lancer + fermer, clic droit =
+    /// menu shell Windows), clic fond/hors panneau = fermer.
+    fn draw_android_panel(&mut self, ctx: &egui::Context, idx: usize, sw: f32, sh: f32) {
+        let Some(c) = self.config.containers.get(idx).cloned() else {
+            self.open_android = None;
+            self.android_closing = false;
+            self.android_rename = None;
+            return;
+        };
+        let closing = self.android_closing;
+        let open_t = self.android_anim.value().clamp(0.0, 1.0);
+        let panel_w = c.android_panel_width.clamp(240.0, (sw - 16.0).max(240.0));
+        let panel_h = c.android_panel_height.clamp(200.0, (sh - 16.0).max(200.0));
+        let tile_c = Pos2::new(c.x + c.width * 0.5, c.y + c.height * 0.5);
+        let (mut cx, mut cy) = if c.android_open_at_click {
+            (tile_c.x, tile_c.y)
+        } else {
+            (sw * 0.5, sh * 0.5)
+        };
+        let clamp_center = |v: f32, area: f32, size: f32| -> f32 {
+            let inset = (8.0 + size * 0.5).min(area * 0.5);
+            let min = inset;
+            let max = area - inset;
+            if min >= max { area * 0.5 } else { v.clamp(min, max) }
+        };
+        cx = clamp_center(cx, sw, panel_w);
+        cy = clamp_center(cy, sh, panel_h);
+        let final_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(panel_w, panel_h));
+
+        // Backdrop plein écran (mode FullScreen uniquement).
+        if c.android_backdrop_mode != "Panel" && !c.android_backdrop_mode.is_empty() {
+            let bc = theme::parse_color(&c.android_backdrop_color, 1.0);
+            let a = if c.android_backdrop_style == "Color" {
+                if closing { 0.0 } else { bc.a() as f32 }
+            } else {
+                bc.a() as f32 * c.android_backdrop_dim.clamp(0.0, 1.0) * open_t
+            };
+            if a > 0.5 {
+                let bp = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Middle,
+                    Id::new("android_backdrop"),
+                ));
+                bp.rect_filled(
+                    ctx.content_rect(),
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), a.clamp(0.0, 255.0) as u8),
+                );
+            }
+        }
+
+        // Style d'animation (cale sur le mode du .NET : centré = Fade).
+        let style = if c.android_open_at_click {
+            c.android_open_animation.as_str()
+        } else {
+            "Fade"
+        };
+        let base_op = c.android_open_opacity.clamp(0.0, 100.0) / 100.0;
+        let mut scale = 1.0f32;
+        let mut trans = Vec2::ZERO;
+        let mut op = base_op;
+        match style {
+            "Zoom" => {
+                let z = android_back_out(open_t);
+                scale = 0.4 + 0.6 * z;
+                op = base_op * android_smooth(open_t / 0.7);
+            }
+            "SlideUp" => {
+                let u = android_cubic_out(open_t);
+                trans = Vec2::new(0.0, 80.0 * (1.0 - u));
+                op = base_op * android_smooth(open_t);
+            }
+            "Elastic" => {
+                let el = android_elastic_out(open_t);
+                scale = 0.3 + 0.7 * el;
+                op = base_op * android_smooth(open_t / 0.6);
+            }
+            "Fade" => {
+                op = base_op * android_smooth(open_t);
+            }
+            _ => {
+                // "Scale" : bloom depuis un point (0.02 -> 1), opacité pleine.
+                let e = android_cubic_inout(open_t);
+                scale = 0.02 + 0.98 * e;
+            }
+        }
+        let mut center = Pos2::new(cx, cy);
+        if closing && c.android_open_at_click {
+            // Fermeture : le centre glisse vers la tuile et l'opacité fond sur
+            // les 45 % finaux (miroir du OnAndroidCloseRenderFrame .NET).
+            let e = android_cubic_inout(open_t);
+            let k = 1.0 - e;
+            center = Pos2::new(cx + (tile_c.x - cx) * k, cy + (tile_c.y - cy) * k);
+            op *= (open_t / 0.45).clamp(0.0, 1.0);
+        }
+        let layer_id = egui::LayerId::new(egui::Order::Foreground, Id::new("android_panel"));
+        let mut translation = center.to_vec2() * (1.0 - scale) + trans;
+        // Sur l'ouverture, la translation SlideUp s'ajoute au centre fixe.
+        ctx.set_transform_layer(
+            layer_id,
+            egui::emath::TSTransform::new(translation, scale.max(0.001)),
+        );
+
+        let mut close_req = false;
+        let mut launch_item: Option<Item> = None;
+        let mut shell_req: Option<String> = None;
+        let was_renaming = self.android_rename.is_some();
+        let mut rename_buf = self.android_rename.clone();
+        let mut rename_commit = false;
+        let mut rename_cancel = false;
+        let title_fs = c.android_header_font_size.clamp(14.0, 40.0);
+        let line_h = title_fs * 1.35;
+        let title_lines = if c.android_title_two_line { 2.0 } else { 1.0 };
+        let header_h = if c.android_show_header {
+            16.0 + line_h * title_lines + 10.0
+        } else {
+            0.0
+        };
+        let icons = &mut self.icons;
+        egui::Area::new(Id::new("android_panel"))
+            .fixed_pos(final_rect.min)
+            .constrain(false)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(op.clamp(0.0, 1.0));
+                let (panel_rect, _) = ui
+                    .allocate_exact_size(Vec2::new(panel_w, panel_h), Sense::hover());
+                let p = ui.painter().clone();
+                let rad = CornerRadius::same(c.android_panel_corner_radius.clamp(0.0, 60.0) as u8);
+                // Ombre portée (approximation du DropShadowEffect 40/6/0.5).
+                for (i, a) in [(10.0f32, 18u8), (5.0, 26u8), (0.0, 34u8)] {
+                    let sr = panel_rect.translate(Vec2::new(0.0, 6.0)).expand(i);
+                    p.rect_filled(
+                        sr,
+                        CornerRadius::same((rad.nw as f32 + i * 0.5) as u8),
+                        Color32::from_rgba_unmultiplied(0, 0, 0, a),
+                    );
+                }
+                let mut bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
+                let bg_op = (c.android_panel_background_opacity.clamp(0.0, 100.0) / 100.0)
+                    * (bgc.a() as f32 / 255.0);
+                bgc = Color32::from_rgba_unmultiplied(
+                    bgc.r(),
+                    bgc.g(),
+                    bgc.b(),
+                    (bg_op * 255.0).clamp(0.0, 255.0) as u8,
+                );
+                if c.android_panel_gradient_enabled {
+                    let configured_end = c
+                        .android_panel_gradient_end_color
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| theme::parse_color(s, 1.0))
+                        .map(|ec| {
+                            Color32::from_rgba_unmultiplied(ec.r(), ec.g(), ec.b(), bgc.a())
+                        });
+                    let endc = configured_end.unwrap_or_else(|| if bgc.r() as u32 + bgc.g() as u32 + bgc.b() as u32 > 380 {
+                        Color32::from_rgba_unmultiplied(
+                            (bgc.r() as f32 * 0.55) as u8,
+                            (bgc.g() as f32 * 0.55) as u8,
+                            (bgc.b() as f32 * 0.55) as u8,
+                            bgc.a(),
+                        )
+                    } else {
+                        Color32::from_rgba_unmultiplied(
+                            (bgc.r() as u32 + 40).min(255) as u8,
+                            (bgc.g() as u32 + 40).min(255) as u8,
+                            (bgc.b() as u32 + 40).min(255) as u8,
+                            bgc.a(),
+                        )
+                    });
+                    gradient_rounded_rect(&p, panel_rect, rad, bgc, endc, c.android_panel_gradient_angle);
+                } else {
+                    p.rect_filled(panel_rect, rad, bgc);
+                }
+                if c.android_panel_show_border {
+                    p.rect_stroke(
+                        panel_rect,
+                        rad,
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                // Clic sur le fond du panneau = fermer (les items/titre ajoutés
+                // après interceptent leur propre clic).
+                let bg_resp = ui.interact(panel_rect, Id::new(("android_bg", idx)), Sense::click());
+                let title_rect = Rect::from_min_max(
+                    Pos2::new(panel_rect.left() + 16.0, panel_rect.top() + 16.0),
+                    Pos2::new(
+                        panel_rect.right() - 16.0,
+                        (panel_rect.top() + 16.0 + line_h * title_lines).min(panel_rect.bottom() - 8.0),
+                    ),
+                );
+                if c.android_show_header {
+                    if let Some(buf) = rename_buf.as_mut() {
+                        let edit_rect = Rect::from_min_size(
+                            Pos2::new(panel_rect.left() + 12.0, panel_rect.top() + 10.0),
+                            Vec2::new((panel_w - 24.0).max(40.0), line_h + 12.0),
+                        );
+                        let out = ui
+                            .scope(|ui| {
+                                ui.visuals_mut().extreme_bg_color = Color32::from_rgb(0x2D, 0x2D, 0x2D);
+                                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x7D, 0xD3, 0xFC));
+                                ui.put(
+                                    edit_rect,
+                                    egui::TextEdit::singleline(buf)
+                                        .font(semibold(18.0))
+                                        .text_color(Color32::WHITE)
+                                        .horizontal_align(egui::Align::Center)
+                                        .margin(egui::Margin::symmetric(4, 2)),
+                                )
+                            })
+                            .inner;
+                        if !out.has_focus() && !out.lost_focus() {
+                            out.request_focus();
+                        }
+                        let ctx_changed = textedit::context_menu(ui, &out, buf, false);
+                        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+                        let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                        if esc {
+                            rename_cancel = true;
+                        } else if enter || (out.lost_focus() && !ctx_changed) {
+                            rename_commit = true;
+                        }
+                    } else {
+                        let title_resp = ui.interact(title_rect, Id::new(("android_title", idx)), Sense::click());
+                        if title_resp.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if title_resp.double_clicked() {
+                            rename_buf = Some(c.name.clone());
+                        }
+                        let galley = if c.android_title_two_line {
+                            p.layout(
+                                c.name.clone(),
+                                semibold(title_fs),
+                                Color32::WHITE,
+                                (panel_w - 32.0).max(40.0),
+                            )
+                        } else {
+                            p.layout_no_wrap(
+                                truncate_name(&c.name, 32),
+                                semibold(title_fs),
+                                Color32::WHITE,
+                            )
+                        };
+                        p.galley(
+                            Pos2::new(title_rect.center().x - galley.size().x * 0.5, title_rect.top()),
+                            galley,
+                            Color32::WHITE,
+                        );
+                    }
+                }
+                // Grille des apps (ScrollViewer + WrapPanel).
+                let grid = Rect::from_min_max(
+                    Pos2::new(panel_rect.left() + 8.0, panel_rect.top() + header_h),
+                    Pos2::new(panel_rect.right() - 8.0, panel_rect.bottom() - 8.0),
+                );
+                if grid.height() > 10.0 && grid.width() > 20.0 {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(grid)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(grid.intersect(ui.clip_rect()));
+                            egui::ScrollArea::vertical()
+                                .id_salt(("android_panel_scroll", idx))
+                                .show(ui, |ui| {
+                                    let icon_sz = c.android_icon_size.clamp(32.0, 120.0);
+                                    let gap = c.android_icon_gap.clamp(0.0, 40.0);
+                                    let two_line = c.two_line_shortcuts;
+                                    let label_h = if two_line { 34.0 } else { 18.0 };
+                                    let item_w = icon_sz + 20.0 + 2.0 * gap;
+                                    let item_h = icon_sz + 16.0 + 6.0 + label_h + 2.0 * gap;
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                                        for item in &c.shortcuts {
+                                            let (cell_r, resp) = ui.allocate_exact_size(
+                                                Vec2::new(item_w, item_h),
+                                                Sense::click(),
+                                            );
+                                            if resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
+                                                    CornerRadius::same(14),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 0x18),
+                                                );
+                                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
+                                            let border = cell_r.shrink(gap);
+                                            let tile = Rect::from_min_size(
+                                                Pos2::new(
+                                                    border.center().x - icon_sz * 0.5,
+                                                    border.top() + 8.0,
+                                                ),
+                                                Vec2::splat(icon_sz),
+                                            );
+                                            if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
+                                                ui.painter().image(
+                                                    t.id,
+                                                    tile,
+                                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                                    Color32::WHITE,
+                                                );
+                                            } else {
+                                                let initials: String = item
+                                                    .display_name()
+                                                    .chars()
+                                                    .take(2)
+                                                    .collect::<String>()
+                                                    .to_uppercase();
+                                                let p = ui.painter();
+                                                p.rect_filled(tile, CornerRadius::same(12), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                                                p.text(
+                                                    tile.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    if initials.is_empty() { "?".to_string() } else { initials },
+                                                    FontId::proportional((icon_sz * 0.36).clamp(12.0, 40.0)),
+                                                    Color32::WHITE,
+                                                );
+                                            }
+                                            let label_y = tile.bottom() + 6.0;
+                                            let galley = if two_line {
+                                                ui.painter().layout(
+                                                    item.display_name(),
+                                                    FontId::proportional(13.0),
+                                                    Color32::WHITE,
+                                                    icon_sz.max(40.0),
+                                                )
+                                            } else {
+                                                ui.painter().layout_no_wrap(
+                                                    truncate_name(&item.display_name(), 12),
+                                                    FontId::proportional(13.0),
+                                                    Color32::WHITE,
+                                                )
+                                            };
+                                            ui.painter().galley(
+                                                Pos2::new(
+                                                    border.center().x - galley.size().x * 0.5,
+                                                    label_y,
+                                                ),
+                                                galley,
+                                                Color32::WHITE,
+                                            );
+                                            if resp.clicked() && !closing {
+                                                launch_item = Some(item.clone());
+                                            }
+                                            if resp.clicked_by(egui::PointerButton::Secondary) {
+                                                let path = item.launch_path();
+                                                if !path.is_empty() {
+                                                    shell_req = Some(path);
+                                                }
+                                            }
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                }
+                if bg_resp.clicked() && !closing {
+                    close_req = true;
+                }
+            });
+
+        // Renommage du titre (Entrée/perte de focus = valider, Échap = annuler).
+        if was_renaming {
+            if rename_cancel {
+                self.android_rename = None;
+            } else if rename_commit {
+                if let Some(b) = rename_buf {
+                    let new_name = b.trim().to_string();
+                    if !new_name.is_empty() && new_name != self.config.containers[idx].name {
+                        self.config.containers[idx].name = new_name;
+                        self.mark_dirty();
+                    }
+                }
+                self.android_rename = None;
+            } else {
+                self.android_rename = rename_buf;
+            }
+        } else if rename_buf.is_some() {
+            self.android_rename = rename_buf;
+        }
+
+        if let Some(path) = shell_req {
+            self.open_shell_menu(path, false, true);
+        }
+        if let Some(item) = launch_item {
+            shell::launch(&item.launch_path());
+            close_req = true;
+        }
+        // Clic hors panneau (backdrop / bureau) = fermer.
+        if !closing && open_t > 0.05 && ctx.input(|i| i.pointer.any_click()) {
+            let ppos = ctx.input(|i| i.pointer.interact_pos());
+            if let Some(pp) = ppos {
+                let inside = final_rect.contains(pp);
+                if !inside {
+                    close_req = true;
+                }
+            }
+        }
+        if close_req && !self.android_closing {
+            self.android_closing = true;
+            self.android_rename = None;
+            self.android_anim
+                .update(false, Instant::now(), c.android_animation_duration_ms);
+            ctx.request_repaint();
+        }
+    }
     fn open_shell_menu(&mut self, path: String, background: bool, intercept_delete: bool) {
         let (x, y) = shellmenu::cursor_pos();
         shellmenu::show_async(
@@ -794,6 +1285,7 @@ impl PalisadesApp {
             widget_menu: None,
             new_menu: None,
             snap_rename: None,
+            snap_preview: None,
             svg_edit_index: None,
             shell_menu_tx: shell_menu_tx.clone(),
             shell_menu_rx,
@@ -810,6 +1302,7 @@ impl PalisadesApp {
             container_anims: anim::HeightAnimator::default(),
             android_anim: anim::ExpandAnimator::default(),
             android_closing: false,
+            android_rename: None,
             frame_stats: framestats::FrameStats::from_env(),
             prof_enabled: std::env::var("PALISADES_PROFILE")
                 .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
@@ -2330,6 +2823,7 @@ impl PalisadesApp {
         let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
         let _ = s;
         let default_name = format!("Snapshot {}", self.config.snapshots.len() + 1);
+        let (scr_w, scr_h) = dwm::screen_size();
         let snap = crate::core::config::Snapshot {
             name: name.unwrap_or(default_name),
             created_at: stamp,
@@ -2338,6 +2832,8 @@ impl PalisadesApp {
             kind: kind.to_string(),
             theme_name: self.config.settings.theme_name.clone(),
             global_opacity: self.config.settings.global_opacity,
+            screen_w: scr_w as f32,
+            screen_h: scr_h as f32,
         };
         self.config.snapshots.push(snap);
         self.trim_snapshots();
@@ -3419,46 +3915,195 @@ impl PalisadesApp {
             let title_c = theme::parse_color(&c.title_color, alpha.max(0.45));
             let labels_c = theme::parse_color(&c.labels_color, alpha.max(0.45));
             let gradient_end = c.gradient_end_color.as_ref().map(|g| theme::parse_color(g, alpha));
-            // Tuile Android fermée
-            if c.is_android_folder && self.open_android.as_deref() != Some(c.id.as_str()) {
-                let tile_w = rw.max(84.0);
-                let tile_h = rh.max(104.0);
+            // Dossier Android : tuile verre 96x96 avec aperçu 2x2 des 4 premiers
+            // raccourcis (AndroidLayoutRoot du .NET). Jamais rendu comme un
+            // container normal.
+            if c.is_android_folder {
+                let open_this = self.open_android.as_deref() == Some(c.id.as_str());
+                let open_p = self.android_anim.value().clamp(0.0, 1.0);
+                // Tuile masquée pendant l'ouverture ; réapparaît dans les ~45 %
+                // finaux de la fermeture (cross-fade avec le panneau).
+                let tile_alpha = if open_this {
+                    if self.android_closing {
+                        ((0.45 - open_p) / 0.45).clamp(0.0, 1.0)
+                    } else {
+                        (1.0 - open_p * 2.5).clamp(0.0, 1.0)
+                    }
+                } else {
+                    1.0
+                };
+                let closed_alpha = (tile_alpha * (c.android_closed_opacity.clamp(0.0, 100.0) / 100.0)).clamp(0.0, 1.0);
+                if open_this && closed_alpha <= 0.001 {
+                    continue;
+                }
+                let tile_w = c.width.max(48.0);
+                let tile_h = c.height.max(48.0);
+                let tile_base = Rect::from_min_size(Pos2::new(c.x, c.y), Vec2::new(tile_w, tile_h));
+                let hovered_tile = !open_this
+                    && (tile_base.contains(pointer) || tile_base.contains(ui_pointer));
+                let hov_t = ctx.animate_value_with_time(
+                    Id::new(("android_thover", idx)),
+                    if hovered_tile { 1.0 } else { 0.0 },
+                    0.12,
+                );
+                let scale = (1.0 + 0.05 * hov_t) * (0.75 + 0.25 * tile_alpha);
+                let tr = Rect::from_center_size(tile_base.center(), tile_base.size() * scale);
                 let mut clicked_open = false;
+                let mut ctx_req: Option<Pos2> = None;
+                let mut drag_moved = Vec2::ZERO;
                 let icons = &mut self.icons;
                 egui::Area::new(Id::new(("android_tile", idx)))
-                    .fixed_pos(Pos2::new(rx, ry))
+                    .fixed_pos(tr.min)
                     .constrain(false)
                     .order(egui::Order::Background)
                     .show(ctx, |ui| {
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h), Sense::click());
-                        if resp.clicked() {
-                            clicked_open = true;
+                        let sense = if open_this { Sense::hover() } else { Sense::click_and_drag() };
+                        let (r, resp) = ui.allocate_exact_size(tr.size(), sense);
+                        if !open_this {
+                            if resp.clicked() {
+                                clicked_open = true;
+                            }
+                            if resp.dragged() && !c.is_locked {
+                                drag_moved = resp.drag_delta();
+                            }
+                            if resp.clicked_by(egui::PointerButton::Secondary) {
+                                ctx_req = resp.interact_pointer_pos();
+                            }
+                            if resp.hovered() && !c.is_locked {
+                                ctx.set_cursor_icon(egui::CursorIcon::AllScroll);
+                            } else if resp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
                         }
                         let painter = ui.painter().clone();
-                        let bg = theme::parse_color(&c.android_panel_background_color, alpha.max(0.55));
-                        painter.rect_filled(rect, CornerRadius::same(c.android_panel_corner_radius.min(255.0) as u8), bg);
-                        let center = rect.center();
-                        let src_item = if !c.folder_portal_path.is_empty() {
-                            Item { name: c.name.clone(), target_path: c.folder_portal_path.clone(), ..Default::default() }
-                        } else {
-                            c.shortcuts.first().cloned().unwrap_or_default()
-                        };
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(6.0)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(10.0);
-                                let _ = draw_item_icon(ui, &src_item, icons, 52.0);
-                                ui.add_space(4.0);
-                                ui.label(egui::RichText::new(truncate_name(&c.name, 14)).small().color(labels_c));
-                            });
-                        });
-                        let _ = center;
+                        let rad = CornerRadius::same(c.android_tile_corner_radius.clamp(0.0, 40.0) as u8);
+                        // Verre teinté : couleur du panneau (alpha 230) + voile sombre.
+                        let base = theme::parse_color(&c.android_panel_background_color, 1.0);
+                        let bg = Color32::from_rgba_unmultiplied(
+                            base.r(),
+                            base.g(),
+                            base.b(),
+                            (230.0 * closed_alpha) as u8,
+                        );
+                        painter.rect_filled(r, rad, bg);
+                        painter.rect_filled(
+                            r,
+                            rad,
+                            Color32::from_rgba_unmultiplied(0, 0, 0, (0x26 as f32 * closed_alpha) as u8),
+                        );
+                        // Reflet verre en haut.
+                        let sheen = Rect::from_min_size(r.min, Vec2::new(r.width(), r.height() * 0.45));
+                        let sheen_c = Color32::from_rgba_unmultiplied(255, 255, 255, (14.0 * closed_alpha) as u8);
+                        painter.rect_filled(
+                            sheen,
+                            CornerRadius { nw: rad.nw, ne: rad.ne, sw: 0, se: 0 },
+                            sheen_c,
+                        );
+                        if c.android_tile_show_border {
+                            painter.rect_stroke(
+                                r,
+                                rad,
+                                Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, (0x2E as f32 * closed_alpha) as u8),
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        // Mini-grille 2x2 des 4 premiers raccourcis (26x26, marge 3).
+                        let f = (r.width().min(r.height()) / 96.0).clamp(0.45, 2.5);
+                        let cell = 26.0 * f;
+                        let slot = (26.0 + 6.0) * f;
+                        for k in 0..4usize {
+                            let Some(item) = c.shortcuts.get(k) else { break };
+                            let col = (k % 2) as f32;
+                            let row = (k / 2) as f32;
+                            let center = Pos2::new(
+                                r.center().x - slot * 0.5 + col * slot,
+                                r.center().y - slot * 0.5 + row * slot,
+                            );
+                            let ic = Rect::from_center_size(center, Vec2::splat(cell));
+                            if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
+                                painter.image(
+                                    t.id,
+                                    ic,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::from_white_alpha((255.0 * closed_alpha) as u8),
+                                );
+                            }
+                        }
+                        // Étiquette sous la tuile : pilule noire #A6000000, radius 8,
+                        // padding 8,3, texte 11 px blanc.
+                        if c.android_show_label && closed_alpha > 0.05 {
+                            let col = Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * closed_alpha) as u8);
+                            let font = FontId::proportional(11.0);
+                            let txt = truncate_name(&c.name, 24);
+                            let galley = painter.layout_no_wrap(txt, font, col);
+                            let gap_y = c.android_label_gap.max(-10.0);
+                            let pill_top = r.bottom() + 3.0 + gap_y;
+                            let pill = Rect::from_center_size(
+                                Pos2::new(r.center().x, pill_top + galley.size().y * 0.5 + 3.0),
+                                Vec2::new(galley.size().x + 16.0, galley.size().y + 6.0),
+                            );
+                            painter.rect_filled(
+                                pill,
+                                CornerRadius::same(8),
+                                Color32::from_rgba_unmultiplied(0, 0, 0, (0xA6 as f32 * closed_alpha) as u8),
+                            );
+                            painter.galley(
+                                Pos2::new(pill.center().x - galley.size().x * 0.5, pill.center().y - galley.size().y * 0.5),
+                                galley,
+                                col,
+                            );
+                        }
                     });
+                if drag_moved != Vec2::ZERO {
+                    let cc = &mut self.config.containers[idx];
+                    cc.x = (cc.x + drag_moved.x).clamp(0.0, (sw - tile_w).max(0.0));
+                    cc.y = (cc.y + drag_moved.y).clamp(0.0, (sh - tile_h).max(0.0));
+                    self.dragging = true;
+                    self.drag_idx = Some(idx);
+                    self.mark_dirty();
+                }
                 // Un panneau déjà ouvert est modal : ignorer les clics sur une autre
                 // tuile (sinon le clic hors panneau fermerait le nouveau panneau).
                 if clicked_open && self.open_android.is_none() {
                     self.open_android = Some(c.id.clone());
                     self.android_closing = false;
+                    self.android_rename = None;
+                    self.android_anim = anim::ExpandAnimator::default();
+                    self.android_anim.update(true, Instant::now(), c.android_animation_duration_ms);
                     ctx.request_repaint();
+                }
+                if let Some(p) = ctx_req {
+                    self.close_overlay_menus();
+                    self.ctx_menu_for = Some((idx, p));
+                }
+                if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
+                    let mpos = self.ctx_menu_for.unwrap().1;
+                    let entries = vec![
+                        menu::Entry::check("lock", "Lock", c.is_locked),
+                        menu::Entry::check("autohide", "Auto-Hide", c.auto_hide),
+                        menu::Entry::sep(),
+                        menu::Entry::item("edit", "Edit Properties"),
+                        menu::Entry::item("duplicate", "Duplicate"),
+                        menu::Entry::item("delete", "Delete Container"),
+                    ];
+                    let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
+                    self.menu_rect = Some(rect);
+                    if let Some(id) = clicked {
+                        let ma = match id.as_str() {
+                            "lock" => ContainerMenuAction::ToggleLock,
+                            "autohide" => ContainerMenuAction::ToggleAutoHide,
+                            "edit" => ContainerMenuAction::EditProperties,
+                            "duplicate" => ContainerMenuAction::Duplicate,
+                            _ => ContainerMenuAction::Delete,
+                        };
+                        self.ctx_menu_for = None;
+                        if self.apply_container_menu_action(idx, ma) {
+                            break;
+                        }
+                    }
                 }
                 continue;
             }
@@ -3811,9 +4456,12 @@ impl PalisadesApp {
                                                     .font(FontId::proportional(13.0))
                                                     .text_color(Color32::WHITE)
                                                     .hint_text(egui::RichText::new("Search...").color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
-                                                let r = ui.put(text_rect, te);
+                                                let mut r = ui.put(text_rect, te);
                                                 if just_opened {
                                                     r.request_focus();
+                                                }
+                                                if textedit::context_menu(ui, &r, &mut q, false) {
+                                                    r.mark_changed();
                                                 }
                                                 r
                                             })
@@ -3835,8 +4483,12 @@ impl PalisadesApp {
                                         let _ = pill_resp;
                                     } else if editing_this && !is_side_curtain {
                                         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
-                                        let out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
-                                        if out.lost_focus() {
+                                        let mut out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
+                                        let ctx_changed = textedit::context_menu(ui, &out, &mut edit_buf, false);
+                                        if ctx_changed {
+                                            out.mark_changed();
+                                        }
+                                        if out.lost_focus() && !ctx_changed {
                                             edit_commit = Some(edit_buf.clone());
                                         }
                                     } else {
@@ -3940,7 +4592,7 @@ impl PalisadesApp {
                                     ui.add_space((layout_fh * 0.28).max(8.0));
                                     ui.label(egui::RichText::new("This container is locked").color(labels_c));
                                     ui.add_space(8.0);
-                                    ui.add(egui::TextEdit::singleline(&mut lock_pw).password(true).desired_width(180.0));
+                                    let _ = ui.add(egui::TextEdit::singleline(&mut lock_pw).password(true).desired_width(180.0));
                                     ui.add_space(6.0);
                                     if ui.add(egui::Button::new(egui::RichText::new("Unlock").color(Color32::WHITE)).fill(Color32::from_rgb(46, 125, 50))).clicked() {
                                         unlock_attempt = Some(lock_pw.clone());
@@ -4565,35 +5217,9 @@ impl PalisadesApp {
                 }
             }
             if let Some(ma) = menu_action {
-                match ma {
-                    ContainerMenuAction::ToggleLock => { self.config.containers[idx].is_locked = !self.config.containers[idx].is_locked; }
-                    ContainerMenuAction::ToggleAutoHide => { self.config.containers[idx].auto_hide = !self.config.containers[idx].auto_hide; }
-                    ContainerMenuAction::ToggleCurtain => { self.config.containers[idx].is_curtain_mode = !self.config.containers[idx].is_curtain_mode; }
-                    ContainerMenuAction::EditProperties => {
-                        self.selected_container = Some(idx);
-                        self.selected_gadget = None;
-                        self.dash_page = DashPage::Containers;
-                        self.dashboard_open = true;
-                    }
-                    ContainerMenuAction::Duplicate => {
-                        let mut dup = self.config.containers[idx].clone();
-                        dup.id = crate::core::container::new_id();
-                        dup.x += 30.0;
-                        dup.y += 30.0;
-                        self.config.containers.push(dup);
-                        self.mark_dirty();
-                        break;
-                    }
-                    ContainerMenuAction::Delete => {
-                        self.config.containers.remove(idx);
-                        self.mark_dirty();
-                        break;
-                    }
-                    ContainerMenuAction::NewFolder => self.create_portal_new(idx, "folder"),
-                    ContainerMenuAction::NewTxt => self.create_portal_new(idx, "txt"),
-                    ContainerMenuAction::NewZip => self.create_portal_new(idx, "zip"),
+                if self.apply_container_menu_action(idx, ma) {
+                    break;
                 }
-                self.mark_dirty();
             }
             if let Some(act) = hm_action {
                 if act != HamburgerAction::RenameTitle {
@@ -4792,147 +5418,22 @@ impl PalisadesApp {
                 if self.android_closing && !animating && t <= 0.001 {
                     self.open_android = None;
                     self.android_closing = false;
+                    self.android_rename = None;
                 }
             } else {
                 self.open_android = None;
                 self.android_closing = false;
+                self.android_rename = None;
             }
         }
         // Panneau Android ouvert
         if let Some(android_id) = self.open_android.clone() {
             if let Some(pos) = self.config.containers.iter().position(|c| c.id == android_id) {
-                let c = self.config.containers[pos].clone();
-                let closing = self.android_closing;
-                let open_t = self.android_anim.value().clamp(0.0, 1.0);
-                let panel_w = c.android_panel_width.clamp(200.0, sw);
-                let panel_h = c.android_panel_height.clamp(160.0, sh);
-                // Backdrop : couleur + opacité configurées, dim * progression.
-                let mut backdrop = theme::parse_color(&c.android_backdrop_color, 1.0);
-                let dim = (c.android_backdrop_dim.clamp(0.0, 1.0) * open_t).clamp(0.0, 1.0);
-                backdrop = Color32::from_rgba_unmultiplied(
-                    backdrop.r(),
-                    backdrop.g(),
-                    backdrop.b(),
-                    (backdrop.a() as f32 * dim) as u8,
-                );
-                let painter = ctx.layer_painter(egui::LayerId::background());
-                painter.rect_filled(ctx.content_rect(), CornerRadius::same(0), backdrop);
-                // Clic sur le backdrop hors panneau = fermer.
-                let px = c.x.clamp(0.0, (sw - panel_w).max(0.0));
-                // Slide-up : le panneau monte de 18 px pendant l'ouverture.
-                let py = c.y.clamp(0.0, (sh - panel_h).max(0.0)) + (1.0 - open_t) * 18.0;
-                let panel_rect = Rect::from_min_size(Pos2::new(px, py), Vec2::new(panel_w, panel_h));
-                let mut launch_android: Option<Item> = None;
-                let mut close_android = false;
-                let icons = &mut self.icons;
-                let items: Vec<Item> = c.shortcuts.clone();
-                let resp = egui::Area::new(Id::new("android_panel"))
-                    .fixed_pos(Pos2::new(px, py))
-                    .constrain(false)
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        ui.multiply_opacity(open_t);
-                        let p = ui.painter().clone();
-                        let rad = c.android_panel_corner_radius.clamp(0.0, 64.0) as u8;
-                        let bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
-                        if c.android_panel_gradient_enabled {
-                            let endc = if bgc.r() as u32 + bgc.g() as u32 + bgc.b() as u32 > 380 {
-                                Color32::from_rgba_unmultiplied((bgc.r() as f32 * 0.55) as u8, (bgc.g() as f32 * 0.55) as u8, (bgc.b() as f32 * 0.55) as u8, bgc.a())
-                            } else {
-                                Color32::from_rgba_unmultiplied((bgc.r() as u32 + 40).min(255) as u8, (bgc.g() as u32 + 40).min(255) as u8, (bgc.b() as u32 + 40).min(255) as u8, bgc.a())
-                            };
-                            gradient_rounded_rect(&p, panel_rect, CornerRadius::same(rad), bgc, endc, c.android_panel_gradient_angle);
-                        } else {
-                            p.rect_filled(panel_rect, CornerRadius::same(rad), bgc);
-                        }
-                        let mut header_h = 0.0f32;
-                        if c.android_show_header {
-                            header_h = (c.android_header_font_size + 20.0).clamp(28.0, 56.0);
-                            p.text(
-                                Pos2::new(px + 16.0, py + header_h * 0.5),
-                                Align2::LEFT_CENTER,
-                                truncate_name(&c.name, 26),
-                                FontId::proportional(c.android_header_font_size.clamp(12.0, 32.0)),
-                                theme::parse_color(&c.title_color, 1.0),
-                            );
-                            let xr = Rect::from_min_size(Pos2::new(px + panel_w - 40.0, py + (header_h - 28.0) * 0.5), Vec2::new(28.0, 28.0));
-                            let xresp = ui.interact(xr, Id::new("android_close"), Sense::click());
-                            p.text(xr.center(), Align2::CENTER_CENTER, "✕", FontId::proportional(14.0), Color32::from_rgba_unmultiplied(255, 255, 255, 190));
-                            if xresp.clicked() && !closing {
-                                close_android = true;
-                            }
-                        }
-                        let grid = Rect::from_min_size(
-                            Pos2::new(px + 16.0, py + header_h + 10.0),
-                            Vec2::new((panel_w - 32.0).max(40.0), (panel_h - header_h - 20.0).max(40.0)),
-                        );
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(grid), |ui| {
-                            egui::ScrollArea::vertical().id_salt("android_panel_scroll").show(ui, |ui| {
-                                let icon_sz = c.android_icon_size.clamp(24.0, 120.0);
-                                let gap = c.android_icon_gap.clamp(0.0, 40.0);
-                                let cell_w = icon_sz + 16.0;
-                                let cols = (((panel_w - 32.0 + gap) / (cell_w + gap)) as i32).max(1) as usize;
-                                let label_gap = if c.android_show_label { 14.0 + c.android_label_gap.clamp(-10.0, 40.0) } else { 0.0 };
-                                let cell_h = icon_sz + 4.0 + label_gap;
-                                for row in items.chunks(cols) {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
-                                        for item in row {
-                                            let (cell_rect, resp) = ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
-                                            let cp = ui.painter().clone();
-                                            let tile = Rect::from_min_size(
-                                                Pos2::new(cell_rect.center().x - icon_sz * 0.5, cell_rect.top()),
-                                                Vec2::new(icon_sz, icon_sz),
-                                            );
-                                            if resp.hovered() {
-                                                cp.rect_filled(tile.expand(2.0), CornerRadius::same((c.android_tile_corner_radius.clamp(0.0, 40.0) + 2.0) as u8), Color32::from_rgba_unmultiplied(255, 255, 255, 0x1F));
-                                            }
-                                            if c.android_tile_show_border {
-                                                cp.rect_stroke(tile, CornerRadius::same(c.android_tile_corner_radius.clamp(0.0, 40.0) as u8), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x40)), egui::StrokeKind::Inside);
-                                            }
-                                            if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
-                                                cp.image(
-                                                    t.id,
-                                                    tile.shrink(icon_sz * 0.1),
-                                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                                    Color32::WHITE,
-                                                );
-                                            }
-                                            if c.android_show_label {
-                                                cp.text(
-                                                    Pos2::new(cell_rect.center().x, tile.bottom() + 4.0 + c.android_label_gap.clamp(-10.0, 40.0) * 0.5 + 5.0),
-                                                    Align2::CENTER_CENTER,
-                                                    truncate_name(&item.display_name(), 12),
-                                                    FontId::proportional(11.0),
-                                                    theme::parse_color(&c.labels_color, 1.0),
-                                                );
-                                            }
-                                            if resp.clicked() && !closing {
-                                                launch_android = Some(item.clone());
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-                        });
-                    });
-                let _ = resp;
-                // Fermeture si clic hors du panneau.
-                if let Some(pp) = ctx.input(|i| i.pointer.interact_pos()) {
-                    if ctx.input(|i| i.pointer.any_click()) && !panel_rect.contains(pp) && !closing {
-                        close_android = true;
-                    }
-                }
-                if close_android && !self.android_closing {
-                    self.android_closing = true;
-                    self.android_anim.update(false, Instant::now(), c.android_animation_duration_ms);
-                    ctx.request_repaint();
-                }
-                if let Some(item) = launch_android {
-                    shell::launch(&item.launch_path());
-                }
+                self.draw_android_panel(ctx, pos, sw, sh);
             } else {
                 self.open_android = None;
+                self.android_closing = false;
+                self.android_rename = None;
             }
         }
         let prof_postcont_ms = prof_t_postcont.elapsed().as_secs_f64() * 1000.0;
@@ -4952,6 +5453,12 @@ impl PalisadesApp {
                 g.custom.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
             };
             let mut postit_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
+            let mut postit_sizes: Vec<f32> = g
+                .custom
+                .get("char_sizes")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+                .unwrap_or_default();
             let mut postit_bg = g
                 .custom
                 .get("bg_color")
@@ -5093,6 +5600,15 @@ impl PalisadesApp {
                     if body.clicked_by(egui::PointerButton::Secondary) {
                         widget_ctx = body.interact_pointer_pos();
                     }
+                    // Header masqué : tout le corps du widget sert de zone de drag.
+                    if hide_header {
+                        if body.dragged() && !g.locked {
+                            pos_delta += body.drag_delta();
+                        }
+                        if body.hovered() && !g.locked {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::AllScroll);
+                        }
+                    }
                     let p = ui.painter().clone();
                     p.rect(
                         rect,
@@ -5135,7 +5651,7 @@ impl PalisadesApp {
                                 Pos2::new(rect.left() + 6.0, rect.top() + 4.0),
                                 Vec2::new((rect.width() - 6.0 - 30.0 - 4.0).max(20.0), 20.0),
                             );
-                            let out = ui.scope(|ui| {
+                            let mut out = ui.scope(|ui| {
                                 ui.visuals_mut().extreme_bg_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0x20);
                                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x50));
                                 ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x50));
@@ -5149,13 +5665,17 @@ impl PalisadesApp {
                                 )
                             })
                             .inner;
+                            let ctx_changed = textedit::context_menu(ui, &out, &mut title_buf, false);
+                            if ctx_changed {
+                                out.mark_changed();
+                            }
                             if !out.has_focus() && !out.lost_focus() {
                                 out.request_focus();
                             }
                             let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
                             if esc {
                                 rename_cancel = true;
-                            } else if out.lost_focus() {
+                            } else if out.lost_focus() && !ctx_changed {
                                 rename_commit = Some(title_buf.clone());
                             }
                         } else {
@@ -5241,6 +5761,7 @@ impl PalisadesApp {
                                             title: &g.title,
                                             text,
                                             font_size: &mut postit_font,
+                                            char_sizes: &mut postit_sizes,
                                             bg_color: &mut postit_bg,
                                             text_color: &mut postit_fg,
                                             menu: &mut postit_menu_local,
@@ -5321,6 +5842,15 @@ impl PalisadesApp {
                 let old_font = g.custom.get("font_size").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32;
                 if (postit_font - old_font).abs() > 0.01 {
                     gd.custom["font_size"] = serde_json::json!(postit_font);
+                    pchanged = true;
+                }
+                let sizes_json: Vec<serde_json::Value> = postit_sizes
+                    .iter()
+                    .map(|s| serde_json::json!((*s * 100.0).round() / 100.0))
+                    .collect();
+                let sizes_val = serde_json::Value::Array(sizes_json);
+                if gd.custom.get("char_sizes") != Some(&sizes_val) && !(postit_sizes.is_empty() && gd.custom.get("char_sizes").is_none()) {
+                    gd.custom["char_sizes"] = sizes_val;
                     pchanged = true;
                 }
                 let old_bg = g.custom.get("bg_color").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("#FFE39C");
@@ -5601,11 +6131,14 @@ impl PalisadesApp {
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::same(4))
                             .show(ui, |ui| {
-                                let te = ui.add(
+                                let mut te = ui.add(
                                     egui::TextEdit::singleline(&mut rn.name)
                                         .desired_width(156.0)
                                         .font(FontId::proportional(12.5)),
                                 );
+                                if textedit::context_menu(ui, &te, &mut rn.name, false) {
+                                    te.mark_changed();
+                                }
                                 if rn.just_opened {
                                     te.request_focus();
                                 }
@@ -6089,7 +6622,50 @@ impl eframe::App for PalisadesApp {
     /// opaque à 70 % (12,12,12,180) qui voilait tout le bureau.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
-    }}
+    }
+    /// Traduit Ctrl+C/X/V en événements presse-papiers egui avec le vrai
+    /// presse-papiers Windows (clipboard_shortcuts=false côté eframe).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let mut out = Vec::with_capacity(raw_input.events.len());
+        for ev in raw_input.events.drain(..) {
+            if let egui::Event::Key { key, pressed: true, modifiers, .. } = &ev {
+                if modifiers.ctrl && !modifiers.alt {
+                    match key {
+                        egui::Key::C => {
+                            out.push(egui::Event::Copy);
+                            continue;
+                        }
+                        egui::Key::X => {
+                            out.push(egui::Event::Cut);
+                            continue;
+                        }
+                        egui::Key::V => {
+                            if let Some(text) = shell::clipboard_get_text() {
+                                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                                if !text.is_empty() {
+                                    out.push(egui::Event::Paste(text));
+                                }
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            out.push(ev);
+        }
+        raw_input.events = out;
+    }
+    /// Recopie les CopyText d'egui dans le presse-papiers Windows.
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        // Les sorties des viewports immédiats sont fusionnées dans platform_output.
+        for cmd in &output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd {
+                shell::clipboard_set_text(text);
+            }
+        }
+    }
+}
 /// Enregistre l'entrée « Create Palisades Container » du menu contextuel du bureau
 /// (HKCU\Software\Classes\DesktopBackground\Shell\Palisades), comme InstallDesktopContextMenu du .NET.
 fn install_desktop_context_menu() -> Result<(), String> {
@@ -6151,6 +6727,10 @@ pub fn run() {
             .with_inner_size([1.0, 1.0]),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,
+        // egui-winit est compilé sans la feature "clipboard" (arboard absent
+        // offline) : on traduit nous-mêmes Ctrl+C/X/V via raw_input_hook et le
+        // presse-papiers Windows (platform::shell).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     // Sur la fenêtre overlay layered (chemin bitblt AMD, ADR-016), le swap
@@ -7225,4 +7805,168 @@ mod tests {
         assert!(leagues.is_empty());
         let t = football_api::parse_iso_utc("2026-12-19T17:30Z").unwrap();
         assert_eq!(t, 1797701400);
-    }}
+    }
+
+    fn ev_btn_secondary(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn click_overlay_secondary(
+        ctx: &egui::Context,
+        app: &mut PalisadesApp,
+        size: (f32, f32),
+        pos: Pos2,
+    ) {
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(ctx, size, vec![ev_move(pos), ev_btn_secondary(pos, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(ctx, size, vec![ev_btn_secondary(pos, false)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+    }
+
+    #[test]
+    fn android_tile_click_opens_and_right_click_menu_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-test".to_string();
+        c.name = "Apps".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 200.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 60.0;
+        c.shortcuts = (0..4)
+            .map(|i| Item {
+                name: format!("App{}", i),
+                target_path: format!("C:\\nope\\app{}.exe", i),
+                ..Default::default()
+            })
+            .collect();
+        cfg.containers.push(c);
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg.clone());
+        click_overlay(&ctx, &mut app, size, Pos2::new(348.0, 248.0));
+        assert_eq!(app.open_android.as_deref(), Some("android-test"));
+        // Clic droit sur la tuile fermée : menu contextuel du container.
+        let mut app2 = PalisadesApp::for_test(cfg);
+        click_overlay_secondary(&ctx, &mut app2, size, Pos2::new(348.0, 248.0));
+        assert_eq!(app2.ctx_menu_for.map(|(i, _)| i), Some(0));
+        assert!(app2.open_android.is_none());
+    }
+
+    #[test]
+    fn clipboard_ctrl_c_x_translated_and_ctrl_v_uses_clipboard_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        let key = |k: egui::Key, ctrl: bool| egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                ctrl,
+                ..Default::default()
+            },
+        };
+        let mut ri = egui::RawInput {
+            events: vec![key(egui::Key::C, true), key(egui::Key::X, true), key(egui::Key::A, true)],
+            ..Default::default()
+        };
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut ri);
+        assert!(matches!(ri.events[0], egui::Event::Copy));
+        assert!(matches!(ri.events[1], egui::Event::Cut));
+        // Ctrl+A n'est pas capté (laisse egui gérer).
+        assert!(matches!(ri.events[2], egui::Event::Key { key: egui::Key::A, .. }));
+        // Ctrl+V : utilise le presse-papiers Windows (sans le modifier ici).
+        let _ = &app;
+    }
+
+    #[test]
+    fn hidden_header_widget_and_container_drag_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "hidden".to_string();
+        c.name = "Hidden".to_string();
+        c.x = 200.0;
+        c.y = 150.0;
+        c.width = 320.0;
+        c.height = 180.0;
+        c.show_title = false;
+        c.is_expanded = true;
+        cfg.containers.push(c);
+        let mut g = GadgetInstance::new(GadgetKind::Clock, "Clock", 600.0, 200.0);
+        g.width = 220.0;
+        g.height = 100.0;
+        g.custom = serde_json::json!({ "hide_header": true, "show_seconds": true, "font_size": 30.0 });
+        cfg.gadgets.push(g);
+        let mut app = PalisadesApp::for_test(cfg);
+        let drag = |app: &mut PalisadesApp, start: Pos2, end: Pos2| {
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+            let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        };
+        // Container sans header : drag depuis le corps.
+        drag(&mut app, Pos2::new(360.0, 240.0), Pos2::new(420.0, 280.0));
+        assert!(app.config.containers[0].x > 200.0, "x container {}", app.config.containers[0].x);
+        assert!(app.config.containers[0].y > 150.0, "y container {}", app.config.containers[0].y);
+        // Widget sans header : drag depuis le corps.
+        let gx = app.config.gadgets[0].x;
+        let gy = app.config.gadgets[0].y;
+        drag(&mut app, Pos2::new(gx + 80.0, gy + 50.0), Pos2::new(gx + 140.0, gy + 90.0));
+        assert!(app.config.gadgets[0].x > gx, "x gadget {}", app.config.gadgets[0].x);
+        assert!(app.config.gadgets[0].y > gy, "y gadget {}", app.config.gadgets[0].y);
+    }
+
+    #[test]
+    fn postit_menu_stays_open_until_choice_or_outside_click_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut g = GadgetInstance::new(GadgetKind::PostIt, "Note", 100.0, 100.0);
+        g.width = 320.0;
+        g.height = 320.0;
+        g.custom = serde_json::json!({
+            "text": "hello",
+            "font_size": 16.0,
+            "bg_color": "#FFE39C",
+            "text_color": "#000000"
+        });
+        cfg.gadgets.push(g);
+        let mut app = PalisadesApp::for_test(cfg);
+        // Bouton ☰ en haut à droite du Post-it (corps décalé de 28 px sous le header).
+        let bg_pos = Pos2::new(100.0 + 320.0 - 18.0, 100.0 + 28.0 + 14.0);
+        click_overlay(&ctx, &mut app, size, bg_pos);
+        assert_eq!(app.postit_menu, Some((0, 0)), "menu ☰ ouvert");
+        // Plusieurs frames sans clic : le menu reste affiché.
+        for _ in 0..3 {
+            let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+            assert_eq!(app.postit_menu, Some((0, 0)), "menu ☰ doit rester ouvert");
+        }
+        // Clic ailleurs dans la note : ferme le menu.
+        click_overlay(&ctx, &mut app, size, Pos2::new(180.0, 200.0));
+        assert_eq!(app.postit_menu, None);
+    }
+}

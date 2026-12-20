@@ -109,3 +109,15 @@ Conséquence : `custom_set` écrit toujours dans un objet ; les tests `football_
 Décision : les boutons « Choose export/import file... », « Backup Configuration » et « Restore Configuration » ouvrent les dialogues natifs Windows via `GetOpenFileNameW` / `GetSaveFileNameW` (`src/platform/dialogs.rs`, filtre JSON, nom par défaut `Palisades_config_YYYYMMDD.json`, `OFN_NOCHANGEDIR`). Le champ chemin reste éditable et les boutons Export/Import config JSON existants sont conservés. L'icône de fenêtre des 5 viewports et l'icône tray proviennent de `assets/logo.png` (décodé via `image`, feature jpeg+png déjà présente ; tray redimensionné en 32×32).
 Raison : comportement attendu par l'utilisateur (« choose file » Windows), pas de nouvelle dépendance : seule la feature `Win32_UI_Controls_Dialogs` est ajoutée au crate `windows` déjà utilisé (même version, même coût binaire marginal).
 Conséquence : les chemins manuels restent utilisables (tests/headless) ; l'UI reste 100 % anglaise, y compris les titres des dialogues. Un test headless ne doit jamais passer par les vrais dialogues (bloquants).
+
+## ADR-019 - Presse-papiers texte sans dépendance arboard (2026-12-20, accepté)
+
+Décision : eframe est compilé sans la feature `clipboard` (`default-features = false`, `NativeOptions.clipboard_shortcuts = false`) ; `raw_input_hook` traduit Ctrl+C/X/V en `Event::Copy/Cut/Paste(texte)` en lisant le presse-papiers Windows (`shell::clipboard_get_text`, `CF_UNICODETEXT`) et `output_hook` réécrit les `OutputCommand::CopyText` via `shell::clipboard_set_text`. Les menus contextuels Cut/Copy/Paste/Select All sont ajoutés par `src/app/textedit.rs` sur tous les champs texte hors mots de passe.
+Raison : arboard n'est pas disponible offline et une dépendance presse-papiers supplémentaire n'est pas justifiée ; le presse-papiers Win32 est déjà utilisé pour la copie de fichiers (`CF_HDROP`).
+Conséquence : Ctrl+V est intercepté avant egui, donc les champs désactivés/mots de passe doivent rester hors du hook ou ignorer l'événement ; les tests headless ne touchent jamais au vrai presse-papiers (seule la traduction C/X est vérifiée).
+
+## ADR-020 - Aperçu des snapshots sans capture d'écran système (2026-12-20, accepté)
+
+Décision : un snapshot stocke la taille d'écran (`screen_w`/`screen_h`, défauts 1920×1080) et la page Snapshots dessine une miniature schématique 110×66 (écran, containers, gadgets, barre des tâches stylisée) ; un clic ouvre un aperçu agrandi modal (Échap ou clic pour fermer).
+Raison : respecter la règle « ne jamais capturer l'écran de l'utilisateur » tout en rendant les snapshots lisibles ; aucune image système n'est stockée ni affichée.
+Conséquence : l'aperçu est indicatif (positions/tailles/couleurs, pas le contenu réel des fenêtres) ; les anciens snapshots sans dimensions utilisent 1920×1080.

@@ -16,9 +16,9 @@ pub fn draw(ui: &mut egui::Ui, settings: &mut DiscordSettings) -> bool {
         .changed();
     ui.horizontal(|ui| {
         ui.label("Client ID:");
-        changed |= ui
-            .add(egui::TextEdit::singleline(&mut settings.client_id).desired_width(170.0))
-            .changed();
+        let resp = ui.add(egui::TextEdit::singleline(&mut settings.client_id).desired_width(170.0));
+        changed |= resp.changed();
+        changed |= crate::app::textedit::context_menu(ui, &resp, &mut settings.client_id, false);
     });
     changed
 }

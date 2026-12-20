@@ -5,7 +5,7 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
     DragQueryFileW, ShellExecuteW, DROPFILES, SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO,
     FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT, FO_COPY, FO_DELETE,
@@ -246,6 +246,63 @@ pub fn copy_files_to_clipboard(paths: &[String], cut: bool) -> bool {
 /// Vrai si le presse-papiers contient au moins un fichier (CF_HDROP).
 pub fn clipboard_has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
+}
+
+/// Lit le texte Unicode du presse-papiers Windows (CF_UNICODETEXT).
+pub fn clipboard_get_text() -> Option<String> {
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+        let res = (|| -> Option<String> {
+            if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
+                return None;
+            }
+            let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+            let hg = windows::Win32::Foundation::HGLOBAL(handle.0);
+            let ptr = GlobalLock(hg);
+            if ptr.is_null() {
+                return None;
+            }
+            let p = ptr as *const u16;
+            let mut len = 0usize;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+            let _ = GlobalUnlock(hg);
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        res
+    }
+}
+
+/// Écrit du texte Unicode dans le presse-papiers Windows (CF_UNICODETEXT).
+pub fn clipboard_set_text(text: &str) -> bool {
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = (|| -> bool {
+            let _ = EmptyClipboard();
+            let mut units: Vec<u16> = text.encode_utf16().collect();
+            units.push(0);
+            let bytes = units.len() * 2;
+            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+                return false;
+            };
+            let ptr = GlobalLock(h);
+            if ptr.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(units.as_ptr(), ptr as *mut u16, units.len());
+            let _ = GlobalUnlock(h);
+            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(h.0))).is_ok()
+        })();
+        let _ = CloseClipboard();
+        ok
+    }
 }
 
 fn read_clipboard_files() -> (Vec<String>, bool) {

@@ -2,6 +2,25 @@
 
 ## Non publié
 
+### Post-it : listes numérotées/puces, taille de texte par sélection, menu ☰ fiable (2026-12-20)
+- **Listes** : Entrée sur `1. item` poursuit automatiquement avec `2. `, puis `3. `, etc. ; même logique pour `• ` et `☐ ` (item vide → Entrée retire le préfixe). Les boutons `•`, `1.` et `☑` insèrent le préfixe, rendent le focus au texte et placent le curseur à la fin.
+- **Taille de texte par sélection/ligne** : `A+` / `A-` appliquent désormais la taille au texte sélectionné (ou à la ligne du curseur si aucun sélection), pas à toute la note. Les tailles par caractère sont conservées (`char_sizes` dans `custom`) à travers les éditions.
+- **Menu ☰ / A** : les boutons du header sont interactifs en permanence (même hors survol) et le menu ne se referme plus sur la frame d'ouverture ; il reste ouvert jusqu'à un choix de couleur ou un clic à l'extérieur.
+- Tests : `postit_menu_stays_open_until_choice_or_outside_click_headless`, tests unitaires `list_enter_continues_numbering_and_bullets`, `font_size_applies_to_selection_then_other_line`, `reconcile_sizes_preserves_around_edit` (54 tests verts).
+
+### Presse-papiers, drag sans header et aperçu des snapshots (2026-12-20)
+- **Ctrl+C / Ctrl+X / Ctrl+V** : eframe sans feature clipboard ; `raw_input_hook` traduit les raccourcis en événements Copy/Cut/Paste via le presse-papiers Windows (`CF_UNICODETEXT`), `output_hook` recopie les copies. Menus contextuels Cut/Copy/Paste/Select All sur tous les champs texte (hors mots de passe) — ADR-019.
+- **Header masqué** : un widget avec `hide_header` se déplace par tout son corps ; un container sans titre se déplace aussi par son corps.
+- **Snapshots** : chaque snapshot stocke la taille d'écran (`screen_w`/`screen_h`) et affiche une miniature schématique du layout (containers + gadgets + barre des tâches stylisée, sans capture d'écran système) ; clic = aperçu agrandi modal, Échap/clic pour fermer.
+- Tests : `clipboard_ctrl_c_x_translated_and_ctrl_v_uses_clipboard_headless`, `hidden_header_widget_and_container_drag_headless`.
+
+### Android Folder : refonte fidèle .NET (2026-12-20)
+- **Tuile fermée** : aperçu 2×2 des 4 premiers raccourcis (icônes 26 px), fond teinté, reflet et bord optionnel, label en pilule sous la tuile, hover scale 1.05, drag de la tuile (le déplacement persiste) et clic droit = menu contextuel du container.
+- **Panneau ouvert** : centré sur la tuile (`android_open_at_click`) ou au centre de l'écran, borné à 8 px du bord ; titre centré semi-gras (2 lignes optionnel) avec double-clic pour renommer inline (Entrée valide, Échap annule) ; grille d'icônes défilante, hover `#18FFFFFF`, clic = lancer + fermer, clic droit = menu shell Windows ; clic sur le fond ou hors panneau = fermer.
+- **Animations** : `Scale`, `Fade`, `Zoom`, `SlideUp`, `Elastic` (courbes Cubic/Back/Elastic) avec fermeture miroir et réapparition progressive de la tuile ; backdrop `Panel`/`FullScreen` et styles `Color`/`Blur`/`Darkening` avec dim.
+- **Réglages** : nouveaux champs `android_panel_background_opacity`, `android_panel_gradient_end_color`, `android_panel_show_border`, `android_open_opacity`, `android_closed_opacity`, `android_title_two_line`, `android_open_animation`, `android_backdrop_mode` et défauts alignés sur `ContainerModel.cs` (tuile 96×96, radius 12, durée 320 ms, dim 0.70, `open_at_click` true) ; aperçu de carte dashboard corrigé (rayon de tuile).
+- Tests : `android_tile_click_opens_and_right_click_menu_headless`, `android_panel_open_close_animated_headless`.
+
 ### Curtains : resize fiabilisé et curtains latéraux redimensionnables (2026-12-20)
 - **Largeur des curtains bas/haut** : le resize de largeur arrondissait au pas d'icônes à chaque frame ; avec des mouvements souris de 1-3 px, la largeur revenait toujours à la même valeur (blocage). Le resize des curtains est maintenant continu (plus de snap par frame) ; largeur via bords gauche/droite (le bord gauche déplace aussi X), hauteur via le bord libre (haut pour `BottomToTop`, bas pour `TopToBottom`).
 - **Curtains latéraux (`LeftToRight`/`RightToLeft`)** : redimensionnables quand ouverts/épinglés — bord intérieur (droite pour `LeftToRight`, gauche pour `RightToLeft`) pour la largeur ouverte (`curtain_open_width`), bords haut/bas pour la hauteur (longueur de la bande/header). Bandes de 6 px et curseurs adaptés, comme les bords Resize du .NET.

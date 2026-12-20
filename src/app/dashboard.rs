@@ -425,7 +425,10 @@ fn arctic_text_edit(ui: &mut Ui, buf: &mut String, width: f32, hint: &str) -> bo
         ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
         ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
         ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_TEXT);
-        ui.add(egui::TextEdit::singleline(buf).desired_width(width).hint_text(hint)).changed()
+        let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(width).hint_text(hint));
+        let mut ch = resp.changed();
+        ch |= crate::app::textedit::context_menu(ui, &resp, buf, false);
+        ch
     })
     .inner
 }
@@ -489,7 +492,9 @@ fn hex_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
             };
             changed = true;
         }
-        changed |= ui.add(egui::TextEdit::singleline(value).desired_width(110.0)).changed();
+        let resp = ui.add(egui::TextEdit::singleline(value).desired_width(110.0));
+        changed |= resp.changed();
+        changed |= crate::app::textedit::context_menu(ui, &resp, value, false);
     });
     changed
 }
@@ -1091,7 +1096,7 @@ impl PalisadesApp {
                                             Vec2::new(tile_size, tile_size),
                                         );
                                         let bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
-                                        let rr = CornerRadius::same(c.android_panel_corner_radius.clamp(0.0, 43.0) as u8);
+                                        let rr = CornerRadius::same(c.android_tile_corner_radius.clamp(0.0, 43.0) as u8);
                                         p.rect_filled(tile, rr, bgc);
                                         if c.android_tile_show_border {
                                             p.rect_stroke(tile, rr, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x40)), egui::StrokeKind::Inside);
@@ -1444,7 +1449,8 @@ impl PalisadesApp {
                             ui.scope(|ui| {
                                 ui.visuals_mut().extreme_bg_color = Color32::from_rgb(0x1F, 0x27, 0x31);
                                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x2D, 0x3A, 0x4B));
-                                ui.add(egui::TextEdit::multiline(&mut svg).desired_width(f32::INFINITY).desired_rows(6));
+                                let resp = ui.add(egui::TextEdit::multiline(&mut svg).desired_width(f32::INFINITY).desired_rows(6));
+                                crate::app::textedit::context_menu(ui, &resp, &mut svg, true);
                             });
                             if svg != before {
                                 it.svg_content = Some(svg);
@@ -1476,6 +1482,7 @@ impl PalisadesApp {
                     changed |= arctic_slider(ui, &mut c.android_icon_gap, 0.0, 40.0, "Icon spacing");
                     changed |= arctic_switch(ui, &mut c.android_show_header, "Show panel title");
                     changed |= arctic_slider(ui, &mut c.android_header_font_size, 14.0, 40.0, "Title size");
+                    changed |= arctic_switch(ui, &mut c.android_title_two_line, "Two-line title");
                     changed |= arctic_switch(ui, &mut c.android_show_label, "Show name under the tile");
                     changed |= arctic_slider(ui, &mut c.android_label_gap, -10.0, 40.0, "Gap below the tile");
                     changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line names");
@@ -1485,12 +1492,58 @@ impl PalisadesApp {
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
                     changed |= hex_field(ui, "Custom", &mut c.android_panel_background_color);
                     changed |= arctic_switch(ui, &mut c.android_panel_gradient_enabled, "Gradient background");
-                    changed |= arctic_slider(ui, &mut c.android_panel_gradient_angle, 0.0, 360.0, "Gradient angle");
+                    if c.android_panel_gradient_enabled {
+                        let mut end = c.android_panel_gradient_end_color.clone().unwrap_or_default();
+                        if hex_field(ui, "Gradient end (empty = auto)", &mut end) {
+                            c.android_panel_gradient_end_color = if end.trim().is_empty() { None } else { Some(end) };
+                            changed = true;
+                        }
+                        changed |= arctic_slider(ui, &mut c.android_panel_gradient_angle, 0.0, 360.0, "Gradient angle");
+                    }
+                    changed |= arctic_slider(ui, &mut c.android_panel_background_opacity, 0.0, 100.0, "Background opacity (%)");
+                    changed |= arctic_slider(ui, &mut c.android_open_opacity, 0.0, 100.0, "Open opacity (%)");
+                    changed |= arctic_slider(ui, &mut c.android_closed_opacity, 0.0, 100.0, "Closed tile opacity (%)");
                     changed |= arctic_slider(ui, &mut c.android_panel_corner_radius, 0.0, 40.0, "Corner radius");
+                    changed |= arctic_switch(ui, &mut c.android_panel_show_border, "Panel border");
                     changed |= arctic_switch(ui, &mut c.android_tile_show_border, "Tile border");
                     changed |= arctic_slider(ui, &mut c.android_tile_corner_radius, 0.0, 40.0, "Tile corner radius");
+                    field_label(ui, "Animation");
+                    egui::ComboBox::from_id_salt("android_open_anim")
+                        .width(180.0)
+                        .selected_text(c.android_open_animation.clone())
+                        .show_ui(ui, |ui| {
+                            for anim in ["Scale", "Fade", "Zoom", "SlideUp", "Elastic"] {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut c.android_open_animation,
+                                        anim.to_string(),
+                                        anim,
+                                    )
+                                    .changed();
+                            }
+                        });
                     changed |= arctic_slider(ui, &mut c.android_animation_duration_ms, 50.0, 800.0, "Animation duration (ms)");
                     field_label(ui, "Backdrop");
+                    egui::ComboBox::from_id_salt("android_backdrop_mode")
+                        .width(180.0)
+                        .selected_text(c.android_backdrop_mode.clone())
+                        .show_ui(ui, |ui| {
+                            for m in ["Panel", "FullScreen"] {
+                                changed |= ui
+                                    .selectable_value(&mut c.android_backdrop_mode, m.to_string(), m)
+                                    .changed();
+                            }
+                        });
+                    egui::ComboBox::from_id_salt("android_backdrop_style")
+                        .width(180.0)
+                        .selected_text(c.android_backdrop_style.clone())
+                        .show_ui(ui, |ui| {
+                            for s in ["Color", "Blur", "Darkening"] {
+                                changed |= ui
+                                    .selectable_value(&mut c.android_backdrop_style, s.to_string(), s)
+                                    .changed();
+                            }
+                        });
                     changed |= hex_field(ui, "Backdrop color", &mut c.android_backdrop_color);
                     changed |= arctic_slider(ui, &mut c.android_backdrop_dim, 0.0, 1.0, "Dim (0-1)");
                 });
@@ -1971,6 +2024,78 @@ impl PalisadesApp {
         }
     }
 
+    /// Aperçu miniature d'un snapshot (écran + containers + gadgets) sans
+    /// capture d'écran système : rendu schématique fidèle à la disposition.
+    fn paint_snapshot_preview(p: &egui::Painter, rect: Rect, s: &crate::core::config::Snapshot) {
+        let clip = p.with_clip_rect(rect);
+        clip.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(0x14, 0x1B, 0x26));
+        let sw = if s.screen_w > 10.0 { s.screen_w } else { 1920.0 };
+        let sh = if s.screen_h > 10.0 { s.screen_h } else { 1080.0 };
+        let sx = rect.width() / sw;
+        let sy = rect.height() / sh;
+        // Barre des tâches stylisée en bas.
+        let taskbar_h = (rect.height() * 0.07).max(3.0);
+        clip.rect_filled(
+            Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - taskbar_h), rect.max),
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(8, 12, 18, 220),
+        );
+        let k = (rect.width() / 110.0).max(0.8);
+        for c in &s.containers {
+            if !c.is_visible {
+                continue;
+            }
+            let h = if c.is_curtain_mode {
+                c.collapsed_height.max(40.0)
+            } else if c.is_expanded {
+                c.height
+            } else {
+                c.collapsed_height.max(34.0)
+            };
+            let r = Rect::from_min_size(
+                Pos2::new(rect.left() + c.x * sx, rect.top() + c.y * sy),
+                Vec2::new((c.width * sx).max(3.0), (h * sy).max(2.0)),
+            )
+            .intersect(rect);
+            if r.width() < 1.0 || r.height() < 1.0 {
+                continue;
+            }
+            let body = theme::parse_color(&c.body_color, 0.88);
+            let head = theme::parse_color(&c.header_color, 0.95);
+            let rad = CornerRadius::same((2.0 * k).clamp(0.0, 4.0) as u8);
+            clip.rect_filled(r, rad, body);
+            let head_h = (r.height() * 0.16).clamp(1.5, 5.0 * k);
+            let hr = Rect::from_min_size(r.min, Vec2::new(r.width(), head_h));
+            clip.rect_filled(hr, CornerRadius { nw: rad.nw, ne: rad.ne, sw: 0, se: 0 }, head);
+        }
+        for g in &s.gadgets {
+            let gw = g.width.clamp(30.0, sw);
+            let gh = g.height.clamp(24.0, sh);
+            let r = Rect::from_min_size(
+                Pos2::new(rect.left() + g.x * sx, rect.top() + g.y * sy),
+                Vec2::new((gw * sx).max(4.0), (gh * sy).max(3.0)),
+            )
+            .intersect(rect);
+            if r.width() < 1.0 || r.height() < 1.0 {
+                continue;
+            }
+            let fill = theme::parse_color(&custom_str(g, "bg_color"), 0.9);
+            clip.rect_filled(r, CornerRadius::same(2), fill);
+            clip.rect_stroke(
+                r,
+                CornerRadius::same(2),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 170)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, GUI_BORDER),
+            egui::StrokeKind::Inside,
+        );
+    }
+
     fn page_snapshots(&mut self, ui: &mut Ui, remove_s: &std::cell::Cell<Option<usize>>) {
         ui.label(egui::RichText::new("Snapshots").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
@@ -1990,6 +2115,7 @@ impl PalisadesApp {
                         } else {
                             self.snap_name.clone()
                         };
+                        let (scr_w, scr_h) = crate::platform::dwm::screen_size();
                         self.config.snapshots.push(crate::core::config::Snapshot {
                             name,
                             created_at: stamp,
@@ -1998,6 +2124,8 @@ impl PalisadesApp {
                             kind: "Manual".to_string(),
                             theme_name: self.config.settings.theme_name.clone(),
                             global_opacity: self.config.settings.global_opacity,
+                            screen_w: scr_w as f32,
+                            screen_h: scr_h as f32,
                         });
                         let max = self.config.settings.max_snapshots.max(1);
                         while self.config.snapshots.len() > max {
@@ -2041,6 +2169,22 @@ impl PalisadesApp {
                                 ui.label(format!("{} containers, {} widgets", s.containers.len(), s.gadgets.len()));
                             });
                             ui.horizontal(|ui| {
+                                // Aperçu écran 110x66 (cliquable pour agrandir).
+                                let (prev_rect, prev_resp) = ui.allocate_exact_size(Vec2::new(110.0, 66.0), Sense::click());
+                                Self::paint_snapshot_preview(ui.painter(), prev_rect, &s);
+                                if prev_resp.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.painter().rect_stroke(
+                                        prev_rect,
+                                        CornerRadius::same(4),
+                                        Stroke::new(1.0, ACCENT),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                if prev_resp.clicked() {
+                                    self.snap_preview = Some(i);
+                                }
+                                ui.add_space(6.0);
                                 let res = egui::Button::new("↩").min_size(Vec2::new(26.0, 26.0));
                                 if ui.add(res).on_hover_text("Restore").clicked() {
                                     restore = Some(i);
@@ -2097,6 +2241,49 @@ impl PalisadesApp {
         if clear_all {
             self.config.snapshots.clear();
             changed = true;
+            self.snap_preview = None;
+        }
+        // Aperçu agrandi (clic sur une miniature ou Échap / clic pour fermer).
+        if let Some(pi) = self.snap_preview {
+            if let Some(snap) = self.config.snapshots.get(pi).cloned() {
+                let screen = ui.ctx().content_rect();
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("snap_preview_modal")));
+                painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 200));
+                let sw = if snap.screen_w > 10.0 { snap.screen_w } else { 1920.0 };
+                let sh = if snap.screen_h > 10.0 { snap.screen_h } else { 1080.0 };
+                let max_w = (screen.width() * 0.76).min(1200.0);
+                let max_h = (screen.height() * 0.68).max(120.0);
+                let aspect = (sw / sh).clamp(0.5, 4.0);
+                let mut w = max_w;
+                let mut h = w / aspect;
+                if h > max_h {
+                    h = max_h;
+                    w = h * aspect;
+                }
+                let rect = Rect::from_center_size(screen.center(), Vec2::new(w, h));
+                painter.text(
+                    Pos2::new(rect.center().x, rect.top() - 26.0),
+                    Align2::CENTER_CENTER,
+                    snap.name.clone(),
+                    egui::FontId::proportional(18.0),
+                    GUI_TEXT,
+                );
+                Self::paint_snapshot_preview(&painter, rect, &snap);
+                painter.text(
+                    Pos2::new(rect.center().x, rect.bottom() + 20.0),
+                    Align2::CENTER_CENTER,
+                    "Click anywhere or press Esc to close",
+                    egui::FontId::proportional(11.0),
+                    SMALL,
+                );
+                let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+                let clicked = ui.ctx().input(|i| i.pointer.any_click());
+                if esc || clicked {
+                    self.snap_preview = None;
+                }
+            } else {
+                self.snap_preview = None;
+            }
         }
         if changed {
             self.mark_dirty();
@@ -3127,7 +3314,9 @@ impl PalisadesApp {
             {
                 let c = &mut self.config.containers[i];
                 field_label(ui, "Select Container");
-                changed |= ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(240.0)).changed();
+                let r = ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(240.0));
+                changed |= r.changed();
+                changed |= crate::app::textedit::context_menu(ui, &r, &mut c.name, false);
                 changed |= hex_field(ui, "Header", &mut c.header_color);
                 changed |= hex_field(ui, "Body", &mut c.body_color);
                 changed |= hex_field(ui, "Title", &mut c.title_color);
@@ -3203,9 +3392,15 @@ impl PalisadesApp {
                             changed |= ui.selectable_value(&mut c.filter_type, f.to_string(), f).changed();
                         }
                     });
-                changed |= ui.add(egui::TextEdit::singleline(&mut c.filter_pattern).desired_width(240.0).hint_text("Filter pattern")).changed();
-                changed |= ui.add(egui::TextEdit::singleline(&mut c.folder_portal_path).desired_width(240.0).hint_text("Folder portal path")).changed();
-                changed |= ui.add(egui::TextEdit::singleline(&mut c.title_font_family).desired_width(240.0).hint_text("Title font family")).changed();
+                let r = ui.add(egui::TextEdit::singleline(&mut c.filter_pattern).desired_width(240.0).hint_text("Filter pattern"));
+                changed |= r.changed();
+                changed |= crate::app::textedit::context_menu(ui, &r, &mut c.filter_pattern, false);
+                let r = ui.add(egui::TextEdit::singleline(&mut c.folder_portal_path).desired_width(240.0).hint_text("Folder portal path"));
+                changed |= r.changed();
+                changed |= crate::app::textedit::context_menu(ui, &r, &mut c.folder_portal_path, false);
+                let r = ui.add(egui::TextEdit::singleline(&mut c.title_font_family).desired_width(240.0).hint_text("Title font family"));
+                changed |= r.changed();
+                changed |= crate::app::textedit::context_menu(ui, &r, &mut c.title_font_family, false);
             }
             ui.separator();
             ui.label("Private Box");
@@ -3272,9 +3467,9 @@ impl PalisadesApp {
                     ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::WHITE);
                     ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
                     ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-                    changed |= ui
-                        .add(egui::TextEdit::singleline(&mut g.title).desired_width(f32::INFINITY))
-                        .changed();
+                    let r = ui.add(egui::TextEdit::singleline(&mut g.title).desired_width(f32::INFINITY));
+                    changed |= r.changed();
+                    changed |= crate::app::textedit::context_menu(ui, &r, &mut g.title, false);
                 });
                 ui.add_space(8.0);
                 let mut hide = g.custom.get("hide_header").and_then(|v| v.as_bool()).unwrap_or(false);

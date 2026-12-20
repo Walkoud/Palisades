@@ -173,6 +173,8 @@ pub fn import_file(path: &Path) -> Result<AppConfig, String> {
             kind: "Manual".to_string(),
             theme_name: String::new(),
             global_opacity: 0.0,
+            screen_w: 1920.0,
+            screen_h: 1080.0,
         })
         .collect();
     // Notes legacy -> gadget PostIt unique si présent
