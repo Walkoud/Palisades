@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Dynamic Island : molette réparée (seuil 1 cran) et menu clic droit au-dessus de l'îlot (2026-12-20)
+- **Molette** : un cran de molette vaut exactement 1.0 (egui) ou 120/120 = 1.0 (hook global), or le test était `> 1.0` / `< -1.0` : un cran n'était jamais pris en compte. Seuil passé à `> 0.01` / `< -0.01`, throttle réduit à 120 ms, repaint immédiat au changement de widget.
+- **Clic droit sur la Dynamic Island** : le menu est maintenant dessiné dans une fenêtre popup always-on-top dédiée (« Palisades Island Menu ») au lieu de l'overlay bureau ; il n'est plus caché derrière l'îlot. Un clic dans la zone transparente du popup ou à côté le ferme, les sous-menus (Portal settings, etc.) restent utilisables.
+- Tests : 88 verts.
+
 ### Dynamic Island : tout le verre/acrylique retiré, Bottom* entièrement inversé, molette réveillée (2026-12-20)
 - **Suppression complète** des options et du code Liquid Glass / Acrylic / blur / thèmes verre : plus de combos Material (îlot, Global Theme, conteneurs, Android Folder), plus de thèmes Liquid Glass/Acrylic/Aurora/Neon/Frosted, plus de capture d'écran ni de flou OS, conteneurs/gadgets/dashboard/menus/barres retrouvent leur rendu d'origine. L'îlot suit uniquement son thème (AMOLED = noir opaque).
 - **Bottom Center / Bottom Left / Bottom Right** : tout est inversé comme le .NET quand l'îlot s'ouvre vers le haut : poignée de resize en haut, contenu du widget, contrôles média, en-tête du widget puis sélecteur de widgets en bas, juste au-dessus de la pastille.

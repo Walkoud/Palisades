@@ -274,3 +274,11 @@ Décision : supprimer tout le code et les options Liquid Glass / Acrylic / blur 
 Raison : l'utilisateur ne veut plus du verre/acrylique, veut l'îlot Bottom entièrement en bas (y compris l'en-tête widget) et la molette fonctionnelle.
 
 Conséquence : 88 tests verts, config existante toujours lisible (champs supprimés ignorés par serde).
+
+## ADR-041 - Dynamic Island : seuil molette 1 cran et menu contextuel en popup always-on-top (2026-12-20, accepté)
+
+Décision : le changement de widget au scroll accepte un cran (delta 1.0 egui ou 120/120 du hook global) avec seuil > 0.01 / < -0.01 et throttle 120 ms. Le menu clic droit de l'îlot n'est plus dessiné dans l'overlay bureau : update_impl ouvre un viewport immédiat dédié "Palisades Island Menu" (transparent, sans décoration, always-on-top) positionné au curseur, dimensionné via menu::popup_size (menu + sous-menu), et y appelle menu::show ; les clics hors du panneau ferment le menu. menu::Entry/MenuItem dérivent Clone.
+
+Raison : un cran de molette valait exactement 1.0 donc n'était jamais > 1.0 (molette inerte) ; et l'overlay étant en couche bureau, le menu passait derrière la fenêtre îlot always-on-top.
+
+Conséquence : 88 tests verts, aucune dépendance nouvelle.

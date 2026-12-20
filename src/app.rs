@@ -86,6 +86,8 @@ fn dashboard_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_dashboard"))}
 fn island_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_island"))}
+fn island_menu_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_island_menu"))}
 fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))}
 /// Durée du fondu des transitions hover (opacité, bordure, boutons du header).
@@ -3467,6 +3469,31 @@ impl PalisadesApp {
         v.push(menu::Entry::item("island_edit", "Edit Properties..."));
         v
     }
+    /// Entrées du menu contextuel de l'Island (pilule repliée ou widget déployé).
+    fn island_menu_entries(&self, expanded: bool, key: &str) -> Vec<menu::Entry> {
+        if expanded {
+            self.island_widget_menu_entries(key)
+        } else if self.config.settings.island_pin_taskbar {
+            vec![menu::Entry::item("island_unpin", "Unpin Dynamic Island")]
+        } else {
+            let s = &self.config.settings;
+            vec![
+                menu::Entry::item("island_props", "Edit Properties..."),
+                menu::Entry::sep(),
+                menu::Entry::check(
+                    "island_pin",
+                    "Pin in front of the taskbar",
+                    s.island_pin_taskbar,
+                ),
+                menu::Entry::check("island_up", "Expand upwards", s.island_expand_up),
+                menu::Entry::check(
+                    "island_hover",
+                    "Expand on mouse hover",
+                    s.island_expand_on_hover,
+                ),
+            ]
+        }
+    }
     fn apply_island_menu(&mut self, id: &str, key: &str) {
         if id.starts_with("portal_") {
             if let Some(cid) = key.strip_prefix("ContainerPortal:") {
@@ -5119,6 +5146,79 @@ impl PalisadesApp {
             // réapplique le découpage 1 px (ligne blanche DWM) dès que la
             // taille réelle a changé.
             dwm::cut_top_line("Palisades Island");
+        }
+        // Menu contextuel de l'Island : dessiné dans une fenêtre popup always-on-top
+        // dédiée (sinon il passe derrière la fenêtre îlot always-on-top).
+        if let Some((mpos, expanded, key)) = self.island_menu.clone() {
+            if self.menu_fade_start.is_none() {
+                let entries = self.island_menu_entries(expanded, &key);
+                let (pw, ph) = menu::popup_size(ctx, &entries, 230.0);
+                let ppp = ctx.pixels_per_point().max(0.01);
+                let (sw_px, sh_px) = dwm::screen_size();
+                let sw_pt = sw_px as f32 / ppp;
+                let sh_pt = sh_px as f32 / ppp;
+                let px = (mpos.x - 8.0).clamp(0.0, (sw_pt - pw).max(0.0));
+                let py = (mpos.y - 8.0).clamp(0.0, (sh_pt - ph).max(0.0));
+                let entries_ref = &entries;
+                let clicked_cell = std::cell::RefCell::new(None::<String>);
+                let rect_cell = std::cell::RefCell::new(Rect::NOTHING);
+                ctx.show_viewport_immediate(
+                    island_menu_id(),
+                    with_logo_icon(egui::ViewportBuilder::default())
+                        .with_title("Palisades Island Menu")
+                        .with_decorations(false)
+                        .with_transparent(true)
+                        .with_taskbar(false)
+                        .with_always_on_top()
+                        .with_inner_size([pw, ph])
+                        .with_position([px, py]),
+                    |ctx2, _class| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                            .show(ctx2, |_ui| {});
+                        let (r, c) = menu::show(
+                            ctx2,
+                            Id::new("island_menu"),
+                            Pos2::new(8.0, 8.0),
+                            entries_ref,
+                            230.0,
+                        );
+                        *rect_cell.borrow_mut() = r.translate(Vec2::new(px, py));
+                        let mut out = c;
+                        // Clic dans la zone transparente du popup (hors menu) : fermer.
+                        if out.is_none() {
+                            let click = ctx2.input(|i| {
+                                if i.pointer.any_click() {
+                                    i.pointer.interact_pos()
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(p) = click {
+                                if !r.contains(p) {
+                                    out = Some("__close".to_string());
+                                }
+                            }
+                        }
+                        *clicked_cell.borrow_mut() = out;
+                    },
+                );
+                let r = *rect_cell.borrow();
+                if r != Rect::NOTHING {
+                    self.menu_rect = Some(r);
+                }
+                let clicked = clicked_cell.borrow_mut().take();
+                if let Some(id) = clicked {
+                    if id == "__close" {
+                        self.island_menu = None;
+                        self.menu_outside_since = None;
+                    } else {
+                        self.apply_island_menu(&id, &key);
+                        self.island_menu = None;
+                        self.menu_outside_since = None;
+                    }
+                }
+            }
         }
         prof_island_ms = prof_t_island.elapsed().as_secs_f64() * 1000.0;
         let prof_t_bar = Instant::now();
@@ -7898,38 +7998,6 @@ impl PalisadesApp {
             if let Some(id) = clicked {
                 self.apply_np_global_menu(&id);
                 self.np_bar_menu = None;
-                self.menu_outside_since = None;
-            }
-        }
-        // Menu contextuel de l'Island (pilule ou widget déployé).
-        if let Some((mpos, expanded, key)) = self.island_menu.clone() {
-            let entries = if expanded {
-                self.island_widget_menu_entries(&key)
-            } else if self.config.settings.island_pin_taskbar {
-                vec![menu::Entry::item("island_unpin", "Unpin Dynamic Island")]
-            } else {
-                let s = &self.config.settings;
-                vec![
-                    menu::Entry::item("island_props", "Edit Properties..."),
-                    menu::Entry::sep(),
-                    menu::Entry::check(
-                        "island_pin",
-                        "Pin in front of the taskbar",
-                        s.island_pin_taskbar,
-                    ),
-                    menu::Entry::check("island_up", "Expand upwards", s.island_expand_up),
-                    menu::Entry::check(
-                        "island_hover",
-                        "Expand on mouse hover",
-                        s.island_expand_on_hover,
-                    ),
-                ]
-            };
-            let (rect, clicked) = menu::show(ctx, Id::new("island_menu"), mpos, &entries, 230.0);
-            self.menu_rect = Some(rect);
-            if let Some(id) = clicked {
-                self.apply_island_menu(&id, &key);
-                self.island_menu = None;
                 self.menu_outside_since = None;
             }
         }

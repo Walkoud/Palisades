@@ -6529,17 +6529,19 @@ impl PalisadesApp {
                 scroll = gd as f32 / 120.0;
             }
         }
-        if self.island_last_switch.elapsed() >= Duration::from_millis(250) && n_widgets > 0 {
-            if scroll > 1.0 {
+        if self.island_last_switch.elapsed() >= Duration::from_millis(120) && n_widgets > 0 {
+            if scroll > 0.01 {
                 self.island.prev(n_widgets);
                 self.island_last_switch = Instant::now();
                 self.config.settings.island_selected_index = self.island.current(n_widgets);
                 self.mark_dirty();
-            } else if scroll < -1.0 {
+                ui.ctx().request_repaint();
+            } else if scroll < -0.01 {
                 self.island.next(n_widgets);
                 self.island_last_switch = Instant::now();
                 self.config.settings.island_selected_index = self.island.current(n_widgets);
                 self.mark_dirty();
+                ui.ctx().request_repaint();
             }
         }
         // Clic droit sur l'Island (pilule ou widget déployé) : menu affiché dans l'overlay.

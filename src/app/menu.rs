@@ -21,6 +21,7 @@ const HINT_COLOR: Color32 = Color32::from_rgb(0xA6, 0xB4, 0xC6);
 const KEYCAP_BG: Color32 = Color32::from_rgb(0x21, 0x2A, 0x38);
 const KEYCAP_BORDER: Color32 = Color32::from_rgb(0x30, 0x3E, 0x52);
 
+#[derive(Clone)]
 pub struct MenuItem {
     pub id: String,
     pub label: String,
@@ -31,9 +32,18 @@ pub struct MenuItem {
     pub children: Vec<Entry>,
 }
 
+#[derive(Clone)]
 pub enum Entry {
     Separator,
     Item(MenuItem),
+}
+
+/// Taille extérieure nécessaire pour afficher le menu et un éventuel sous-menu
+/// (utilisée par la fenêtre popup de l'Island, toujours au-dessus d'elle).
+pub fn popup_size(ctx: &egui::Context, entries: &[Entry], min_content_w: f32) -> (f32, f32) {
+    let (aw, h) = measure(ctx, entries);
+    let content_w = aw.max(min_content_w);
+    (content_w + 12.0 + 230.0, h + 12.0 + 24.0)
 }
 
 impl Entry {
