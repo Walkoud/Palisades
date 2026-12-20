@@ -98,46 +98,11 @@ pub struct Settings {
     pub island_selected_index: usize,
     #[serde(default)]
     pub island_portals: HashMap<String, ContainerPortalSettings>,
-    // ---- Dynamic Island : matériaux verre / animations ressort (inspiré Wacisland) ----
-    #[serde(default = "d_island_material")]
-    pub island_material: String,
-    #[serde(default = "d_island_glass_bg")]
-    pub island_glass_bg_opacity: f32,
-    #[serde(default = "d_island_glass_spec")]
-    pub island_glass_specular: f32,
-    #[serde(default = "d_island_glass_refr")]
-    pub island_glass_refraction: f32,
-    #[serde(default = "d_island_glass_mag")]
-    pub island_glass_magnify: f32,
-    #[serde(default = "d_island_blur")]
-    pub island_blur_strength: f32,
+    // ---- Dynamic Island : animation ressort ----
     #[serde(default = "d_island_spring_k")]
     pub island_spring_stiffness: f32,
     #[serde(default = "d_island_spring_b")]
     pub island_spring_bounce: u32,
-    /// Migration unique : la build précédente avait enregistré Liquid Glass par
-    /// défaut pour l'îlot ; on remet Solid une fois pour retrouver le thème
-    /// AMOLED opaque d'origine. Ensuite le choix de l'utilisateur est respecté.
-    #[serde(default)]
-    pub island_glass_migrated: bool,
-    // ---- Matériau / verre global (conteneurs, gadgets, dashboard, menus, barres) ----
-    #[serde(default = "d_ui_material")]
-    pub ui_material: String,
-    #[serde(default = "d_island_glass_bg")]
-    pub ui_glass_bg_opacity: f32,
-    #[serde(default = "d_island_glass_spec")]
-    pub ui_glass_specular: f32,
-    #[serde(default = "d_island_glass_refr")]
-    pub ui_glass_refraction: f32,
-    #[serde(default = "d_island_glass_mag")]
-    pub ui_glass_magnify: f32,
-    #[serde(default = "d_island_blur")]
-    pub ui_blur_strength: f32,
-    /// Migration unique : la première build verre avait enregistré ui_material
-    /// = Liquid Glass par défaut. On remet Solid une seule fois pour retrouver
-    /// l'apparence d'origine ; ensuite le choix de l'utilisateur est respecté.
-    #[serde(default)]
-    pub ui_glass_migrated: bool,
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
@@ -208,13 +173,7 @@ fn d_island_max_width() -> f32 { 460.0 }
 fn d_island_fade_ms() -> u64 { 240 }
 fn d_island_custom_left() -> f32 { 300.0 }
 fn d_island_custom_top() -> f32 { 8.0 }
-fn d_ui_material() -> String { "Solid".to_string() }
-fn d_island_material() -> String { "Solid".to_string() }
-fn d_island_glass_bg() -> f32 { 0.15 }
-fn d_island_glass_spec() -> f32 { 0.70 }
-fn d_island_glass_refr() -> f32 { 0.80 }
-fn d_island_glass_mag() -> f32 { 1.12 }
-fn d_island_blur() -> f32 { 4.0 }
+
 fn d_island_spring_k() -> f32 { 290.0 }
 fn d_island_spring_b() -> u32 { 34 }
 
@@ -317,22 +276,8 @@ impl Default for Settings {
             island_bar_top: None,
             island_selected_index: 0,
             island_portals: HashMap::new(),
-            island_material: d_island_material(),
-            island_glass_bg_opacity: d_island_glass_bg(),
-            island_glass_specular: d_island_glass_spec(),
-            island_glass_refraction: d_island_glass_refr(),
-            island_glass_magnify: d_island_glass_mag(),
-            island_blur_strength: d_island_blur(),
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
-            island_glass_migrated: false,
-            ui_material: d_ui_material(),
-            ui_glass_bg_opacity: d_island_glass_bg(),
-            ui_glass_specular: d_island_glass_spec(),
-            ui_glass_refraction: d_island_glass_refr(),
-            ui_glass_magnify: d_island_glass_mag(),
-            ui_blur_strength: d_island_blur(),
-            ui_glass_migrated: false,
             nowplaying_layout: d_np_layout(),
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),

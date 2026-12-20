@@ -42,8 +42,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Settings", "Two-line title", "android title lines"),
     (DashPage::Containers, "Android Folder Settings", "Show name under the tile", "android label"),
     (DashPage::Containers, "Android Folder Settings", "Gap below the tile", "android label gap"),
-    (DashPage::Containers, "Android Folder Appearance", "Theme", "android theme glass acrylic liquid glass preset"),
-    (DashPage::Containers, "Android Folder Appearance", "Material", "android material glass acrylic blur liquid glass"),
+    (DashPage::Containers, "Android Folder Appearance", "Theme", "android theme preset colors"),
     (DashPage::Containers, "Android Folder Appearance", "Panel background color", "android color"),
     (DashPage::Containers, "Android Folder Appearance", "Gradient background", "android gradient"),
     (DashPage::Containers, "Android Folder Appearance", "Gradient angle", "android gradient"),
@@ -80,8 +79,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Containers", "Import matching", "autosort import"),
     (DashPage::Containers, "Containers", "Sort all", "autosort sort"),
     (DashPage::Containers, "Colors", "Header Background", "header color"),
-    (DashPage::Containers, "Colors", "Theme", "container theme glass acrylic liquid glass preset"),
-    (DashPage::Containers, "Colors", "Material", "container material glass acrylic blur liquid glass"),
+    (DashPage::Containers, "Colors", "Theme", "container theme preset colors"),
     (DashPage::Containers, "Colors", "Body Background", "body color"),
     (DashPage::Containers, "Colors", "Title Color", "color"),
     (DashPage::Containers, "Colors", "Labels Color", "labels color"),
@@ -146,12 +144,6 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Defaults, "Default Colors", "Body gradient", "gradient"),
     // --- Desk Settings ---
     (DashPage::DeskSettings, "Global Theme", "Global opacity", "transparency theme"),
-    (DashPage::DeskSettings, "Global Theme", "Material (containers, gadgets, dashboard, menus)", "material glass acrylic blur liquid glass everywhere containers gadgets dashboard menus"),
-    (DashPage::DeskSettings, "Global Theme", "Glass tint", "liquid glass opacity background"),
-    (DashPage::DeskSettings, "Global Theme", "Specular", "liquid glass highlight shine"),
-    (DashPage::DeskSettings, "Global Theme", "Refraction", "liquid glass bevel"),
-    (DashPage::DeskSettings, "Global Theme", "Magnify", "liquid glass zoom"),
-    (DashPage::DeskSettings, "Global Theme", "Blur strength", "acrylic blur frosted"),
     (DashPage::DeskSettings, "Widgets", "Show Dynamic Island on desktop", "island"),
     (DashPage::DeskSettings, "Widgets", "Pin Now Playing bar to taskbar", "now playing bar taskbar"),
     (DashPage::DeskSettings, "Now Playing", "Now Playing", "media bar cover seek controls"),
@@ -211,12 +203,6 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Island, "Dynamic Island", "Max width", "island max width size"),
     (DashPage::Island, "Dynamic Island", "Roundness", "island corner radius rounding"),
     (DashPage::Island, "Dynamic Island", "Opacity", "island transparency"),
-    (DashPage::Island, "Dynamic Island", "Material", "island material glass acrylic blur liquid"),
-    (DashPage::Island, "Dynamic Island", "Glass tint", "island liquid glass opacity background"),
-    (DashPage::Island, "Dynamic Island", "Specular", "island liquid glass highlight shine"),
-    (DashPage::Island, "Dynamic Island", "Refraction", "island liquid glass bevel"),
-    (DashPage::Island, "Dynamic Island", "Magnify", "island liquid glass zoom"),
-    (DashPage::Island, "Dynamic Island", "Blur strength", "island acrylic blur frosted"),
     (DashPage::Island, "Dynamic Island", "Spring stiffness", "island animation spring stiffness"),
     (DashPage::Island, "Dynamic Island", "Spring bounce", "island animation spring bounce"),
     (DashPage::Island, "Animations", "Hover open", "island animation ms"),
@@ -786,20 +772,9 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     // et passer sous le panneau latéral quand un enfant est trop large).
     let outer_w = ui.available_width();
     let inner_w = (outer_w - 40.0).max(120.0);
-    let mat = crate::core::glass::active_material();
-    let card_fill = match mat {
-        crate::core::glass::MAT_SOLID => GUI_CARD,
-        crate::core::glass::MAT_ACRYLIC => Color32::from_rgba_unmultiplied(0x1A, 0x22, 0x2D, 224),
-        _ => Color32::from_rgba_unmultiplied(0x1A, 0x22, 0x2D, 196),
-    };
-    let card_stroke = if mat == crate::core::glass::MAT_SOLID {
-        Stroke::new(1.0, GUI_BORDER)
-    } else {
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x9A, 0xC8, 0xE8, 70))
-    };
     let resp = Frame::new()
-        .fill(card_fill)
-        .stroke(card_stroke)
+        .fill(GUI_CARD)
+        .stroke(Stroke::new(1.0, GUI_BORDER))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
@@ -1099,15 +1074,7 @@ impl PalisadesApp {
     }
 
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
-        crate::core::glass::set_active(
-            &self.config.settings.ui_material,
-            crate::core::glass::GlassParams {
-                bg_opacity: self.config.settings.ui_glass_bg_opacity,
-                specular: self.config.settings.ui_glass_specular,
-                refraction: self.config.settings.ui_glass_refraction,
-                magnify: self.config.settings.ui_glass_magnify,
-            },
-        );
+
         if ui.ctx().input(|i| i.viewport().close_requested()) {
             self.dashboard_open = false;
         }
@@ -1126,12 +1093,7 @@ impl PalisadesApp {
         // Fond opaque : la fenêtre est déclarée transparente au niveau OS (pour
         // ne plus afficher de chrome Windows), donc on peint nous-mêmes le fond
         // et la bordure 1 px du XAML Arctic Shelter.
-        let dash_bg = match crate::core::glass::active_material() {
-            crate::core::glass::MAT_SOLID => GUI_BG,
-            crate::core::glass::MAT_ACRYLIC => Color32::from_rgba_unmultiplied(0x11, 0x16, 0x1B, 225),
-            _ => Color32::from_rgba_unmultiplied(0x11, 0x16, 0x1B, 200),
-        };
-        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), dash_bg);
+        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), GUI_BG);
         self.dashboard_titlebar(ui);
 
         let remove_c = std::cell::Cell::new(None::<usize>);
@@ -2693,36 +2655,6 @@ impl PalisadesApp {
                                 }
                             }
                         });
-                    ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Material");
-                        let cur_m = if c.material.is_empty() {
-                            "Inherit global".to_string()
-                        } else {
-                            c.material.clone()
-                        };
-                        egui::ComboBox::from_id_salt("android_material_combo")
-                            .width(160.0)
-                            .selected_text(cur_m)
-                            .show_ui(ui, |ui| {
-                                for (val, label) in [
-                                    ("", "Inherit global"),
-                                    ("Solid", "Solid"),
-                                    ("Acrylic", "Acrylic"),
-                                    ("Liquid Glass", "Liquid Glass"),
-                                ] {
-                                    if ui.selectable_label(c.material == val, label).clicked() {
-                                        c.material = val.to_string();
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
-                    ui.label(
-                        egui::RichText::new("The tile and open panel follow this material (glass reflection, refraction, dispersion, hover shine). Backdrop Blur uses the same glass look.")
-                            .size(10.0)
-                            .color(Color32::from_rgb(0x52, 0x64, 0x75)),
-                    );
-                    ui.add_space(4.0);
                     field_label(ui, "Panel background color");
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
                     changed |= hex_field(ui, "Custom", &mut c.android_panel_background_color);
@@ -2955,30 +2887,6 @@ impl PalisadesApp {
                             }
                         }
                     });
-                ui.horizontal_wrapped(|ui| {
-                    field_label(ui, "Material");
-                    let cur_m = if c.material.is_empty() {
-                        "Inherit global".to_string()
-                    } else {
-                        c.material.clone()
-                    };
-                    egui::ComboBox::from_id_salt("cont_material_combo")
-                        .width(160.0)
-                        .selected_text(cur_m)
-                        .show_ui(ui, |ui| {
-                            for (val, label) in [
-                                ("", "Inherit global"),
-                                ("Solid", "Solid"),
-                                ("Acrylic", "Acrylic"),
-                                ("Liquid Glass", "Liquid Glass"),
-                            ] {
-                                if ui.selectable_label(c.material == val, label).clicked() {
-                                    c.material = val.to_string();
-                                    changed = true;
-                                }
-                            }
-                        });
-                });
                 field_label(ui, "Header Background");
                 changed |= color_swatches(ui, &mut c.header_color);
                 hex_field(ui, "Custom", &mut c.header_color);
@@ -3270,37 +3178,6 @@ impl PalisadesApp {
                 self.theme_combo(ui);
             });
             changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Material (containers, gadgets, dashboard, menus)").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                let cur_m = self.config.settings.ui_material.clone();
-                egui::ComboBox::from_id_salt("ui_material_combo")
-                    .width(180.0)
-                    .selected_text(cur_m)
-                    .show_ui(ui, |ui| {
-                        for m in ["Solid", "Acrylic", "Liquid Glass"] {
-                            changed |= ui
-                                .selectable_value(&mut self.config.settings.ui_material, m.to_string(), m)
-                                .changed();
-                        }
-                    });
-            });
-            match self.config.settings.ui_material.as_str() {
-                "Liquid Glass" => {
-                    let mut bg_op = self.config.settings.ui_glass_bg_opacity * 100.0;
-                    if arctic_slider(ui, &mut bg_op, 0.0, 80.0, "Glass tint") {
-                        self.config.settings.ui_glass_bg_opacity = bg_op / 100.0;
-                        changed = true;
-                    }
-                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_specular, 0.05, 1.0, "Specular");
-                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_refraction, 0.05, 1.0, "Refraction");
-                    changed |= arctic_slider(ui, &mut self.config.settings.ui_glass_magnify, 1.0, 1.5, "Magnify");
-                }
-                "Acrylic" => {
-                    changed |= arctic_slider(ui, &mut self.config.settings.ui_blur_strength, 4.0, 36.0, "Blur strength");
-                }
-                _ => {}
-            }
         });
         arctic_card_if(ui, "Widgets", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
@@ -4415,61 +4292,6 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut self.config.settings.island_max_width, 220.0, 1600.0, "Max width");
             changed |= arctic_slider(ui, &mut self.config.settings.island_corner_radius, 8.0, 32.0, "Roundness");
             changed |= arctic_slider(ui, &mut self.config.settings.island_opacity, 20.0, 100.0, "Opacity");
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Material").size(12.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
-                let cur_m = self.config.settings.island_material.clone();
-                egui::ComboBox::from_id_salt("island_material_combo")
-                    .width(180.0)
-                    .selected_text(cur_m)
-                    .show_ui(ui, |ui| {
-                        for m in ["Solid", "Acrylic", "Liquid Glass"] {
-                            changed |= ui
-                                .selectable_value(&mut self.config.settings.island_material, m.to_string(), m)
-                                .changed();
-                        }
-                    });
-            });
-            match self.config.settings.island_material.as_str() {
-                "Liquid Glass" => {
-                    let mut bg_op = self.config.settings.island_glass_bg_opacity * 100.0;
-                    if arctic_slider(ui, &mut bg_op, 0.0, 80.0, "Glass tint") {
-                        self.config.settings.island_glass_bg_opacity = bg_op / 100.0;
-                        changed = true;
-                    }
-                    changed |= arctic_slider(
-                        ui,
-                        &mut self.config.settings.island_glass_specular,
-                        0.05,
-                        1.0,
-                        "Specular",
-                    );
-                    changed |= arctic_slider(
-                        ui,
-                        &mut self.config.settings.island_glass_refraction,
-                        0.05,
-                        1.0,
-                        "Refraction",
-                    );
-                    changed |= arctic_slider(
-                        ui,
-                        &mut self.config.settings.island_glass_magnify,
-                        1.0,
-                        1.5,
-                        "Magnify",
-                    );
-                }
-                "Acrylic" => {
-                    changed |= arctic_slider(
-                        ui,
-                        &mut self.config.settings.island_blur_strength,
-                        4.0,
-                        36.0,
-                        "Blur strength",
-                    );
-                }
-                _ => {}
-            }
             changed |= arctic_slider(
                 ui,
                 &mut self.config.settings.island_spring_stiffness,
@@ -5924,124 +5746,6 @@ impl PalisadesApp {
         v
     }
 
-    /// Met à jour la texture verre de l'îlot à partir d'une capture du bureau
-    /// derrière la fenêtre (port CPU du shader Wacisland). Sans effet en test
-    /// headless ou si la capture échoue (le rendu peint sert de repli).
-    #[allow(clippy::too_many_arguments)]
-    fn update_island_glass_texture(
-        &mut self,
-        ctx: &egui::Context,
-        root_w_pts: f32,
-        root_h_pts: f32,
-        radius_pts: f32,
-        material: &str,
-        animating: bool,
-    ) {
-        if !self.runtime_mode || (material != "Liquid Glass" && material != "Acrylic") {
-            return;
-        }
-        let now = Instant::now();
-        let interval_ms = if animating { 16 } else if material == "Liquid Glass" { 90 } else { 140 };
-        if self.island_glass_tex.is_some()
-            && now.duration_since(self.island_glass_at).as_millis() < interval_ms
-        {
-            return;
-        }
-        let ppp = ctx.pixels_per_point().max(0.01);
-        let Some((wx, wy, ww, wh)) = crate::platform::backdrop::window_rect("Palisades Island") else {
-            return;
-        };
-        if ww <= 0 || wh <= 0 {
-            return;
-        }
-        let cw = ww as usize;
-        let ch = wh as usize;
-        let radius_px = radius_pts * ppp;
-        let refr = self.config.settings.island_glass_refraction.clamp(0.05, 1.0);
-        let spec = self.config.settings.island_glass_specular.clamp(0.05, 1.0);
-        let mag = self.config.settings.island_glass_magnify.clamp(1.0, 1.5);
-        let bgop = self.config.settings.island_glass_bg_opacity.clamp(0.0, 0.8);
-        let blur = self.config.settings.island_blur_strength.clamp(4.0, 36.0);
-        let opacity = self.config.settings.island_opacity.clamp(20.0, 100.0) / 100.0;
-        let th_bg = theme::island_by_name(&self.config.settings.island_theme).bg;
-        let key = (
-            cw as u32,
-            ch as u32,
-            (radius_px * 10.0) as u32,
-            (refr * 100.0) as u32,
-            (spec * 100.0) as u32,
-            (mag * 100.0) as u32,
-            (bgop * 100.0) as u32,
-        );
-        let _ = (root_w_pts, root_h_pts);
-        let (sw_px, sh_px) = crate::platform::dwm::screen_size();
-        let depth = (26.0 * ppp).min(ww as f32 * 0.5).min(wh as f32 * 0.5).max(1.0);
-        let reach = if material == "Liquid Glass" {
-            (depth * (refr * 1.45) * 1.5).ceil() as i32 + 14
-        } else {
-            10
-        };
-        let cap_x0 = (wx - reach).max(0);
-        let cap_y0 = (wy - reach).max(0);
-        let cap_x1 = (wx + ww + reach).min(sw_px);
-        let cap_y1 = (wy + wh + reach).min(sh_px);
-        let Some(cap) = crate::platform::backdrop::capture_rect(
-            cap_x0,
-            cap_y0,
-            cap_x1 - cap_x0,
-            cap_y1 - cap_y0,
-        ) else {
-            return;
-        };
-        let rgba = if material == "Liquid Glass" {
-            let base = theme::parse_color(th_bg, 1.0);
-            let lum = 0.3 * base.r() as f32 + 0.59 * base.g() as f32 + 0.11 * base.b() as f32;
-            let params = crate::core::liquid::LiquidParams {
-                canvas_w: cw as f32,
-                canvas_h: ch as f32,
-                corner_r: radius_px.min(cw as f32 * 0.5).min(ch as f32 * 0.5),
-                depth,
-                pt: ppp,
-                refraction: refr * 1.45,
-                dispersion: refr * 0.28,
-                bg_overlay_alpha: bgop,
-                specular: spec,
-                magnify: mag,
-                is_dark: lum < 128.0,
-                win_x: wx,
-                win_y: wy,
-                cap_x: cap.x,
-                cap_y: cap.y,
-                cap_w: cap.w,
-                cap_h: cap.h,
-            };
-            crate::core::liquid::render_liquid_glass(&cap.bgra, &params)
-        } else {
-            let base = theme::parse_color(th_bg, 1.0);
-            let tint_a = 0.35 + ((opacity - 0.2) / 0.8).clamp(0.0, 1.0) * 0.55;
-            crate::core::liquid::render_acrylic(
-                &cap.bgra,
-                cap.w as usize,
-                cap.h as usize,
-                cw,
-                ch,
-                radius_px,
-                wx,
-                wy,
-                cap.x,
-                cap.y,
-                [base.r(), base.g(), base.b()],
-                tint_a,
-                blur * ppp * 0.35,
-            )
-        };
-        let img = egui::ColorImage::from_rgba_unmultiplied([cw, ch], &rgba);
-        let tex = ctx.load_texture("island_liquid_glass", img, egui::TextureOptions::LINEAR);
-        self.island_glass_tex = Some(tex);
-        self.island_glass_key = key;
-        self.island_glass_at = now;
-    }
-
     pub(super) fn draw_island(&mut self, ui: &mut Ui) {
         let th = theme::island_by_name(&self.config.settings.island_theme);
         let island_opacity = self.config.settings.island_opacity.clamp(20.0, 100.0) / 100.0;
@@ -6055,19 +5759,6 @@ impl PalisadesApp {
         let expand_up = self.config.settings.island_pin_taskbar
             || self.config.settings.island_expand_up;
         let layout_up = expand_up || self.config.settings.island_placement.starts_with("Bottom");
-        // Verre liquide / acrylique fidèle Wacisland : capture du bureau derrière
-        // la fenêtre + port CPU du shader (SDF, biseau, réfraction, dispersion,
-        // spéculaire, rim). Repli sur le rendu peint si capture indisponible.
-        let mat_name = self.config.settings.island_material.clone();
-        let vp = ui.ctx().content_rect();
-        self.update_island_glass_texture(
-            ui.ctx(),
-            vp.width().max(1.0),
-            vp.height().max(1.0),
-            self.config.settings.island_corner_radius.clamp(8.0, 32.0),
-            &mat_name,
-            self.island.is_animating() || self.island.fade_animating(),
-        );
         let fade_ms = self.config.settings.island_fade_ms.max(1) as f32;
         self.island
             .update_fade(self.island.expanded, Instant::now(), fade_ms);
@@ -6126,136 +5817,13 @@ impl PalisadesApp {
                 // hauteur calculée étendu) : la racine occupe tout le viewport.
                 let root = full;
                 let mut p = ui.painter_at(root);
-                let material = self.config.settings.island_material.as_str();
-                let hovered = ui.rect_contains_pointer(root);
-                let hover_t = ui
-                    .ctx()
-                    .animate_bool_with_time(egui::Id::new("island_hover_glow"), hovered, 0.18);
-                let spec = self.config.settings.island_glass_specular.clamp(0.05, 1.0);
-                let refr = self.config.settings.island_glass_refraction.clamp(0.05, 1.0);
-                let mag = self.config.settings.island_glass_magnify.clamp(1.0, 1.5);
-                let glass_tex = self.island_glass_tex.clone();
-                if (material == "Liquid Glass" || material == "Acrylic") && glass_tex.is_some() {
-                    // Rendu shader Wacisland (texture déjà arrondie/alpha).
-                    p.image(
-                        glass_tex.unwrap().id(),
-                        root,
-                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                    if material == "Acrylic" {
-                        p.rect_stroke(
-                            root,
-                            CornerRadius::same(radius_root),
-                            Stroke::new(1.0, border),
-                            egui::StrokeKind::Inside,
-                        );
-                        p.rect_stroke(
-                            root.shrink(1.0),
-                            CornerRadius::same(radius_root.saturating_sub(1)),
-                            Stroke::new(1.0, Color32::from_white_alpha(28)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                } else if material == "Liquid Glass" {
-                    // Repli peint (tests headless / capture indisponible).
-                    // Fond de verre : faible opacité pour laisser voir le flou OS.
-                    let gbg = (self.config.settings.island_glass_bg_opacity.clamp(0.0, 0.8)
-                        * island_opacity)
-                        .clamp(0.0, 1.0);
-                    let glass_bg = theme::parse_color(th.bg, gbg);
-                    p.rect_filled(root, CornerRadius::same(radius_root), glass_bg);
-                    // Reflet vertical : bande haute claire (lumière venant du haut).
-                    let top_h = (root.height() * (0.42 + 0.06 * (mag - 1.0) / 0.5)).max(8.0);
-                    let top_band = Rect::from_min_size(root.min, Vec2::new(root.width(), top_h));
-                    let sheen_a = ((22.0 + 42.0 * spec) * (1.0 + 0.45 * hover_t) * island_opacity)
-                        .clamp(0.0, 140.0) as u8;
-                    p.rect_filled(
-                        top_band,
-                        CornerRadius { nw: radius_root, ne: radius_root, sw: 0, se: 0 },
-                        Color32::from_white_alpha(sheen_a),
-                    );
-                    // Ombre interne basse : donne l'épaisseur du verre.
-                    let bot_h = (root.height() * 0.35).max(6.0);
-                    let bot_band = Rect::from_min_max(
-                        Pos2::new(root.left(), root.bottom() - bot_h),
-                        root.max,
-                    );
-                    p.rect_filled(
-                        bot_band,
-                        CornerRadius { nw: 0, ne: 0, sw: radius_root, se: radius_root },
-                        Color32::from_black_alpha(((18.0 + 26.0 * refr) * island_opacity) as u8),
-                    );
-                    // Dispersion chromatique aux bords (franges cyan / magenta).
-                    let disp = (10.0 + 26.0 * refr) * island_opacity;
-                    p.rect_stroke(
-                        root.shrink(0.5),
-                        CornerRadius::same(radius_root),
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xF3, 0xFF, disp as u8)),
-                        egui::StrokeKind::Inside,
-                    );
-                    p.rect_stroke(
-                        root.shrink(1.5),
-                        CornerRadius::same(radius_root.saturating_sub(1)),
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x9A, 0xD8, (disp * 0.55) as u8)),
-                        egui::StrokeKind::Inside,
-                    );
-                    // Réfraction : liseré lumineux interne (biseau) plus ou moins épais.
-                    let bevel = (1.0 + refr * 3.0) as f32;
-                    let rim_a = ((60.0 + 120.0 * spec) * (1.0 + 0.35 * hover_t) * island_opacity)
-                        .clamp(0.0, 230.0) as u8;
-                    let mut p_top = p.with_clip_rect(Rect::from_min_max(
-                        root.min,
-                        Pos2::new(root.max.x, root.center().y),
-                    ));
-                    p_top.rect_stroke(
-                        root.shrink(bevel),
-                        CornerRadius::same((radius_root as f32 - bevel).max(1.0) as u8),
-                        Stroke::new(1.2, Color32::from_white_alpha(rim_a)),
-                        egui::StrokeKind::Inside,
-                    );
-                    // Spéculaire ponctuel en haut à gauche (point de lumière).
-                    let glint_c = Pos2::new(root.left() + 22.0, root.top() + 5.0);
-                    let glint_r = (8.0 + 14.0 * spec * (1.0 + 0.4 * hover_t)) * (root.width() / 400.0).clamp(0.6, 1.4);
-                    p.circle_filled(glint_c, glint_r, Color32::from_white_alpha((rim_a / 2).min(110)));
-                    // Contour principal teinté (bord du verre).
-                    p.rect_stroke(
-                        root.shrink(0.25),
-                        CornerRadius::same(radius_root),
-                        Stroke::new(1.0, border),
-                        egui::StrokeKind::Inside,
-                    );
-                } else if material == "Acrylic" {
-                    let alpha = (island_opacity * 0.72).clamp(0.0, 1.0);
-                    let ac_bg = theme::parse_color(th.bg, alpha);
-                    p.rect_filled(root, CornerRadius::same(radius_root), ac_bg);
-                    p.rect_filled(
-                        Rect::from_min_size(root.min, Vec2::new(root.width(), root.height() * 0.45)),
-                        CornerRadius { nw: radius_root, ne: radius_root, sw: 0, se: 0 },
-                        Color32::from_white_alpha((12.0 + 14.0 * hover_t) as u8),
-                    );
-                    p.rect_stroke(
-                        root,
-                        CornerRadius::same(radius_root),
-                        Stroke::new(1.0, border),
-                        egui::StrokeKind::Inside,
-                    );
-                    p.rect_stroke(
-                        root.shrink(1.0),
-                        CornerRadius::same(radius_root.saturating_sub(1)),
-                        Stroke::new(1.0, Color32::from_white_alpha(28)),
-                        egui::StrokeKind::Inside,
-                    );
-                } else {
-                    p.rect_filled(root, CornerRadius::same(radius_root), bg);
-                    p.rect_stroke(
-                        root,
-                        CornerRadius::same(radius_root),
-                        Stroke::new(1.0, border),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                let inner = Rect::from_min_max(
+                p.rect_filled(root, CornerRadius::same(radius_root), bg);
+                p.rect_stroke(
+                    root,
+                    CornerRadius::same(radius_root),
+                    Stroke::new(1.0, border),
+                    egui::StrokeKind::Inside,
+                );                let inner = Rect::from_min_max(
                     Pos2::new(root.left() + 6.0, root.top() + 4.0),
                     Pos2::new(root.right() - 6.0, root.bottom() - 4.0),
                 );
@@ -6513,10 +6081,45 @@ impl PalisadesApp {
                         p2.rect_filled(panel, CornerRadius::same(16), Color32::from_rgba_unmultiplied(255, 255, 255, 0x0D));
                         let pin = panel.shrink(10.0);
 
-                        let mut y = pin.top();
+                        // Ordre .NET : bas = [scroller, header, media, host, grip]
+                        // donc en Expand upwards / Bottom*, on inverse tout :
+                        // grip en haut, host, contrôles, header, sélecteur en bas.
+                        let cards_h = 24.0f32;
+                        let np_ctrl_h = 18.0 + 6.0 + 32.0 + 6.0;
+                        let grip_cy = if layout_up { pin.top() + 4.0 } else { panel.bottom() - 10.0 };
+                        let cards_y = if layout_up { pin.bottom() - cards_h } else { pin.top() };
+                        let header_y = if layout_up {
+                            cards_y - 8.0 - 44.0
+                        } else {
+                            cards_y + cards_h + 8.0
+                        };
+                        let controls_y = if layout_up {
+                            if np_summary {
+                                header_y - 6.0 - np_ctrl_h
+                            } else {
+                                header_y
+                            }
+                        } else {
+                            header_y + 44.0 + 6.0
+                        };
+                        let host_top = if layout_up {
+                            pin.top() + 14.0
+                        } else if np_summary {
+                            controls_y + np_ctrl_h
+                        } else {
+                            header_y + 44.0 + 6.0
+                        };
+                        let host_bottom = if layout_up {
+                            if np_summary {
+                                controls_y - 6.0
+                            } else {
+                                header_y - 6.0
+                            }
+                        } else {
+                            panel.bottom() - 10.0 - (12.0 + 4.0)
+                        };
 
                         // 1) Sélecteur de widgets (cartes horizontales 24 px).
-                        let cards_h = 24.0f32;
                         let mut cx = pin.left();
                         let mut pick_idx: Option<usize> = None;
                         let mut collapse_dbl = false;
@@ -6537,7 +6140,7 @@ impl PalisadesApp {
                             if cx + cw > pin.right() && cx > pin.left() {
                                 break;
                             }
-                            let cr = Rect::from_min_size(Pos2::new(cx + 3.0, y), Vec2::new(cw, cards_h));
+                            let cr = Rect::from_min_size(Pos2::new(cx + 3.0, cards_y), Vec2::new(cw, cards_h));
                             let resp = ui.interact(
                                 cr,
                                 ui.id().with(("island_wcard", i)),
@@ -6590,10 +6193,8 @@ impl PalisadesApp {
                             self.island.expanded = false;
                             self.island.pinned = false;
                         }
-                        y += cards_h + 8.0;
-
                         // 2) En-tête widget courant : pochette 44×44 | titre | nom+date.
-                        let box_r = Rect::from_min_size(Pos2::new(pin.left(), y), Vec2::new(44.0, 44.0));
+                        let box_r = Rect::from_min_size(Pos2::new(pin.left(), header_y), Vec2::new(44.0, 44.0));
                         p.rect_filled(box_r, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
                         p.text(
                             box_r.center(),
@@ -6644,8 +6245,6 @@ impl PalisadesApp {
                                 muted,
                             );
                         }
-                        y += 44.0 + 6.0;
-
                         // 3) Contrôles média (si le widget courant n'est pas Now Playing).
                         if np_summary {
                             let row_h = 18.0f32;
@@ -6662,18 +6261,18 @@ impl PalisadesApp {
                             let s_left = pin.left() + pos_w + 6.0;
                             let s_right = pin.right() - dur_w - 6.0;
                             let slide_r = Rect::from_min_max(
-                                Pos2::new(s_left, y),
-                                Pos2::new(s_right.max(s_left + 20.0), y + row_h),
+                                Pos2::new(s_left, controls_y),
+                                Pos2::new(s_right.max(s_left + 20.0), controls_y + row_h),
                             );
                             p.text(
-                                Pos2::new(pin.left(), y + row_h * 0.5),
+                                Pos2::new(pin.left(), controls_y + row_h * 0.5),
                                 Align2::LEFT_CENTER,
                                 &pos_t,
                                 FontId::proportional(10.0),
                                 muted,
                             );
                             p.text(
-                                Pos2::new(pin.right(), y + row_h * 0.5),
+                                Pos2::new(pin.right(), controls_y + row_h * 0.5),
                                 Align2::RIGHT_CENTER,
                                 &dur_t,
                                 FontId::proportional(10.0),
@@ -6709,15 +6308,15 @@ impl PalisadesApp {
                                         .send(nowplaying::MediaCmd::Seek(nf as f64 * media_dur));
                                 }
                             }
-                            y += row_h + 6.0;
+                            let ctrl_y = controls_y + row_h + 6.0;
 
                             // Précédent / Play / Suivant centrés.
                             let ctrl_h = 32.0f32;
                             let total_w = 34.0 + 8.0 + 40.0 + 8.0 + 34.0;
                             let start_x = pin.center().x - total_w * 0.5;
-                            let prev_r = Rect::from_min_size(Pos2::new(start_x, y), Vec2::new(34.0, ctrl_h));
-                            let play_r = Rect::from_min_size(Pos2::new(start_x + 42.0, y), Vec2::new(40.0, ctrl_h));
-                            let next_r = Rect::from_min_size(Pos2::new(start_x + 90.0, y), Vec2::new(34.0, ctrl_h));
+                            let prev_r = Rect::from_min_size(Pos2::new(start_x, ctrl_y), Vec2::new(34.0, ctrl_h));
+                            let play_r = Rect::from_min_size(Pos2::new(start_x + 42.0, ctrl_y), Vec2::new(40.0, ctrl_h));
+                            let next_r = Rect::from_min_size(Pos2::new(start_x + 90.0, ctrl_y), Vec2::new(34.0, ctrl_h));
                             let r_prev = ui.interact(prev_r, ui.id().with("island_prev"), Sense::click());
                             let r_play = ui.interact(play_r, ui.id().with("island_play"), Sense::click());
                             let r_next = ui.interact(next_r, ui.id().with("island_next"), Sense::click());
@@ -6767,15 +6366,12 @@ impl PalisadesApp {
                             if r_prev.hovered() || r_play.hovered() || r_next.hovered() {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
-                            y += ctrl_h + 6.0;
                         }
 
                         // 4) Hôte du widget courant (MaxHeight = hauteur réglable).
-                        let grip_area = 12.0f32 + 4.0f32;
-                        let host_bottom = (panel.bottom() - 10.0 - grip_area).max(y + 20.0);
-                        let host_h = (host_bottom - y).min(widget_height).max(20.0);
+                        let host_h = (host_bottom - host_top).min(widget_height).max(20.0);
                         let host = Rect::from_min_size(
-                            Pos2::new(pin.left(), y),
+                            Pos2::new(pin.left(), host_top),
                             Vec2::new(pin.width(), host_h),
                         );
                         if host.height() > 10.0 {
@@ -6880,7 +6476,7 @@ impl PalisadesApp {
 
                         // 5) Poignée de resize (44×4, opacité .5, centrée en bas).
                         let grip_r = Rect::from_center_size(
-                            Pos2::new(panel.center().x, panel.bottom() - 10.0),
+                            Pos2::new(panel.center().x, grip_cy),
                             Vec2::new(56.0, 14.0),
                         );
                         let r_grip = ui.interact(grip_r, ui.id().with("island_grip"), Sense::drag());
@@ -6921,7 +6517,7 @@ impl PalisadesApp {
         let gd = crate::platform::dwm::take_wheel_delta();
         if scroll.abs() < 0.01 && gd != 0 {
             let (cx, cy) = crate::platform::dwm::cursor_pos();
-            let over_island = crate::platform::backdrop::window_rect("Palisades Island")
+            let over_island = crate::platform::dwm::window_rect("Palisades Island")
                 .map(|(x, y, w, h)| {
                     cx >= x as f32
                         && cx <= (x + w) as f32
@@ -7001,14 +6597,7 @@ impl PalisadesApp {
         if self.island.fade_animating() {
             ui.ctx().request_repaint();
         }
-        let repaint = if self.runtime_mode
-            && matches!(
-                self.config.settings.island_material.as_str(),
-                "Liquid Glass" | "Acrylic"
-            ) {
-            // Rafraîchit la capture du bureau derrière le verre (~10 fps).
-            90
-        } else if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
+        let repaint = if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
             1000
         } else if self.media.playing {
             500
@@ -7027,21 +6616,10 @@ impl PalisadesApp {
         let show_seek = st.nowplaying_show_seek_bar;
         let show_resize = st.nowplaying_bar_show_resize_handle;
         let dark = st.nowplaying_dark_mode;
-        let bar_bg0 = if dark {
+        let bar_bg = if dark {
             Color32::from_rgb(8, 12, 18)
         } else {
             theme::parse_color(&st.nowplaying_bg_color, 0.95)
-        };
-        let bar_mat = crate::core::glass::active_material();
-        let bar_bg = if bar_mat == crate::core::glass::MAT_SOLID {
-            bar_bg0
-        } else {
-            crate::core::glass::glass_fill(bar_bg0, bar_mat, 242)
-        };
-        let bar_stroke = if bar_mat == crate::core::glass::MAT_SOLID {
-            Stroke::new(1.0, theme::parse_color(&st.nowplaying_accent_color, 1.0))
-        } else {
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 100))
         };
         let bar_fg = if dark {
             Color32::WHITE
@@ -7056,7 +6634,7 @@ impl PalisadesApp {
             .show(ui, |ui| {
                 Frame::new()
                     .fill(bar_bg)
-                    .stroke(bar_stroke)
+                    .stroke(Stroke::new(1.0, bar_accent))
                     .corner_radius(CornerRadius::same(26))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {

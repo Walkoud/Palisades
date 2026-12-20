@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Dynamic Island : tout le verre/acrylique retiré, Bottom* entièrement inversé, molette réveillée (2026-12-20)
+- **Suppression complète** des options et du code Liquid Glass / Acrylic / blur / thèmes verre : plus de combos Material (îlot, Global Theme, conteneurs, Android Folder), plus de thèmes Liquid Glass/Acrylic/Aurora/Neon/Frosted, plus de capture d'écran ni de flou OS, conteneurs/gadgets/dashboard/menus/barres retrouvent leur rendu d'origine. L'îlot suit uniquement son thème (AMOLED = noir opaque).
+- **Bottom Center / Bottom Left / Bottom Right** : tout est inversé comme le .NET quand l'îlot s'ouvre vers le haut : poignée de resize en haut, contenu du widget, contrôles média, en-tête du widget puis sélecteur de widgets en bas, juste au-dessus de la pastille.
+- **Molette** : le hook global poste maintenant un message de réveil à l'overlay quand `WM_MOUSEWHEEL` arrive, pour consommer le scroll immédiatement (avant, la frame suivante pouvait arriver jusqu'à 2 s plus tard, d'où l'impression que la molette ne marchait pas).
+- Tests : 88 verts (tests des modules verre supprimés avec le code).
+
 ### Dynamic Island : Bottom Center déplié vers le haut, molette globale, vrai verre liquide/acrylique façon Wacisland (2026-12-20)
 - **Placement Bottom*** : l'îlot déplié grandit vers le haut avec la pastille (horloge, Now Playing, System Monitor…) collée en bas ; les widgets s'affichent au-dessus d'elle, comme le .NET. Même logique de drag de la poignée.
 - **Molette** : le hook souris global capture aussi `WM_MOUSEWHEEL` ; le scroll change de widget même quand la fenêtre îlot n'a pas le focus (repli si l'événement egui n'arrive pas). Throttle 250 ms conservé.

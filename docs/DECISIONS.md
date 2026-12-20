@@ -266,3 +266,11 @@ Décision : (1) pour les placements BottomCenter/BottomLeft/BottomRight, l'îlot
 Raison : l'utilisateur a signalé que Bottom Center plaçait les widgets en haut, que le scroll molette ne marchait pas, et que le rendu verre ne ressemblait pas au code Wacisland.
 
 Conséquence : aucune dépendance nouvelle (GDI/user32 déjà liés), capture rafraîchie ~10 fps (16 ms pendant les animations), tests unitaires du shader (alpha/centre, spéculaire haut, flou acrylique), 92 tests verts.
+
+## ADR-040 - Retrait complet du verre/acrylique et inversion totale de l'îlot en Bottom* (2026-12-20, accepté ; supersede ADR-033 à ADR-039 pour la partie verre/blur)
+
+Décision : supprimer tout le code et les options Liquid Glass / Acrylic / blur / thèmes verre (core/glass.rs, core/liquid.rs, platform/backdrop.rs, réglages island_material/ui_material/glass_*, Container.material, thèmes verre, flou OS SetWindowCompositionAttribute, captures d'écran). L'îlot revient au remplissage du thème + bordure, conteneurs/gadgets/dashboard/menus/barres à leur rendu d'origine. En placement Bottom* (ou Expand upwards), tout le panneau est inversé comme le .NET : grip en haut, hôte du widget, contrôles média, en-tête widget, sélecteur de widgets en bas au-dessus de la pastille. La molette globale poste désormais MOUSE_WAKE_MSG à l'overlay pour être consommée immédiatement. L'animation ressort (Spring stiffness/bounce) est conservée.
+
+Raison : l'utilisateur ne veut plus du verre/acrylique, veut l'îlot Bottom entièrement en bas (y compris l'en-tête widget) et la molette fonctionnelle.
+
+Conséquence : 88 tests verts, config existante toujours lisible (champs supprimés ignorés par serde).

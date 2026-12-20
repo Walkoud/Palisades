@@ -18,22 +18,8 @@ pub fn presets() -> Vec<Theme> {
         Theme { name: "Amber", header: "#C85F3A1E", body: "#783A1E0A", title: "#FFFFFFFF", labels: "#FFDDCCAA", border: "#25FFFFFF" },
         Theme { name: "Forest", header: "#C81E4A3A", body: "#781E4A3A", title: "#FFFFFFFF", labels: "#FFAACCAA", border: "#25FFFFFF" },
         Theme { name: "Plum", header: "#C83A1E5F", body: "#783A1E5F", title: "#FFFFFFFF", labels: "#FFCCAADD", border: "#25FFFFFF" },
-        // Thèmes verre / flou (matériau appliqué automatiquement, voir material_for).
-        Theme { name: "Liquid Glass", header: "#332B6E8F", body: "#1F2B6E8F", title: "#FFFFFFFF", labels: "#FFE6F7FF", border: "#66FFFFFF" },
-        Theme { name: "Acrylic", header: "#CC1B2430", body: "#991B2430", title: "#FFFFFFFF", labels: "#FFD6E4F0", border: "#40FFFFFF" },
-        Theme { name: "Aurora Glass", header: "#40206B7A", body: "#26206B7A", title: "#FFFFFFFF", labels: "#FFD8FFF4", border: "#55A6FFEA" },
-        Theme { name: "Neon Glass", header: "#380D1B3A", body: "#1F0D1B3A", title: "#FFFFFFFF", labels: "#FFB8F3FF", border: "#8800E5FF" },
-        Theme { name: "Frosted Blur", header: "#40E8F1FF", body: "#26E8F1FF", title: "#FF0B1622", labels: "#FF223344", border: "#66FFFFFF" },
-    ]
-}
 
-/// Matériau associé à un thème de verre (None = thème classique opaque).
-pub fn material_for(theme_name: &str) -> Option<&'static str> {
-    match theme_name {
-        "Liquid Glass" | "Aurora Glass" | "Neon Glass" => Some("Liquid Glass"),
-        "Acrylic" | "Frosted Blur" => Some("Acrylic"),
-        _ => None,
-    }
+    ]
 }
 
 pub fn by_name(name: &str) -> Theme {

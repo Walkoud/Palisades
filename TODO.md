@@ -7,6 +7,7 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
 
 ### Fait
+- [x] Partie 74 - Dynamic Island : suppression de tout le verre/acrylique/blur/thèmes verre, Bottom* entièrement inversé (grip, host, contrôles, header, sélecteur en bas), molette réveillée par message du hook global - 88 tests verts
 - [x] Partie 73 - Dynamic Island : placement Bottom* déplié vers le haut (pastille et widgets en bas), molette globale (hook WM_MOUSEWHEEL) pour changer de widget sans focus, vrai rendu Liquid Glass / Acrylic : port CPU du shader Wacisland sur capture GDI du bureau derrière la fenêtre (WDA_EXCLUDEFROMCAPTURE) - 92 tests verts
 - [x] Partie 72 - Dynamic Island AMOLED redevenu opaque : matériau îlot par défaut Solid + migration unique de la config (l'option Material reste dispo) - 89 tests verts
 - [x] Partie 71 - Verre/thèmes ajoutés mais opt-in : matériau global par défaut Solid, les thèmes verre n'appliquent que les couleurs, le matériau se choisit séparément (global, conteneur, Android Folder) - 89 tests verts

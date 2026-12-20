@@ -18,53 +18,14 @@ pub fn cursor_pos() -> (f32, f32) {
     }
     (p.x as f32, p.y as f32)
 }
-
-/// Active/désactive le flou acrylique OS derrière une fenêtre (flou réel du
-/// bureau, comme Wacisland). `tint` = AABBGGRR. Sans effet si l'API manque.
-pub fn set_window_acrylic(title: &str, enable: bool, tint: u32) {
-    #[repr(C)]
-    struct AccentPolicy {
-        accent_state: u32,
-        accent_flags: u32,
-        gradient_color: u32,
-        animation_id: u32,
+/// Rectangle écran (x, y, w, h) d'une fenêtre par titre.
+pub fn window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
+    let h = find_by_title(title)?;
+    let mut r = windows::Win32::Foundation::RECT::default();
+    if unsafe { GetWindowRect(h, &mut r) }.is_err() {
+        return None;
     }
-    #[repr(C)]
-    struct WindowCompositionAttribData {
-        attrib: u32,
-        pv_data: *mut core::ffi::c_void,
-        cb_data: usize,
-    }
-    let Some(hwnd) = find_by_title(title) else {
-        return;
-    };
-    unsafe {
-        let Ok(user32) = windows::Win32::System::LibraryLoader::GetModuleHandleW(
-            windows::core::w!("user32.dll"),
-        ) else {
-            return;
-        };
-        let Some(proc_fn) = windows::Win32::System::LibraryLoader::GetProcAddress(
-            user32,
-            windows::core::s!("SetWindowCompositionAttribute"),
-        ) else {
-            return;
-        };
-        type SetWca = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
-        let set_wca: SetWca = std::mem::transmute(proc_fn);
-        let mut policy = AccentPolicy {
-            accent_state: if enable { 4 } else { 0 },
-            accent_flags: 2,
-            gradient_color: tint,
-            animation_id: 0,
-        };
-        let mut data = WindowCompositionAttribData {
-            attrib: 19,
-            pv_data: &mut policy as *mut AccentPolicy as *mut core::ffi::c_void,
-            cb_data: std::mem::size_of::<AccentPolicy>(),
-        };
-        let _ = set_wca(hwnd, &mut data);
-    }
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
 }
 
 /// Bouton gauche de la souris enfoncé (état global Win32, fiable pendant un
@@ -811,6 +772,17 @@ unsafe extern "system" fn mouse_ll_proc(
         let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
         let delta = ((info.mouseData >> 16) as i16) as i32;
         WHEEL_DELTA_ACCUM.fetch_add(delta, Ordering::Relaxed);
+        // Réveille l'overlay pour consommer la molette tout de suite (sinon la
+        // frame suivante peut arriver jusqu'à 2 s plus tard).
+        let ov = OVERLAY_HWND.load(Ordering::Relaxed);
+        if ov != 0 {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(ov as *mut core::ffi::c_void)),
+                MOUSE_WAKE_MSG,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
     }
     if code >= 0 && wp.0 == WM_MOUSEMOVE && lp.0 != 0 {
         let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
