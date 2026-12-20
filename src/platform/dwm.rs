@@ -763,7 +763,14 @@ static HIT_RECTS: [[AtomicI32; 4]; MAX_HIT_RECTS] =
 static HIT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static MOUSE_WAKE_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 static MOUSE_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+static WHEEL_DELTA_ACCUM: AtomicI32 = AtomicI32::new(0);
 const MOUSE_WAKE_MSG: u32 = 0x8000 + 0x51;
+
+/// Récupère et remet à zéro la molette accumulée par le hook souris global
+/// (fonctionne même quand la fenêtre îlot n'a pas le focus clavier).
+pub fn take_wheel_delta() -> i32 {
+    WHEEL_DELTA_ACCUM.swap(0, Ordering::Relaxed)
+}
 
 /// Publie les rectangles interactifs ecran (pixels physiques, x1/y1/x2/y2)
 /// pour le hook souris. Appele a chaque frame overlay (quelques stores atomiques).
@@ -799,6 +806,12 @@ unsafe extern "system" fn mouse_ll_proc(
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MSLLHOOKSTRUCT};
     const WM_MOUSEMOVE: usize = 0x0200;
+    const WM_MOUSEWHEEL: usize = 0x020A;
+    if code >= 0 && wp.0 == WM_MOUSEWHEEL && lp.0 != 0 {
+        let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
+        let delta = ((info.mouseData >> 16) as i16) as i32;
+        WHEEL_DELTA_ACCUM.fetch_add(delta, Ordering::Relaxed);
+    }
     if code >= 0 && wp.0 == WM_MOUSEMOVE && lp.0 != 0 {
         let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
         let inside = point_in_interactive(info.pt.x, info.pt.y);

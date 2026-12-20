@@ -258,3 +258,11 @@ Décision : island_material par défaut = Solid (l'îlot suit le thème choisi, 
 Raison : l'utilisateur avait le thème AMOLED mais voyait l'îlot en verre/acrylique à cause du défaut Liquid Glass enregistré par la build précédente.
 
 Conséquence : défaut et migration testés, 89 tests verts.
+
+## ADR-039 - Dynamic Island : Bottom* vers le haut, molette globale, port CPU du shader Liquid Glass Wacisland (2026-12-20, accepté)
+
+Décision : (1) pour les placements BottomCenter/BottomLeft/BottomRight, l'îlot déplié utilise layout_up = expand_up || placement.starts_with("Bottom") : la pastille compacte reste en bas, le panneau et les widgets s'affichent au-dessus, la fenêtre grandit vers le haut (même géométrie ancrée bas). (2) La molette est aussi captée par le hook souris global (WM_MOUSEWHEEL -> compteur atomique) et consommée quand le curseur est sur la fenêtre îlot, en repli des événements egui, pour changer de widget sans focus. (3) Liquid Glass et Acrylic ne sont plus peints en aplats : capture GDI (BitBlt) de la région du bureau derrière la fenêtre îlot, fenêtre exclue des captures via SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE), puis port CPU du shader src/gfx/liquid_glass.hlsl de Wacisland dans core/liquid.rs (SDF rounded, bevel_slope, réfraction Snell ETA 1.56, dispersion, magnification, overlay teinte, spéculaire vertical, rim + hairline, coverage alpha) rendu en texture egui. Acrylic = flou box 2 passes (Blur strength 4..36) + teinte thème + coins arrondis. Repli sur le rendu peint si runtime=false (tests) ou capture indisponible.
+
+Raison : l'utilisateur a signalé que Bottom Center plaçait les widgets en haut, que le scroll molette ne marchait pas, et que le rendu verre ne ressemblait pas au code Wacisland.
+
+Conséquence : aucune dépendance nouvelle (GDI/user32 déjà liés), capture rafraîchie ~10 fps (16 ms pendant les animations), tests unitaires du shader (alpha/centre, spéculaire haut, flou acrylique), 92 tests verts.

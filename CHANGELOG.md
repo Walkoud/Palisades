@@ -2,6 +2,13 @@
 
 ## Non publié
 
+### Dynamic Island : Bottom Center déplié vers le haut, molette globale, vrai verre liquide/acrylique façon Wacisland (2026-12-20)
+- **Placement Bottom*** : l'îlot déplié grandit vers le haut avec la pastille (horloge, Now Playing, System Monitor…) collée en bas ; les widgets s'affichent au-dessus d'elle, comme le .NET. Même logique de drag de la poignée.
+- **Molette** : le hook souris global capture aussi `WM_MOUSEWHEEL` ; le scroll change de widget même quand la fenêtre îlot n'a pas le focus (repli si l'événement egui n'arrive pas). Throttle 250 ms conservé.
+- **Liquid Glass fidèle au shader Wacisland** : port CPU de `liquid_glass.hlsl` (SDF rounded/squircle, biseau `bevel_slope`, réfraction de Snell, dispersion chromatique, magnification, teinte de fond, spéculaire vertical haut/bas, rim interne double face + hairline) appliqué à une capture GDI du bureau derrière la fenêtre (fenêtre îlot exclue via `WDA_EXCLUDEFROMCAPTURE`). Texture egui rafraîchie ~10 fps, coins arrondis alpha dans le shader.
+- **Acrylic fidèle** : capture du bureau + flou box 2 passes (Blur strength 4..36) + teinte thème (Opacité) + coins arrondis, au lieu du simple aplat.
+- Repli sur l'ancien rendu peint en tests headless ou si la capture échoue. Tests : 92 verts (3 tests sur le port du shader : alpha/centre, spéculaire haut, flou acrylique).
+
 ### Dynamic Island : thème AMOLED de nouveau opaque (2026-12-20)
 - L'îlot avait `island_material = Liquid Glass` enregistré par la build précédente, d'où l'aspect verre/acrylique même avec le thème AMOLED.
 - Défaut remis à **Solid** + migration unique : `island_material` repasse à Solid au lancement (l'îlot redevient le noir AMOLED opaque d'origine). L'option Material reste dans la page Dynamic Island si tu veux le verre plus tard.

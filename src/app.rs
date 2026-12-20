@@ -205,6 +205,11 @@ struct PalisadesApp {
     /// Coin haut-gauche de la racine repliée (pour le drag libre).
     island_origin: (f32, f32),
     island_glass_mode: String,
+    runtime_mode: bool,
+    island_glass_tex: Option<egui::TextureHandle>,
+    island_glass_key: (u32, u32, u32, u32, u32, u32, u32),
+    island_glass_at: Instant,
+    island_excluded: bool,
     open_curtains: HashSet<String>,
     /// Curtains venant d'être fermés au clic sur le chevron : restent fermés
     /// tant que la souris n'a pas quitté leur zone (évite que le survol les
@@ -2416,6 +2421,11 @@ impl PalisadesApp {
             island_drag: None,
             island_origin: (0.0, 0.0),
             island_glass_mode: String::new(),
+            runtime_mode: runtime,
+            island_glass_tex: None,
+            island_glass_key: (0, 0, 0, 0, 0, 0, 0),
+            island_glass_at: Instant::now() - Duration::from_secs(10),
+            island_excluded: false,
             open_curtains: HashSet::new(),
             curtain_suppressed: HashSet::new(),
             container_suppressed: HashSet::new(),
@@ -5172,14 +5182,17 @@ impl PalisadesApp {
             // réapplique le découpage 1 px (ligne blanche DWM) dès que la
             // taille réelle a changé.
             dwm::cut_top_line("Palisades Island");
-            // Verre liquide / Acrylique : flou réel du bureau derrière la pilule
-            // (SetWindowCompositionAttribute, comme Wacisland). Solid = aucun flou.
+            if !self.island_excluded && dwm::has_window("Palisades Island") {
+                self.island_excluded =
+                    crate::platform::backdrop::exclude_from_capture("Palisades Island");
+            }
+            // Le verre liquide / acrylique de l'îlot est rendu par le port CPU
+            // du shader Wacisland sur capture du bureau : pas de flou OS en double.
             let mat = self.config.settings.island_material.clone();
             if mat != self.island_glass_mode {
-                let mat = self.config.settings.island_material.clone();
-                let _ = self.config.settings.island_blur_strength;
-                dwm::set_window_acrylic("Palisades Island", mat != "Solid", 0x33_18_14_10u32);
+                dwm::set_window_acrylic("Palisades Island", false, 0);
                 self.island_glass_mode = mat;
+                self.island_glass_tex = None;
             }
         }
         // Flou OS des autres fenêtres dédiées (barre Now Playing, dashboard)

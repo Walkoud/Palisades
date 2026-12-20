@@ -5924,6 +5924,124 @@ impl PalisadesApp {
         v
     }
 
+    /// Met à jour la texture verre de l'îlot à partir d'une capture du bureau
+    /// derrière la fenêtre (port CPU du shader Wacisland). Sans effet en test
+    /// headless ou si la capture échoue (le rendu peint sert de repli).
+    #[allow(clippy::too_many_arguments)]
+    fn update_island_glass_texture(
+        &mut self,
+        ctx: &egui::Context,
+        root_w_pts: f32,
+        root_h_pts: f32,
+        radius_pts: f32,
+        material: &str,
+        animating: bool,
+    ) {
+        if !self.runtime_mode || (material != "Liquid Glass" && material != "Acrylic") {
+            return;
+        }
+        let now = Instant::now();
+        let interval_ms = if animating { 16 } else if material == "Liquid Glass" { 90 } else { 140 };
+        if self.island_glass_tex.is_some()
+            && now.duration_since(self.island_glass_at).as_millis() < interval_ms
+        {
+            return;
+        }
+        let ppp = ctx.pixels_per_point().max(0.01);
+        let Some((wx, wy, ww, wh)) = crate::platform::backdrop::window_rect("Palisades Island") else {
+            return;
+        };
+        if ww <= 0 || wh <= 0 {
+            return;
+        }
+        let cw = ww as usize;
+        let ch = wh as usize;
+        let radius_px = radius_pts * ppp;
+        let refr = self.config.settings.island_glass_refraction.clamp(0.05, 1.0);
+        let spec = self.config.settings.island_glass_specular.clamp(0.05, 1.0);
+        let mag = self.config.settings.island_glass_magnify.clamp(1.0, 1.5);
+        let bgop = self.config.settings.island_glass_bg_opacity.clamp(0.0, 0.8);
+        let blur = self.config.settings.island_blur_strength.clamp(4.0, 36.0);
+        let opacity = self.config.settings.island_opacity.clamp(20.0, 100.0) / 100.0;
+        let th_bg = theme::island_by_name(&self.config.settings.island_theme).bg;
+        let key = (
+            cw as u32,
+            ch as u32,
+            (radius_px * 10.0) as u32,
+            (refr * 100.0) as u32,
+            (spec * 100.0) as u32,
+            (mag * 100.0) as u32,
+            (bgop * 100.0) as u32,
+        );
+        let _ = (root_w_pts, root_h_pts);
+        let (sw_px, sh_px) = crate::platform::dwm::screen_size();
+        let depth = (26.0 * ppp).min(ww as f32 * 0.5).min(wh as f32 * 0.5).max(1.0);
+        let reach = if material == "Liquid Glass" {
+            (depth * (refr * 1.45) * 1.5).ceil() as i32 + 14
+        } else {
+            10
+        };
+        let cap_x0 = (wx - reach).max(0);
+        let cap_y0 = (wy - reach).max(0);
+        let cap_x1 = (wx + ww + reach).min(sw_px);
+        let cap_y1 = (wy + wh + reach).min(sh_px);
+        let Some(cap) = crate::platform::backdrop::capture_rect(
+            cap_x0,
+            cap_y0,
+            cap_x1 - cap_x0,
+            cap_y1 - cap_y0,
+        ) else {
+            return;
+        };
+        let rgba = if material == "Liquid Glass" {
+            let base = theme::parse_color(th_bg, 1.0);
+            let lum = 0.3 * base.r() as f32 + 0.59 * base.g() as f32 + 0.11 * base.b() as f32;
+            let params = crate::core::liquid::LiquidParams {
+                canvas_w: cw as f32,
+                canvas_h: ch as f32,
+                corner_r: radius_px.min(cw as f32 * 0.5).min(ch as f32 * 0.5),
+                depth,
+                pt: ppp,
+                refraction: refr * 1.45,
+                dispersion: refr * 0.28,
+                bg_overlay_alpha: bgop,
+                specular: spec,
+                magnify: mag,
+                is_dark: lum < 128.0,
+                win_x: wx,
+                win_y: wy,
+                cap_x: cap.x,
+                cap_y: cap.y,
+                cap_w: cap.w,
+                cap_h: cap.h,
+            };
+            crate::core::liquid::render_liquid_glass(&cap.bgra, &params)
+        } else {
+            let base = theme::parse_color(th_bg, 1.0);
+            let tint_a = 0.35 + ((opacity - 0.2) / 0.8).clamp(0.0, 1.0) * 0.55;
+            crate::core::liquid::render_acrylic(
+                &cap.bgra,
+                cap.w as usize,
+                cap.h as usize,
+                cw,
+                ch,
+                radius_px,
+                wx,
+                wy,
+                cap.x,
+                cap.y,
+                [base.r(), base.g(), base.b()],
+                tint_a,
+                blur * ppp * 0.35,
+            )
+        };
+        let img = egui::ColorImage::from_rgba_unmultiplied([cw, ch], &rgba);
+        let tex = ctx.load_texture("island_liquid_glass", img, egui::TextureOptions::LINEAR);
+        self.island_glass_tex = Some(tex);
+        self.island_glass_key = key;
+        self.island_glass_at = now;
+    }
+
     pub(super) fn draw_island(&mut self, ui: &mut Ui) {
         let th = theme::island_by_name(&self.config.settings.island_theme);
         let island_opacity = self.config.settings.island_opacity.clamp(20.0, 100.0) / 100.0;
@@ -5936,6 +6054,20 @@ impl PalisadesApp {
         let expanded = island::layout_is_expanded(anim_t);
         let expand_up = self.config.settings.island_pin_taskbar
             || self.config.settings.island_expand_up;
+        let layout_up = expand_up || self.config.settings.island_placement.starts_with("Bottom");
+        // Verre liquide / acrylique fidèle Wacisland : capture du bureau derrière
+        // la fenêtre + port CPU du shader (SDF, biseau, réfraction, dispersion,
+        // spéculaire, rim). Repli sur le rendu peint si capture indisponible.
+        let mat_name = self.config.settings.island_material.clone();
+        let vp = ui.ctx().content_rect();
+        self.update_island_glass_texture(
+            ui.ctx(),
+            vp.width().max(1.0),
+            vp.height().max(1.0),
+            self.config.settings.island_corner_radius.clamp(8.0, 32.0),
+            &mat_name,
+            self.island.is_animating() || self.island.fade_animating(),
+        );
         let fade_ms = self.config.settings.island_fade_ms.max(1) as f32;
         self.island
             .update_fade(self.island.expanded, Instant::now(), fade_ms);
@@ -6002,7 +6134,31 @@ impl PalisadesApp {
                 let spec = self.config.settings.island_glass_specular.clamp(0.05, 1.0);
                 let refr = self.config.settings.island_glass_refraction.clamp(0.05, 1.0);
                 let mag = self.config.settings.island_glass_magnify.clamp(1.0, 1.5);
-                if material == "Liquid Glass" {
+                let glass_tex = self.island_glass_tex.clone();
+                if (material == "Liquid Glass" || material == "Acrylic") && glass_tex.is_some() {
+                    // Rendu shader Wacisland (texture déjà arrondie/alpha).
+                    p.image(
+                        glass_tex.unwrap().id(),
+                        root,
+                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                    if material == "Acrylic" {
+                        p.rect_stroke(
+                            root,
+                            CornerRadius::same(radius_root),
+                            Stroke::new(1.0, border),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.rect_stroke(
+                            root.shrink(1.0),
+                            CornerRadius::same(radius_root.saturating_sub(1)),
+                            Stroke::new(1.0, Color32::from_white_alpha(28)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                } else if material == "Liquid Glass" {
+                    // Repli peint (tests headless / capture indisponible).
                     // Fond de verre : faible opacité pour laisser voir le flou OS.
                     let gbg = (self.config.settings.island_glass_bg_opacity.clamp(0.0, 0.8)
                         * island_opacity)
@@ -6103,7 +6259,7 @@ impl PalisadesApp {
                     Pos2::new(root.left() + 6.0, root.top() + 4.0),
                     Pos2::new(root.right() - 6.0, root.bottom() - 4.0),
                 );
-                let compact_y = if expanded && expand_up {
+                let compact_y = if expanded && layout_up {
                     inner.bottom() - 34.0
                 } else {
                     inner.top()
@@ -6339,7 +6495,7 @@ impl PalisadesApp {
 
                 // ---------- ExpandedPanel ----------
                 if expanded {
-                    let panel = if expand_up {
+                    let panel = if layout_up {
                         Rect::from_min_max(
                             Pos2::new(root.left() + 8.0, root.top() + 6.0),
                             Pos2::new(root.right() - 8.0, compact.top() - 4.0),
@@ -6738,7 +6894,7 @@ impl PalisadesApp {
                         }
                         if r_grip.dragged() {
                             let delta_y = r_grip.drag_delta().y;
-                            let dy = if expand_up { -delta_y } else { delta_y };
+                            let dy = if layout_up { -delta_y } else { delta_y };
                             let nh = (widget_height + dy).clamp(120.0, 700.0);
                             self.config
                                 .settings
@@ -6751,7 +6907,7 @@ impl PalisadesApp {
                 }
             });
 
-        let scroll = ui.ctx().input(|i| {
+        let mut scroll = ui.ctx().input(|i| {
             let mut y = 0.0f32;
             for e in &i.events {
                 if let egui::Event::MouseWheel { delta, .. } = e {
@@ -6760,6 +6916,23 @@ impl PalisadesApp {
             }
             y
         });
+        // Repli fiable : molette globale (hook souris) quand le curseur est sur
+        // la fenêtre îlot mais que l'événement egui n'arrive pas (pas de focus).
+        let gd = crate::platform::dwm::take_wheel_delta();
+        if scroll.abs() < 0.01 && gd != 0 {
+            let (cx, cy) = crate::platform::dwm::cursor_pos();
+            let over_island = crate::platform::backdrop::window_rect("Palisades Island")
+                .map(|(x, y, w, h)| {
+                    cx >= x as f32
+                        && cx <= (x + w) as f32
+                        && cy >= y as f32
+                        && cy <= (y + h) as f32
+                })
+                .unwrap_or(false);
+            if over_island {
+                scroll = gd as f32 / 120.0;
+            }
+        }
         if self.island_last_switch.elapsed() >= Duration::from_millis(250) && n_widgets > 0 {
             if scroll > 1.0 {
                 self.island.prev(n_widgets);
@@ -6828,7 +7001,14 @@ impl PalisadesApp {
         if self.island.fade_animating() {
             ui.ctx().request_repaint();
         }
-        let repaint = if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
+        let repaint = if self.runtime_mode
+            && matches!(
+                self.config.settings.island_material.as_str(),
+                "Liquid Glass" | "Acrylic"
+            ) {
+            // Rafraîchit la capture du bureau derrière le verre (~10 fps).
+            90
+        } else if active_key == "Clock" || active_key == "System" || active_key == "SystemMonitor" {
             1000
         } else if self.media.playing {
             500
