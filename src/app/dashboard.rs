@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 use egui::{Color32, CornerRadius, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 const GUI_BG: Color32 = Color32::from_rgb(0x11, 0x16, 0x1B);
@@ -31,6 +31,9 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Settings", "Open the panel where you clicked", "android panel position"),
     (DashPage::Containers, "Android Folder Settings", "Panel width", "android size"),
     (DashPage::Containers, "Android Folder Settings", "Panel height", "android size"),
+    (DashPage::Containers, "Android Folder Settings", "View mode", "android icons details list line by line"),
+    (DashPage::Containers, "Android Folder Settings", "Auto-close panel when idle", "android idle close timeout auto-close"),
+    (DashPage::Containers, "Android Folder Settings", "Close delay (ms, 0 = 1000)", "android idle close timeout delay"),
     (DashPage::Containers, "Android Folder Settings", "Icon size", "android grid icon"),
     (DashPage::Containers, "Android Folder Settings", "Icon spacing", "android gap"),
     (DashPage::Containers, "Android Folder Settings", "Shortcut names max lines", "android lines wrap ellipsis"),
@@ -250,6 +253,27 @@ fn dash_search_results(
             out.push((*page, *section, *label));
             if out.len() >= 80 {
                 break;
+            }
+        }
+    }
+    out
+}
+
+/// Sections/cartes de la page courante qui correspondent à la recherche locale.
+fn dash_matching_sections(query: &str, page: DashPage) -> Vec<&'static str> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for (p, section, label, keywords) in DASH_SEARCH_INDEX {
+        if *p != page {
+            continue;
+        }
+        let hay = format!("{} {} {}", section, label, keywords).to_lowercase();
+        if hay.contains(&q) || section.to_lowercase().contains(&q) {
+            if !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
+                out.push(*section);
             }
         }
     }
@@ -725,6 +749,40 @@ fn card_title(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
 }
 
+/// Vrai si la carte/section doit être affichée avec la recherche locale active.
+fn dash_section_visible(ui: &Ui, title: &str) -> bool {
+    let visible = ui
+        .ctx()
+        .data(|d| d.get_temp::<Vec<String>>(Id::new("dash_visible_sections")));
+    match visible {
+        None => true,
+        Some(list) => list.iter().any(|s| s.eq_ignore_ascii_case(title)),
+    }
+}
+
+fn dash_any_section_visible(ui: &Ui, titles: &[&str]) -> bool {
+    let visible = ui
+        .ctx()
+        .data(|d| d.get_temp::<Vec<String>>(Id::new("dash_visible_sections")));
+    match visible {
+        None => true,
+        Some(list) => titles
+            .iter()
+            .any(|t| list.iter().any(|s| s.eq_ignore_ascii_case(t))),
+    }
+}
+
+/// Carte filtrée par la recherche locale : masque toute carte sans rapport.
+fn arctic_card_if(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    if !dash_section_visible(ui, title) {
+        return;
+    }
+    arctic_card(ui, |ui| {
+        card_title(ui, title);
+        add(ui);
+    });
+}
+
 fn arctic_text_edit(ui: &mut Ui, buf: &mut String, width: f32, hint: &str) -> bool {
     ui.scope(|ui| {
         ui.visuals_mut().extreme_bg_color = Color32::from_rgb(0x1F, 0x27, 0x31);
@@ -913,28 +971,22 @@ impl PalisadesApp {
                         ui.label(egui::RichText::new("Desktop Customization Suite").size(10.0).color(SMALL));
                     });
                 });
-                // Barre de recherche : tout le dashboard ou seulement la page courante.
+                // Recherche globale : toutes les pages (la recherche de la page
+                // courante est en haut de la page, pas dans la sidebar).
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
                     let w = 172.0;
-                    let _ = arctic_text_edit(ui, &mut self.dash_search, w, "Search settings...");
+                    let _ = arctic_text_edit(ui, &mut self.dash_search, w, "Search all settings...");
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
-                    let all = self.dash_search_all;
-                    if ui.selectable_label(all, egui::RichText::new("All").size(10.0)).clicked() {
-                        self.dash_search_all = true;
-                    }
-                    if ui.selectable_label(!all, egui::RichText::new("This page").size(10.0)).clicked() {
-                        self.dash_search_all = false;
-                    }
+                    ui.label(egui::RichText::new("All pages").size(9.0).color(SMALL));
                 });
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 let nav_h = (ui.available_height() - 116.0).max(120.0);
                 let dash_page = self.dash_page;
-                let search_all = self.dash_search_all;
                 let query = self.dash_search.trim().to_lowercase();
                 let cache = &mut self.dash_logo;
                 egui::ScrollArea::vertical()
@@ -942,7 +994,7 @@ impl PalisadesApp {
                     .max_height(nav_h)
                     .show(ui, |ui| {
                         if !query.is_empty() {
-                            let results = dash_search_results(&query, search_all, dash_page);
+                            let results = dash_search_results(&query, true, dash_page);
                             for (page, section, label) in &results {
                                 if search_result_row(ui, dash_page_title(*page), label) {
                                     nav_pick = Some(*page);
@@ -993,6 +1045,7 @@ impl PalisadesApp {
             });
         if let Some(p) = nav_pick {
             self.dash_page = p;
+            self.dash_page_search.clear();
             if let Some(sec) = nav_section {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
@@ -1016,6 +1069,47 @@ impl PalisadesApp {
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
             .show(ui, |ui| {
+                // Recherche de la page courante : en haut de la page (filtre les
+                // cartes/sections sans rapport avec la requête).
+                let page_q = self.dash_page_search.trim().to_lowercase();
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Search this page").size(11.0).color(MUTED));
+                    let w = (ui.available_width() - 110.0).clamp(160.0, 360.0);
+                    let _ = arctic_text_edit(
+                        ui,
+                        &mut self.dash_page_search,
+                        w,
+                        "Filter settings on this page...",
+                    );
+                    if !self.dash_page_search.is_empty() && ui.button("Clear").clicked() {
+                        self.dash_page_search.clear();
+                    }
+                });
+                ui.add_space(6.0);
+                if page_q.is_empty() {
+                    ui.ctx()
+                        .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
+                } else {
+                    let sections = dash_matching_sections(&page_q, self.dash_page);
+                    if sections.is_empty() {
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "No settings on this page match \"{}\".",
+                                self.dash_page_search.trim()
+                            ))
+                            .size(12.0)
+                            .color(MUTED),
+                        );
+                        return;
+                    }
+                    let list: Vec<String> = sections.iter().map(|s| s.to_lowercase()).collect();
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(Id::new("dash_visible_sections"), list)
+                    });
+                }
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
                     match self.dash_page {
                         DashPage::Dashboard => self.page_dashboard(ui, &remove_c, &remove_g),
@@ -1033,12 +1127,23 @@ impl PalisadesApp {
 
         if let Some(i) = remove_c.get() {
             if i < self.config.containers.len() {
+                let removed_id = self.config.containers[i].id.clone();
                 self.config.containers.remove(i);
                 self.container_selected.clear();
                 self.container_rect_sel = None;
                 self.shortcut_drag = None;
+                if self.open_android.as_deref() == Some(removed_id.as_str()) {
+                    self.open_android = None;
+                    self.android_closing = false;
+                    self.android_rename = None;
+                }
+                self.overlay_sel_container = None;
                 if self.selected_container == Some(i) {
                     self.selected_container = None;
+                } else if let Some(s) = self.selected_container {
+                    if s > i {
+                        self.selected_container = Some(s - 1);
+                    }
                 }
                 self.mark_dirty();
             }
@@ -1704,8 +1809,7 @@ impl PalisadesApp {
         // -------- Container Properties --------
         self.selected_gadget = None;
         let sel_idx = self.selected_container.filter(|i| *i < self.config.containers.len());
-        arctic_card(ui, |ui| {
-            card_title(ui, "Container Properties");
+        arctic_card_if(ui, "Container Properties", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Select Container");
                 let combo_w = (ui.available_width() - 8.0).clamp(120.0, 260.0);
@@ -1763,8 +1867,7 @@ impl PalisadesApp {
         });
 
         // -------- Ajout de raccourci (chemin) --------
-        arctic_card(ui, |ui| {
-            card_title(ui, "Shortcuts");
+        arctic_card_if(ui, "Shortcuts", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Shortcut / folder path:");
                 // Largeur adaptée pour que le bouton "+ Add" et la marge droite
@@ -1933,8 +2036,7 @@ impl PalisadesApp {
         if let Some(i) = self.selected_container.filter(|i| *i < self.config.containers.len()) {
             // -------- Configure SVG Buttons (SVG Button Container) --------
             if self.config.containers[i].is_svg_button_container {
-                arctic_card(ui, |ui| {
-                    card_title(ui, "Configure SVG Buttons");
+                arctic_card_if(ui, "Configure SVG Buttons", |ui| {
                     let n = self.config.containers[i].shortcuts.len();
                     ui.label("Select Button to Edit");
                     ui.horizontal_wrapped(|ui| {
@@ -2004,12 +2106,28 @@ impl PalisadesApp {
             }
             // -------- Android Folder Settings --------
             if self.config.containers[i].is_android_folder {
-                arctic_card(ui, |ui| {
-                    card_title(ui, "Android Folder Settings");
+                arctic_card_if(ui, "Android Folder Settings", |ui| {
                     let c = &mut self.config.containers[i];
                     changed |= arctic_switch(ui, &mut c.android_open_at_click, "Open the panel where you clicked");
                     changed |= arctic_slider(ui, &mut c.android_panel_width, 280.0, 900.0, "Panel width");
                     changed |= arctic_slider(ui, &mut c.android_panel_height, 200.0, 700.0, "Panel height");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("View mode").size(10.0).color(MUTED));
+                        egui::ComboBox::from_id_salt("android_view_mode")
+                            .width(110.0)
+                            .selected_text(if c.view_mode == "Details" { "Details" } else { "Icons" })
+                            .show_ui(ui, |ui| {
+                                for v in ["Icons", "Details"] {
+                                    changed |= ui
+                                        .selectable_value(&mut c.view_mode, v.to_string(), v)
+                                        .changed();
+                                }
+                            });
+                    });
+                    changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close panel when idle");
+                    if c.auto_hide {
+                        changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Close delay (ms, 0 = 1000)");
+                    }
                     ui.add_space(4.0);
                     section_label(ui, "Grid");
                     changed |= arctic_slider(ui, &mut c.android_icon_size, 32.0, 120.0, "Icon size");
@@ -2060,8 +2178,7 @@ impl PalisadesApp {
                         changed |= arctic_slider(ui, &mut c.android_label_gap, -10.0, 40.0, "Gap below the tile");
                     }
                 });
-                arctic_card(ui, |ui| {
-                    card_title(ui, "Android Folder Appearance");
+                arctic_card_if(ui, "Android Folder Appearance", |ui| {
                     let c = &mut self.config.containers[i];
                     field_label(ui, "Panel background color");
                     changed |= color_swatches(ui, &mut c.android_panel_background_color);
@@ -2155,11 +2272,10 @@ impl PalisadesApp {
             }
 
             // -------- Behavior --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Behavior");
+            arctic_card_if(ui, "Behavior", |ui| {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-hide when inactive");
-                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 3000.0, "Hide delay (ms)");
+                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Hide delay (ms)");
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
                 ui.horizontal_wrapped(|ui| {
@@ -2200,8 +2316,7 @@ impl PalisadesApp {
             });
 
             // -------- Containers (affichage) --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Containers");
+            arctic_card_if(ui, "Containers", |ui| {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
                 ui.horizontal_wrapped(|ui| {
@@ -2247,8 +2362,7 @@ impl PalisadesApp {
             });
 
             // -------- Colors --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Colors");
+            arctic_card_if(ui, "Colors", |ui| {
                 let c = &mut self.config.containers[i];
                 field_label(ui, "Header Background");
                 changed |= color_swatches(ui, &mut c.header_color);
@@ -2298,8 +2412,7 @@ impl PalisadesApp {
             });
 
             // -------- Application Settings --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Application Settings");
+            arctic_card_if(ui, "Application Settings", |ui| {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.filter_enabled, "Enable filter");
                 changed |= arctic_switch(ui, &mut c.is_svg_button_container, "SVG Button Container");
@@ -2324,8 +2437,7 @@ impl PalisadesApp {
             });
 
             // -------- Folder Portal --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Folder Portal");
+            arctic_card_if(ui, "Folder Portal", |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Path:");
                     let edit_w = (ui.available_width() - 8.0).clamp(120.0, 320.0);
@@ -2336,8 +2448,7 @@ impl PalisadesApp {
             });
 
             // -------- Private Box --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Private Box");
+            arctic_card_if(ui, "Private Box", |ui| {
                 if self.config.containers[i].password_hash.is_empty() {
                     ui.label("Set a password");
                     arctic_text_edit(ui, &mut self.lock_new_pw, (ui.available_width() - 8.0).clamp(120.0, 220.0), "New Password");
@@ -2385,8 +2496,7 @@ impl PalisadesApp {
             });
 
             // -------- Backup & Administration (debug info) --------
-            arctic_card(ui, |ui| {
-                card_title(ui, "Backup & Administration");
+            arctic_card_if(ui, "Backup & Administration", |ui| {
                 let c = self.config.containers[i].clone();
                 ui.label(format!("X: {:.1}   Y: {:.1}   Width: {:.1}   Height: {:.1}", c.x, c.y, c.width, c.height));
                 ui.label(format!("Curtain: {} ({:?})", c.is_curtain_mode, c.curtain_direction));
@@ -2409,8 +2519,7 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("Defaults").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
-        arctic_card(ui, |ui| {
-            card_title(ui, "Default Options");
+        arctic_card_if(ui, "Default Options", |ui| {
             ui.label("These settings apply to new containers.");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Default name");
@@ -2421,8 +2530,7 @@ impl PalisadesApp {
                 }
             });
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Colors");
+        arctic_card_if(ui, "Colors", |ui| {
             let d = &mut self.config.defaults;
             changed |= arctic_slider(ui, &mut d.idle_opacity, 0.0, 100.0, "Opacity (inactive)");
             changed |= arctic_slider(ui, &mut d.active_opacity, 0.0, 100.0, "Opacity (active)");
@@ -2442,8 +2550,7 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut d.animation_speed_ms, 100.0, 1000.0, "Anim. speed");
             changed |= arctic_slider(ui, &mut d.corner_radius, 0.0, 30.0, "Corner radius");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Header");
+        arctic_card_if(ui, "Header", |ui| {
             let d = &mut self.config.defaults;
             changed |= arctic_switch(ui, &mut d.show_title, "Show title");
             ui.horizontal_wrapped(|ui| {
@@ -2467,11 +2574,10 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut d.header_icon_size, 6.0, 16.0, "Icon size");
             changed |= arctic_switch(ui, &mut d.title_hover_effect, "Highlight on hover");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Behavior");
+        arctic_card_if(ui, "Behavior", |ui| {
             let d = &mut self.config.defaults;
             changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-hide");
-            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 3000.0, "Delay (ms)");
+            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Delay (ms)");
             changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
             changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
             let mut single = !d.open_on_double_click;
@@ -2494,8 +2600,7 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.use_shell_context_menu, "Use shell context menu");
             changed |= arctic_switch(ui, &mut d.is_auto_sort_enabled, "Auto-sort new desktop shortcuts");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Default Colors");
+        arctic_card_if(ui, "Default Colors", |ui| {
             let d = &mut self.config.defaults;
             field_label(ui, "Header Background");
             changed |= color_swatches(ui, &mut d.header_color);
@@ -2540,16 +2645,14 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("Desk Settings").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
-        arctic_card(ui, |ui| {
-            card_title(ui, "Global Theme");
+        arctic_card_if(ui, "Global Theme", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Theme");
                 self.theme_combo(ui);
             });
             changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Widgets");
+        arctic_card_if(ui, "Widgets", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
             changed |= arctic_switch(ui, &mut self.config.settings.now_playing_bar, "Pin Now Playing bar to taskbar");
             ui.horizontal_wrapped(|ui| {
@@ -2558,8 +2661,7 @@ impl PalisadesApp {
             });
             ui.label("Detailed island settings are on the Dynamic Island page.");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Now Playing");
+        arctic_card_if(ui, "Now Playing", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Layout");
                 let cur_l = self.config.settings.nowplaying_layout.clone();
@@ -2588,12 +2690,10 @@ impl PalisadesApp {
                 changed = true;
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Snap / Grid");
+        arctic_card_if(ui, "Snap / Grid", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.snap_enabled, "Snap to screen edges and other containers (Alt disables)");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Desktop");
+        arctic_card_if(ui, "Desktop", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.show_desktop_resize_handle, "Show resize handle");
             ui.label(
                 egui::RichText::new("Hides the corner grip on widgets and containers. Resizing stays available.")
@@ -2616,8 +2716,7 @@ impl PalisadesApp {
                     .color(Color32::from_rgb(0x52, 0x64, 0x75)),
             );
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Football");
+        arctic_card_if(ui, "Football", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Card style");
                 let cur = self.config.settings.football_card_style.clone();
@@ -3603,8 +3702,7 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("Dynamic Island").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
-        arctic_card(ui, |ui| {
-            card_title(ui, "Dynamic Island");
+        arctic_card_if(ui, "Dynamic Island", |ui| {
             ui.label("Floating pill hosting your widgets (Now Playing, Clock, System...). Scroll to switch, click to expand.");
             ui.add_space(4.0);
             changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
@@ -3642,8 +3740,7 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut self.config.settings.island_opacity, 10.0, 100.0, "Opacity (%)");
             changed |= arctic_slider(ui, &mut self.config.settings.island_corner_radius, 0.0, 64.0, "Corner radius");
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Animations");
+        arctic_card_if(ui, "Animations", |ui| {
             let mut open_ms = self.config.settings.island_open_delay_ms as f32;
             if arctic_slider(ui, &mut open_ms, 0.0, 1500.0, "Hover open (ms)") {
                 self.config.settings.island_open_delay_ms = open_ms as u64;
@@ -3660,8 +3757,7 @@ impl PalisadesApp {
                 changed = true;
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Widgets in the island");
+        arctic_card_if(ui, "Widgets in the island", |ui| {
             ui.label(egui::RichText::new("Check the widgets to host. Order defines scroll order (use arrows). Each widget has its own expanded height.").size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
             for (key, name) in [
                 ("NowPlaying", "Now Playing"),
@@ -3737,8 +3833,7 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("App Settings").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
-        arctic_card(ui, |ui| {
-            card_title(ui, "Application Settings");
+        arctic_card_if(ui, "Application Settings", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Language");
                 let cur_lang = if self.config.settings.language == "fr" { "fr" } else { "en" };
@@ -3762,8 +3857,7 @@ impl PalisadesApp {
                 changed = true;
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Desktop Auto-Sort");
+        arctic_card_if(ui, "Desktop Auto-Sort", |ui| {
             let mut enabled = self.config.defaults.is_auto_sort_enabled;
             if arctic_switch(ui, &mut enabled, "Auto-sort new desktop shortcuts") {
                 self.config.defaults.is_auto_sort_enabled = enabled;
@@ -3808,8 +3902,7 @@ impl PalisadesApp {
                 changed = true;
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Discord Rich Presence");
+        arctic_card_if(ui, "Discord Rich Presence", |ui| {
             let d = &mut self.config.discord;
             changed |= arctic_switch(ui, &mut d.enabled, "Show what I listen to on Discord");
             changed |= arctic_switch(ui, &mut d.private_mode, "Private mode (hide titles and covers)");
@@ -3836,8 +3929,7 @@ impl PalisadesApp {
                 changed |= arctic_text_edit(ui, &mut d.button2_url, 170.0f32.min(ui.available_width().max(80.0)), "https://...");
             });
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Snapshots & Auto-backup");
+        arctic_card_if(ui, "Snapshots & Auto-backup", |ui| {
             changed |= arctic_switch(ui, &mut self.config.settings.auto_snapshot_enabled, "Auto snapshot on resolution change");
             ui.add(egui::Slider::new(&mut self.config.settings.max_snapshots, 1..=50).text("Max snapshots"));
             ui.label(
@@ -3846,8 +3938,7 @@ impl PalisadesApp {
                     .color(SMALL),
             );
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Backup & Administration");
+        arctic_card_if(ui, "Backup & Administration", |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Backup Configuration").clicked() {
                     let (y, mo, d, _, _, _, _) = clock::now_parts();
@@ -3955,8 +4046,7 @@ impl PalisadesApp {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
             }
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Updates");
+        arctic_card_if(ui, "Updates", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Current version:");
                 ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).strong().color(GUI_TEXT));
@@ -3967,8 +4057,7 @@ impl PalisadesApp {
                     .color(SMALL),
             );
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Performance");
+        arctic_card_if(ui, "Performance", |ui| {
             changed |= arctic_switch(
                 ui,
                 &mut self.config.settings.pause_when_fullscreen,
@@ -3987,8 +4076,7 @@ impl PalisadesApp {
             ));
             ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
         });
-        arctic_card(ui, |ui| {
-            card_title(ui, "Palisades");
+        arctic_card_if(ui, "Palisades", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION"))).size(12.0).color(GUI_TEXT));
                 ui.label(egui::RichText::new("•").size(12.0).color(SMALL));
@@ -5560,5 +5648,11 @@ mod tests {
             .any(|(p, sec, l)| *p == DashPage::Plugins
                 && sec.contains("Football")
                 && l.contains("Row gap")));
+        let page = dash_matching_sections("auto-close", DashPage::Containers);
+        assert!(page.contains(&"Android Folder Settings"));
+        assert!(!page.contains(&"Behavior"));
+        let page_gaps = dash_matching_sections("row gap", DashPage::Plugins);
+        assert!(page_gaps.contains(&"Football Settings"));
+        assert!(dash_matching_sections("zzz-nothing", DashPage::Containers).is_empty());
     }
 }

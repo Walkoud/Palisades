@@ -305,7 +305,20 @@ pub fn recycle_path(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    sh_file_op(FO_DELETE, &[path.to_string()], None)
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return false;
+    }
+    let ok = sh_file_op(FO_DELETE, &[path.to_string()], None);
+    if ok && !p.exists() {
+        return true;
+    }
+    // Repli si SHFileOperation refuse (ex. dossier verrouillé par l'explorateur).
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).is_ok()
+    } else {
+        std::fs::remove_file(p).is_ok()
+    }
 }
 
 fn preferred_drop_effect_format() -> u32 {

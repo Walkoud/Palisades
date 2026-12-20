@@ -202,7 +202,11 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
     }
     let old_text = view.text.clone();
     let old_sizes = view.char_sizes.clone();
-    let mut text_sel: Option<(usize, usize)> = None;
+    // Dernière sélection connue : cliquer sur A+/A- fait perdre le focus au
+    // TextEdit avant le rendu de la barre, donc `out.cursor_range` devient None.
+    // On mémorise la sélection par champ pour redimensionner le texte choisi.
+    let saved_sel: Option<(usize, usize)> = ui.ctx().data(|d| d.get_temp(text_id));
+    let mut text_sel: Option<(usize, usize)> = saved_sel;
     ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
         if content.width() > 20.0 && content.height() > 14.0 {
             let rows = ((content.height() / (default_size * 1.3)).floor() as usize).max(2);
@@ -269,12 +273,20 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
                     .layouter(&mut layouter)
                     .show(ui)
             };
-            text_sel = out.cursor_range.map(|r| {
+            let live_sel = out.cursor_range.map(|r| {
                 (
                     usize::from(r.primary.index),
                     usize::from(r.secondary.index),
                 )
             });
+            if out.response.has_focus() {
+                if let Some(ls) = live_sel {
+                    ui.ctx().data_mut(|d| d.insert_temp(text_id, ls));
+                }
+                text_sel = live_sel;
+            } else {
+                text_sel = live_sel.or(saved_sel);
+            }
             crate::app::textedit::context_menu(ui, &out.response, view.text, true);
             // ----- Liste de tâches : cases ☐/☑ cliquables + Entrée intelligente -----
             // (RichTextBox + CheckBox inline du .NET).
@@ -567,11 +579,24 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
         let p = ui.painter().clone();
         let tb_h = 32.0;
         let avail_w = (rect.width() - 16.0).max(60.0);
-        let show_sizes = avail_w >= 250.0;
-        let btn_w = if avail_w >= 280.0 { 26.0 } else { 22.0 };
-        let sep_w = 9.0;
-        let dot_w = 22.0;
-        let total: f32 = btn_w * 6.0 + sep_w * 3.0 + dot_w * 5.0 + if show_sizes { btn_w * 2.0 } else { 0.0 } + 8.0;
+        // A+/A- toujours visibles (même sur une note de largeur par défaut 260) :
+        // les boutons/pastilles se resserrent quand la note est étroite.
+        let btn_w = if avail_w >= 300.0 {
+            26.0
+        } else if avail_w >= 250.0 {
+            23.0
+        } else {
+            18.0
+        };
+        let sep_w = if avail_w >= 250.0 { 9.0 } else { 4.0 };
+        let dot_w = if avail_w >= 250.0 {
+            22.0
+        } else if avail_w >= 200.0 {
+            15.0
+        } else {
+            12.0
+        };
+        let total: f32 = btn_w * 8.0 + sep_w * 3.0 + dot_w * 5.0 + 8.0;
         let tb_w = total.min(avail_w);
         let tb = Rect::from_min_size(
             Pos2::new(rect.center().x - tb_w * 0.5, rect.bottom() - 8.0 - tb_h),
@@ -642,13 +667,16 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
 
         p.rect_filled(Rect::from_min_size(Pos2::new(x + 4.0, y - 8.0), Vec2::new(1.0, 16.0)), CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 255, 255, 0x30));
         x += sep_w;
-        if show_sizes {
+        {
             let r = Rect::from_min_size(Pos2::new(x, top), Vec2::new(btn_w, bh));
             x += btn_w;
             if tb_button(ui, r, "A+", "Increase Size").clicked() {
                 let base = view.font_size.max(8.0);
-                let ns = apply_size_delta(view.text, view.char_sizes, text_sel, 2.0, base);
-                *view.font_size = ns;
+                let sel = text_sel;
+                let ns = apply_size_delta(view.text, view.char_sizes, sel, 2.0, base);
+                if sel.map_or(true, |(a, b)| a == b) {
+                    *view.font_size = ns;
+                }
                 changed = true;
                 ui.memory_mut(|m| m.request_focus(text_id));
             }
@@ -656,8 +684,11 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
             x += btn_w;
             if tb_button(ui, r, "A-", "Decrease Size").clicked() {
                 let base = view.font_size.max(8.0);
-                let ns = apply_size_delta(view.text, view.char_sizes, text_sel, -2.0, base);
-                *view.font_size = ns;
+                let sel = text_sel;
+                let ns = apply_size_delta(view.text, view.char_sizes, sel, -2.0, base);
+                if sel.map_or(true, |(a, b)| a == b) {
+                    *view.font_size = ns;
+                }
                 changed = true;
                 ui.memory_mut(|m| m.request_focus(text_id));
             }
@@ -720,6 +751,21 @@ mod tests {
         assert_eq!(ns, 12.0);
         assert!(sizes[6..11].iter().all(|s| *s == 12.0));
         assert_eq!(sizes[0], 16.0);
+    }
+
+    #[test]
+    fn saved_selection_survives_toolbar_focus_loss() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("postit_sel_test");
+        ctx.data_mut(|d| d.insert_temp(id, (2usize, 5usize)));
+        let saved: Option<(usize, usize)> = ctx.data(|d| d.get_temp(id));
+        assert_eq!(saved, Some((2, 5)));
+        let mut sizes = vec![16.0f32; 11];
+        let ns = apply_size_delta("hello world", &mut sizes, saved, 2.0, 16.0);
+        assert_eq!(ns, 18.0);
+        assert!(sizes[2..5].iter().all(|s| *s == 18.0));
+        assert_eq!(sizes[0], 16.0);
+        assert_eq!(sizes[5], 16.0);
     }
 
     #[test]

@@ -235,7 +235,8 @@ struct PalisadesApp {
     /// Recherche du dashboard : texte + portée (true = toutes les pages,
     /// false = page courante uniquement).
     dash_search: String,
-    dash_search_all: bool,
+    /// Recherche locale de la page courante du dashboard (barre en haut).
+    dash_page_search: String,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
@@ -315,6 +316,8 @@ struct PalisadesApp {
     container_content_rects: HashMap<usize, Rect>,
     /// Panneau Android ouvert : (idx, rect du panneau en coordonnées écran).
     android_panel_rect: Option<(usize, Rect)>,
+    /// Conteneur / dossier Android sélectionné au clic sur l'overlay (touche Suppr).
+    overlay_sel_container: Option<usize>,
     desktop_selected: HashSet<String>,
     desktop_drag: Option<DesktopDrag>,
     desktop_last_click: Option<(String, Instant)>,
@@ -800,10 +803,17 @@ impl PalisadesApp {
                 return true;
             }
             ContainerMenuAction::Delete => {
+                let removed_id = self.config.containers[idx].id.clone();
                 self.config.containers.remove(idx);
                 self.container_selected.clear();
                 self.container_rect_sel = None;
                 self.shortcut_drag = None;
+                if self.open_android.as_deref() == Some(removed_id.as_str()) {
+                    self.open_android = None;
+                    self.android_closing = false;
+                    self.android_rename = None;
+                }
+                self.overlay_sel_container = None;
                 self.mark_dirty();
                 return true;
             }
@@ -1052,6 +1062,8 @@ impl PalisadesApp {
         let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
         if pressed {
             if let Some((ci, orig)) = self.shortcut_item_at(pos) {
+                self.desktop_selected.clear();
+                self.overlay_sel_container = None;
                 let portal = self
                     .config
                     .containers
@@ -1099,6 +1111,8 @@ impl PalisadesApp {
                 self.container_rect_sel = Some((ci, pos, pos));
                 self.container_selected.remove(&ci);
                 self.selected_item = None;
+                self.desktop_selected.clear();
+                self.overlay_sel_container = None;
             }
         }
         if down {
@@ -1165,6 +1179,22 @@ impl PalisadesApp {
         }
     }
     fn paint_shortcut_interactions(&self, ctx: &egui::Context, sw: f32, sh: f32) {
+        if let Some(ci) = self.overlay_sel_container {
+            if ci < self.config.containers.len() {
+                if let Some(r) = self.container_frame_rect(ci, sw, sh) {
+                    let p = ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        Id::new("overlay_sel_container"),
+                    ));
+                    p.rect_stroke(
+                        r,
+                        CornerRadius::same(6),
+                        Stroke::new(1.5, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 210)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
         if let Some((_ci, a, b)) = self.container_rect_sel {
             let r = Rect::from_two_pos(a, b);
             if r.width() > 0.5 || r.height() > 0.5 {
@@ -1265,7 +1295,36 @@ impl PalisadesApp {
             return;
         };
         let portal_items = self.portal_items_if_any(&c);
-        let panel_items: Vec<Item> = portal_items.unwrap_or_else(|| c.shortcuts.clone());
+        // Filtre recherche + type (mêmes règles que les conteneurs classiques).
+        let item_allowed = |it: &Item| -> bool {
+            if c.filter_enabled && !c.filter_pattern.trim().is_empty() {
+                let p = c.filter_pattern.trim().to_lowercase();
+                if !it.display_name().to_lowercase().contains(&p)
+                    && !it.launch_path().to_lowercase().contains(&p)
+                {
+                    return false;
+                }
+            }
+            if !c.filter_type.is_empty() && c.filter_type != "All" && it.category() != c.filter_type {
+                return false;
+            }
+            true
+        };
+        let panel_entries: Vec<(usize, Item)> = if let Some(items) = portal_items {
+            items
+                .into_iter()
+                .enumerate()
+                .filter(|(_, it)| item_allowed(it))
+                .collect()
+        } else {
+            c.shortcuts
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| item_allowed(it))
+                .map(|(i, it)| (i, it.clone()))
+                .collect()
+        };
+        let search_active = self.search_open.contains(&c.id);
         let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
         let mut content_zone_frame: Option<Rect> = None;
         let mut item_rects_frame: Vec<(usize, Rect)> = Vec::new();
@@ -1365,6 +1424,11 @@ impl PalisadesApp {
         let mut close_req = false;
         let mut launch_item: Option<Item> = None;
         let mut shell_req: Option<String> = None;
+        let mut panel_menu_click = false;
+        let mut panel_search_toggle = false;
+        let mut panel_search_close = false;
+        let mut panel_search_touch = false;
+        let mut panel_search_change: Option<String> = None;
         let was_renaming = self.android_rename.is_some();
         let mut rename_buf = self.android_rename.clone();
         let mut rename_commit = false;
@@ -1372,10 +1436,11 @@ impl PalisadesApp {
         let title_fs = c.android_header_font_size.clamp(14.0, 40.0);
         let line_h = title_fs * 1.35;
         let title_lines = c.android_title_max_lines() as f32;
+        // Bandeau de contrôle toujours présent (hamburger + loupe) même sans titre.
         let header_h = if c.android_show_header {
-            16.0 + line_h * title_lines + 10.0
+            (16.0 + line_h * title_lines + 10.0).max(40.0)
         } else {
-            0.0
+            40.0
         };
         let android_single_click =
             self.config.settings.containers_single_click || !c.open_on_double_click;
@@ -1416,18 +1481,124 @@ impl PalisadesApp {
                 // Clic sur le fond du panneau = fermer (les items/titre ajoutés
                 // après interceptent leur propre clic).
                 let bg_resp = ui.interact(panel_rect, Id::new(("android_bg", idx)), Sense::click());
+                // Boutons du panneau : hamburger (menu) + loupe (recherche).
+                let menu_btn = Rect::from_min_size(
+                    Pos2::new(panel_rect.left() + 8.0, panel_rect.top() + 5.0),
+                    Vec2::new(30.0, 28.0),
+                );
+                let search_btn = Rect::from_min_size(
+                    Pos2::new(panel_rect.right() - 38.0, panel_rect.top() + 5.0),
+                    Vec2::new(30.0, 28.0),
+                );
+                let menu_resp = ui.interact(menu_btn, Id::new(("android_menu_btn", idx)), Sense::click());
+                let search_resp = ui.interact(search_btn, Id::new(("android_search_btn", idx)), Sense::click());
+                for (r, resp) in [(menu_btn, &menu_resp), (search_btn, &search_resp)] {
+                    if resp.hovered() {
+                        p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x28));
+                    }
+                }
+                if menu_resp.hovered() || search_resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let ctrl_col = Color32::from_rgba_unmultiplied(255, 255, 255, 235);
+                {
+                    let cx = menu_btn.center().x;
+                    for dy in [-4.5f32, 0.0, 4.5] {
+                        let y = menu_btn.center().y + dy;
+                        p.line_segment(
+                            [Pos2::new(cx - 7.0, y), Pos2::new(cx + 7.0, y)],
+                            Stroke::new(1.5, ctrl_col),
+                        );
+                    }
+                    let sc = Pos2::new(search_btn.center().x - 1.5, search_btn.center().y - 1.5);
+                    let r = 5.0;
+                    p.circle_stroke(sc, r, Stroke::new(1.5, ctrl_col));
+                    p.line_segment(
+                        [Pos2::new(sc.x + r * 0.72, sc.y + r * 0.72), Pos2::new(sc.x + r + 2.5, sc.y + r + 2.5)],
+                        Stroke::new(1.5, ctrl_col),
+                    );
+                }
+                if menu_resp.clicked() {
+                    panel_menu_click = true;
+                }
+                if search_resp.clicked() {
+                    panel_search_toggle = true;
+                }
                 let title_rect = Rect::from_min_max(
-                    Pos2::new(panel_rect.left() + 16.0, panel_rect.top() + 16.0),
+                    Pos2::new(panel_rect.left() + 42.0, panel_rect.top() + 10.0),
                     Pos2::new(
-                        panel_rect.right() - 16.0,
-                        (panel_rect.top() + 16.0 + line_h * title_lines).min(panel_rect.bottom() - 8.0),
+                        (panel_rect.right() - 42.0).max(panel_rect.left() + 46.0),
+                        (panel_rect.top() + 10.0 + line_h * title_lines).min(panel_rect.bottom() - 8.0),
                     ),
                 );
-                if c.android_show_header {
+                if search_active {
+                    let pill = Rect::from_min_size(
+                        Pos2::new(title_rect.left(), panel_rect.top() + 7.0),
+                        Vec2::new(title_rect.width().max(40.0), 28.0),
+                    );
+                    let pill_r = pill.shrink2(Vec2::new(0.0, 1.0));
+                    p.rect_filled(pill_r, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 0x33));
+                    p.rect_stroke(
+                        pill_r,
+                        CornerRadius::same(10),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x66)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let text_rect = Rect::from_min_max(
+                        Pos2::new(pill_r.left() + 8.0, pill_r.top() + 1.0),
+                        Pos2::new(pill_r.right() - 6.0, pill_r.bottom() - 1.0),
+                    );
+                    let mut q = c.filter_pattern.clone();
+                    let just_opened = self
+                        .search_activity
+                        .get(&c.id)
+                        .map(|t| t.elapsed() < Duration::from_millis(250))
+                        .unwrap_or(false);
+                    let out = ui
+                        .scope(|ui| {
+                            ui.visuals_mut().extreme_bg_color = Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.hovered.bg_fill = Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.active.bg_fill = Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+                            ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
+                            ui.visuals_mut().widgets.active.bg_stroke = Stroke::NONE;
+                            ui.visuals_mut().selection.bg_fill = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 90);
+                            let te = egui::TextEdit::singleline(&mut q)
+                                .frame(egui::Frame::NONE)
+                                .desired_width((text_rect.width() - 4.0).max(20.0))
+                                .font(FontId::proportional(13.0))
+                                .text_color(Color32::WHITE)
+                                .hint_text(egui::RichText::new("Search...").color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
+                            let mut r = ui.put(text_rect, te);
+                            if just_opened {
+                                r.request_focus();
+                            }
+                            if textedit::context_menu(ui, &r, &mut q, false) {
+                                r.mark_changed();
+                            }
+                            r
+                        })
+                        .inner;
+                    if out.changed() {
+                        panel_search_change = Some(q);
+                        panel_search_touch = true;
+                    }
+                    if out.lost_focus() && !just_opened {
+                        panel_search_close = true;
+                    }
+                    let active_this = out.has_focus();
+                    let enter_esc = ctx.input(|i| {
+                        i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
+                    });
+                    if enter_esc && (active_this || just_opened) {
+                        panel_search_close = true;
+                    }
+                } else if c.android_show_header {
                     if let Some(buf) = rename_buf.as_mut() {
                         let edit_rect = Rect::from_min_size(
-                            Pos2::new(panel_rect.left() + 12.0, panel_rect.top() + 10.0),
-                            Vec2::new((panel_w - 24.0).max(40.0), line_h + 12.0),
+                            Pos2::new(panel_rect.left() + 42.0, panel_rect.top() + 8.0),
+                            Vec2::new((panel_w - 84.0).max(40.0), line_h + 12.0),
                         );
                         let out = ui
                             .scope(|ui| {
@@ -1468,7 +1639,7 @@ impl PalisadesApp {
                             c.name.clone(),
                             semibold(title_fs),
                             Color32::WHITE,
-                            (panel_w - 32.0).max(40.0),
+                            title_rect.width().max(40.0),
                         );
                         job.wrap.max_rows = max_lines;
                         job.wrap.break_anywhere = max_lines == 1;
@@ -1502,93 +1673,64 @@ impl PalisadesApp {
                             egui::ScrollArea::vertical()
                                 .id_salt(("android_panel_scroll", idx))
                                 .show(ui, |ui| {
-                                    let icon_sz = c.android_icon_size.clamp(32.0, 120.0);
-                                    let gap = c.android_icon_gap.clamp(0.0, 40.0);
-                                    let max_lines = c.android_shortcut_max_lines();
                                     let single_click = android_single_click;
-                                    let label_h = if max_lines <= 1 {
-                                        18.0
-                                    } else {
-                                        13.0 * 1.2 * max_lines as f32 + 4.0
-                                    };
-                                    let item_w = icon_sz + 20.0 + 2.0 * gap;
-                                    let item_h = icon_sz + 16.0 + 6.0 + label_h + 2.0 * gap;
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                                        for (ii, item) in panel_items.iter().enumerate() {
-                                            let (cell_r, resp) = ui.allocate_exact_size(
-                                                Vec2::new(item_w, item_h),
+                                    if c.view_mode == "Details" {
+                                        // Affichage ligne par ligne (comme les
+                                        // conteneurs classiques en mode Details).
+                                        for (orig, item) in panel_entries.iter() {
+                                            let row_w = ui.available_width().max(80.0);
+                                            let (row_rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(row_w, 28.0),
                                                 Sense::click(),
                                             );
-                                            let clipped = cell_r.intersect(ui.clip_rect());
+                                            let clipped = row_rect.intersect(ui.clip_rect());
                                             if clipped.is_positive() {
-                                                item_rects_frame.push((ii, clipped));
+                                                item_rects_frame.push((*orig, clipped));
                                             }
-                                            if sel_set.contains(&ii) || self.selected_item == Some((idx, ii)) {
-                                                ui.painter().rect_filled(
-                                                    cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
-                                                    CornerRadius::same(14),
-                                                    Color32::from_rgba_unmultiplied(125, 211, 252, 80),
+                                            let sel = sel_set.contains(orig)
+                                                || self.selected_item == Some((idx, *orig));
+                                            let p = ui.painter().clone();
+                                            if sel {
+                                                p.rect_filled(
+                                                    row_rect,
+                                                    CornerRadius::same(6),
+                                                    Color32::from_rgba_unmultiplied(125, 211, 252, 70),
+                                                );
+                                            } else if resp.hovered() {
+                                                p.rect_filled(
+                                                    row_rect,
+                                                    CornerRadius::same(6),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 0x25),
                                                 );
                                             }
-                                            if resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
-                                                    CornerRadius::same(14),
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 0x18),
-                                                );
-                                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                            }
-                                            let border = cell_r.shrink(gap);
-                                            let tile = Rect::from_min_size(
-                                                Pos2::new(
-                                                    border.center().x - icon_sz * 0.5,
-                                                    border.top() + 8.0,
-                                                ),
-                                                Vec2::splat(icon_sz),
+                                            let ic_rect = Rect::from_min_size(
+                                                Pos2::new(row_rect.left() + 6.0, row_rect.center().y - 11.0),
+                                                Vec2::new(22.0, 22.0),
                                             );
                                             if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
-                                                ui.painter().image(
+                                                p.image(
                                                     t.id,
-                                                    tile,
+                                                    ic_rect,
                                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                                     Color32::WHITE,
                                                 );
                                             } else {
-                                                let initials: String = item
-                                                    .display_name()
-                                                    .chars()
-                                                    .take(2)
-                                                    .collect::<String>()
-                                                    .to_uppercase();
-                                                let p = ui.painter();
-                                                p.rect_filled(tile, CornerRadius::same(12), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
-                                                p.text(
-                                                    tile.center(),
-                                                    Align2::CENTER_CENTER,
-                                                    if initials.is_empty() { "?".to_string() } else { initials },
-                                                    FontId::proportional((icon_sz * 0.36).clamp(12.0, 40.0)),
-                                                    Color32::WHITE,
+                                                p.rect_filled(
+                                                    ic_rect,
+                                                    CornerRadius::same(5),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
                                                 );
                                             }
-                                            let label_y = tile.bottom() + 6.0;
-                                            let mut job = egui::text::LayoutJob::simple(
-                                                item.display_name(),
+                                            p.text(
+                                                Pos2::new(ic_rect.right() + 8.0, row_rect.center().y),
+                                                Align2::LEFT_CENTER,
+                                                truncate_name(&item.display_name(), 48),
                                                 FontId::proportional(13.0),
                                                 Color32::WHITE,
-                                                icon_sz.max(40.0),
                                             );
-                                            job.wrap.max_rows = max_lines;
-                                            job.wrap.break_anywhere = max_lines == 1;
-                                            job.wrap.overflow_character = Some('…');
-                                            job.halign = egui::Align::Center;
-                                            let galley = ui.painter().layout_job(job);
-                                            // halign = Center : glyphes centrés autour de x = 0.
-                                            ui.painter().galley(
-                                                Pos2::new(border.center().x, label_y),
-                                                galley,
-                                                Color32::WHITE,
-                                            );
+                                            if resp.hovered() {
+                                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
                                             let launch_it = resp.double_clicked()
                                                 || (resp.clicked() && single_click);
                                             if launch_it && !closing {
@@ -1601,7 +1743,107 @@ impl PalisadesApp {
                                                 }
                                             }
                                         }
-                                    });
+                                    } else {
+                                        let icon_sz = c.android_icon_size.clamp(32.0, 120.0);
+                                        let gap = c.android_icon_gap.clamp(0.0, 40.0);
+                                        let max_lines = c.android_shortcut_max_lines();
+                                        let label_h = if max_lines <= 1 {
+                                            18.0
+                                        } else {
+                                            13.0 * 1.2 * max_lines as f32 + 4.0
+                                        };
+                                        let item_w = icon_sz + 20.0 + 2.0 * gap;
+                                        let item_h = icon_sz + 16.0 + 6.0 + label_h + 2.0 * gap;
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                                            for (orig, item) in panel_entries.iter() {
+                                                let (cell_r, resp) = ui.allocate_exact_size(
+                                                    Vec2::new(item_w, item_h),
+                                                    Sense::click(),
+                                                );
+                                                let clipped = cell_r.intersect(ui.clip_rect());
+                                                if clipped.is_positive() {
+                                                    item_rects_frame.push((*orig, clipped));
+                                                }
+                                                if sel_set.contains(orig) || self.selected_item == Some((idx, *orig)) {
+                                                    ui.painter().rect_filled(
+                                                        cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
+                                                        CornerRadius::same(14),
+                                                        Color32::from_rgba_unmultiplied(125, 211, 252, 80),
+                                                    );
+                                                }
+                                                if resp.hovered() {
+                                                    ui.painter().rect_filled(
+                                                        cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
+                                                        CornerRadius::same(14),
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 0x18),
+                                                    );
+                                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+                                                let border = cell_r.shrink(gap);
+                                                let tile = Rect::from_min_size(
+                                                    Pos2::new(
+                                                        border.center().x - icon_sz * 0.5,
+                                                        border.top() + 8.0,
+                                                    ),
+                                                    Vec2::splat(icon_sz),
+                                                );
+                                                if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
+                                                    ui.painter().image(
+                                                        t.id,
+                                                        tile,
+                                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                                        Color32::WHITE,
+                                                    );
+                                                } else {
+                                                    let initials: String = item
+                                                        .display_name()
+                                                        .chars()
+                                                        .take(2)
+                                                        .collect::<String>()
+                                                        .to_uppercase();
+                                                    let p = ui.painter();
+                                                    p.rect_filled(tile, CornerRadius::same(12), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                                                    p.text(
+                                                        tile.center(),
+                                                        Align2::CENTER_CENTER,
+                                                        if initials.is_empty() { "?".to_string() } else { initials },
+                                                        FontId::proportional((icon_sz * 0.36).clamp(12.0, 40.0)),
+                                                        Color32::WHITE,
+                                                    );
+                                                }
+                                                let label_y = tile.bottom() + 6.0;
+                                                let mut job = egui::text::LayoutJob::simple(
+                                                    item.display_name(),
+                                                    FontId::proportional(13.0),
+                                                    Color32::WHITE,
+                                                    icon_sz.max(40.0),
+                                                );
+                                                job.wrap.max_rows = max_lines;
+                                                job.wrap.break_anywhere = max_lines == 1;
+                                                job.wrap.overflow_character = Some('…');
+                                                job.halign = egui::Align::Center;
+                                                let galley = ui.painter().layout_job(job);
+                                                // halign = Center : glyphes centrés autour de x = 0.
+                                                ui.painter().galley(
+                                                    Pos2::new(border.center().x, label_y),
+                                                    galley,
+                                                    Color32::WHITE,
+                                                );
+                                                let launch_it = resp.double_clicked()
+                                                    || (resp.clicked() && single_click);
+                                                if launch_it && !closing {
+                                                    launch_item = Some(item.clone());
+                                                }
+                                                if resp.clicked_by(egui::PointerButton::Secondary) {
+                                                    let path = item.launch_path();
+                                                    if !path.is_empty() {
+                                                        shell_req = Some(path);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
                                 });
                         },
                     );
@@ -1618,6 +1860,185 @@ impl PalisadesApp {
             }
             if !item_rects_frame.is_empty() {
                 self.container_item_rects.insert(idx, item_rects_frame);
+            }
+        }
+
+        // Recherche inline du panneau Android (mêmes règles que les conteneurs).
+        if panel_search_toggle {
+            if self.search_open.contains(&c.id) {
+                self.search_open.remove(&c.id);
+                self.search_activity.remove(&c.id);
+                self.config.containers[idx].filter_pattern.clear();
+                self.config.containers[idx].filter_enabled = false;
+                self.mark_dirty();
+            } else {
+                self.search_open.insert(c.id.clone());
+                self.search_activity.insert(c.id.clone(), Instant::now());
+            }
+        }
+        if panel_search_touch {
+            self.search_activity.insert(c.id.clone(), Instant::now());
+        }
+        if let Some(q) = panel_search_change {
+            self.config.containers[idx].filter_pattern = q.clone();
+            self.config.containers[idx].filter_enabled = !q.trim().is_empty();
+            self.mark_dirty();
+        }
+        if panel_search_close {
+            self.search_open.remove(&c.id);
+            self.search_activity.remove(&c.id);
+            self.config.containers[idx].filter_pattern.clear();
+            self.config.containers[idx].filter_enabled = false;
+            self.mark_dirty();
+        }
+        // Menu hamburger du panneau Android.
+        if panel_menu_click && !closing {
+            self.menu_for = Some(idx);
+            self.ctx_menu_for = None;
+            self.item_menu = None;
+            self.widget_menu = None;
+        }
+        if self.menu_for == Some(idx) {
+            let filter = |val: &str, label: &str| {
+                menu::Entry::check(&format!("filter:{}", val), label, c.filter_type == val)
+            };
+            let entries = vec![
+                menu::Entry::item("create", "Create shortcut"),
+                menu::Entry::sep(),
+                menu::Entry::sub("Display", vec![
+                    menu::Entry::sub("Filter", vec![
+                        filter("All", "All"),
+                        filter("Applications", "Programs"),
+                        filter("Documents", "Documents"),
+                        filter("Folders", "Folders"),
+                    ]),
+                    menu::Entry::sep(),
+                    menu::Entry::check("counter", "Show counters", c.show_counter),
+                    menu::Entry::sep(),
+                    menu::Entry::sub("View mode", vec![
+                        menu::Entry::check("view:Icons", "Icons", c.view_mode != "Details"),
+                        menu::Entry::check("view:Details", "Details", c.view_mode == "Details"),
+                    ]),
+                    menu::Entry::sep(),
+                    menu::Entry::sub("Icon size", vec![
+                        menu::Entry::item("asize:32", "Small (32)"),
+                        menu::Entry::item("asize:42", "Medium (42)"),
+                        menu::Entry::item("asize:56", "Large (56)"),
+                        menu::Entry::item("asize:72", "X-Large (72)"),
+                    ]),
+                ]).with_icon("🎨"),
+                menu::Entry::sub("Options", vec![
+                    menu::Entry::check("autohide", "Auto-close when idle", c.auto_hide),
+                    menu::Entry::check("lock", "Lock", c.is_locked),
+                    menu::Entry::check("header", "Show panel title", c.android_show_header),
+                ]).with_icon("⚙"),
+                menu::Entry::sep(),
+                menu::Entry::sub("Actions", vec![
+                    menu::Entry::item("sort", "Sort all"),
+                    menu::Entry::item("refresh", "Refresh"),
+                    menu::Entry::item("rename", "Rename"),
+                ]).with_icon("⚡"),
+                menu::Entry::sub("Configuration", vec![
+                    menu::Entry::item("settings", "Settings"),
+                    menu::Entry::item("setdefault", "Set as default"),
+                ]).with_icon("🔧"),
+                menu::Entry::sep(),
+                menu::Entry::item("delete", "Delete"),
+            ];
+            let (rect, clicked) = menu::show(
+                ctx,
+                Id::new(("android_hamburger", idx)),
+                Pos2::new(final_rect.left() + 8.0, final_rect.top() + 38.0),
+                &entries,
+                218.0,
+            );
+            self.menu_rect = Some(rect);
+            if let Some(id) = clicked {
+                self.menu_for = None;
+                match id.as_str() {
+                    "create" | "settings" => {
+                        self.selected_container = Some(idx);
+                        self.selected_gadget = None;
+                        self.dash_page = DashPage::Containers;
+                        self.dashboard_open = true;
+                        self.dashboard_focus = 3;
+                    }
+                    "counter" => {
+                        self.config.containers[idx].show_counter = !c.show_counter;
+                        self.mark_dirty();
+                    }
+                    "autohide" => {
+                        self.config.containers[idx].auto_hide = !c.auto_hide;
+                        if c.auto_hide {
+                            self.auto_hide_leave.remove(&c.id);
+                        } else {
+                            self.auto_hide_leave.insert(c.id.clone(), Instant::now());
+                        }
+                        self.mark_dirty();
+                    }
+                    "lock" => {
+                        self.config.containers[idx].is_locked = !c.is_locked;
+                        self.mark_dirty();
+                    }
+                    "header" => {
+                        self.config.containers[idx].android_show_header = !c.android_show_header;
+                        self.mark_dirty();
+                    }
+                    "sort" => {
+                        self.config.containers[idx].shortcuts.sort_by(|a, b| {
+                            a.category().cmp(&b.category()).then_with(|| {
+                                a.display_name()
+                                    .to_lowercase()
+                                    .cmp(&b.display_name().to_lowercase())
+                            })
+                        });
+                        self.mark_dirty();
+                    }
+                    "refresh" => {
+                        self.icons = IconCache::default();
+                        if !c.folder_portal_path.is_empty() {
+                            self.portal_cache.remove(&c.folder_portal_path);
+                        }
+                    }
+                    "rename" => {
+                        self.android_rename = Some(c.name.clone());
+                    }
+                    "setdefault" => {
+                        self.config.defaults = self.config.containers[idx].clone();
+                        self.mark_dirty();
+                    }
+                    "delete" => {
+                        let removed_id = self.config.containers[idx].id.clone();
+                        self.config.containers.remove(idx);
+                        if self.open_android.as_deref() == Some(removed_id.as_str()) {
+                            self.open_android = None;
+                            self.android_closing = false;
+                            self.android_rename = None;
+                        }
+                        self.container_selected.clear();
+                        self.container_rect_sel = None;
+                        self.shortcut_drag = None;
+                        self.selected_item = None;
+                        self.overlay_sel_container = None;
+                        if self.selected_container == Some(idx) {
+                            self.selected_container = None;
+                        }
+                        self.mark_dirty();
+                        return;
+                    }
+                    other => {
+                        if let Some(v) = other.strip_prefix("filter:") {
+                            self.config.containers[idx].filter_type = v.to_string();
+                            self.mark_dirty();
+                        } else if let Some(v) = other.strip_prefix("view:") {
+                            self.config.containers[idx].view_mode = v.to_string();
+                            self.mark_dirty();
+                        } else if let Some(v) = other.strip_prefix("asize:") {
+                            self.config.containers[idx].android_icon_size = v.parse().unwrap_or(42.0);
+                            self.mark_dirty();
+                        }
+                    }
+                }
             }
         }
 
@@ -1661,6 +2082,13 @@ impl PalisadesApp {
         if close_req && !self.android_closing {
             self.android_closing = true;
             self.android_rename = None;
+            if self.menu_for == Some(idx) {
+                self.menu_for = None;
+            }
+            self.search_open.remove(&c.id);
+            self.search_activity.remove(&c.id);
+            self.config.containers[idx].filter_pattern.clear();
+            self.config.containers[idx].filter_enabled = false;
             self.android_anim
                 .update(false, Instant::now(), c.android_animation_duration_ms);
             ctx.request_repaint();
@@ -1879,7 +2307,7 @@ impl PalisadesApp {
             ui_ppp: 1.0,
             dash_container_list: false,
             dash_search: String::new(),
-            dash_search_all: true,
+            dash_page_search: String::new(),
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
@@ -1930,6 +2358,7 @@ impl PalisadesApp {
             container_item_rects: HashMap::new(),
             container_content_rects: HashMap::new(),
             android_panel_rect: None,
+            overlay_sel_container: None,
             desktop_selected: HashSet::new(),
             desktop_drag: None,
             desktop_last_click: None,
@@ -3165,6 +3594,9 @@ impl PalisadesApp {
         if secondary_pressed && !self.suspended && !on_overlay_ui && !menus_open {
             if let Some(icon_idx) = self.desktop_icon_at(pos) {
                 let path = self.desktop_icons[icon_idx].path.clone();
+                self.selected_item = None;
+                self.container_selected.clear();
+                self.overlay_sel_container = None;
                 if !self.desktop_selected.contains(&path) {
                     self.desktop_selected.clear();
                     self.desktop_selected.insert(path.clone());
@@ -3183,6 +3615,11 @@ impl PalisadesApp {
             if !on_overlay_ui && !menus_open {
                 if let Some(icon_idx) = self.desktop_icon_at(pos) {
                     let path = self.desktop_icons[icon_idx].path.clone();
+                    // Une sélection d'icône bureau remplace la sélection de
+                    // raccourcis/conteneur (sinon Suppr visait encore l'ancien item).
+                    self.selected_item = None;
+                    self.container_selected.clear();
+                    self.overlay_sel_container = None;
                     let now = Instant::now();
                     let double = self
                         .desktop_last_click
@@ -3243,6 +3680,9 @@ impl PalisadesApp {
                     if !ctrl {
                         self.desktop_selected.clear();
                     }
+                    self.selected_item = None;
+                    self.container_selected.clear();
+                    self.overlay_sel_container = None;
                     self.draw_rect = Some((pos, pos));
                 }
             }
@@ -3546,8 +3986,52 @@ impl PalisadesApp {
                     c.auto_hide_delay_ms,
                 )
             };
-            if !visible || curtain || android {
+            if !visible || curtain {
                 self.auto_hide_leave.remove(&id);
+                self.container_suppressed.remove(&id);
+                continue;
+            }
+            if android {
+                // Dossier Android : Auto-Hide ferme le panneau ouvert après un
+                // délai sans mouvement/saisie souris (même réglage que les
+                // conteneurs classiques).
+                let open_this =
+                    self.open_android.as_deref() == Some(id.as_str()) && !self.android_closing;
+                if open_this && auto {
+                    let active = ctx.input(|i| {
+                        i.pointer.delta() != Vec2::ZERO
+                            || i.pointer.any_pressed()
+                            || i.smooth_scroll_delta != Vec2::ZERO
+                            || !i.events.is_empty()
+                    });
+                    if active {
+                        self.auto_hide_leave.insert(id.clone(), now);
+                    }
+                    let last = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
+                    let delay = Duration::from_secs_f32(
+                        (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
+                    );
+                    let elapsed = now.saturating_duration_since(last);
+                    if elapsed >= delay && !ctx.input(|i| i.pointer.primary_down()) {
+                        self.android_closing = true;
+                        self.android_rename = None;
+                        if self.menu_for == Some(idx) {
+                            self.menu_for = None;
+                        }
+                        self.search_open.remove(&id);
+                        self.search_activity.remove(&id);
+                        self.config.containers[idx].filter_pattern.clear();
+                        self.config.containers[idx].filter_enabled = false;
+                        let dur = self.config.containers[idx].android_animation_duration_ms;
+                        self.android_anim.update(false, now, dur);
+                        self.auto_hide_leave.remove(&id);
+                        ctx.request_repaint();
+                    } else if !active {
+                        ctx.request_repaint_after(delay.saturating_sub(elapsed));
+                    }
+                } else {
+                    self.auto_hide_leave.remove(&id);
+                }
                 self.container_suppressed.remove(&id);
                 continue;
             }
@@ -3933,6 +4417,75 @@ impl PalisadesApp {
         }
         self.mark_dirty();
     }
+    /// Supprime la sélection courante de raccourcis (mono ou multi, conteneur
+    /// classique, panneau Android ou dossier portail). Retourne vrai si quelque
+    /// chose a été supprimé.
+    fn delete_selected_shortcuts(&mut self) -> bool {
+        let mut targets: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (ci, set) in &self.container_selected {
+            if !set.is_empty() && *ci < self.config.containers.len() {
+                targets.push((*ci, set.iter().copied().collect()));
+            }
+        }
+        if targets.is_empty() {
+            if let Some((ci, ii)) = self.selected_item {
+                if ci < self.config.containers.len() {
+                    targets.push((ci, vec![ii]));
+                }
+            }
+        }
+        let mut any = false;
+        for (ci, mut idxs) in targets {
+            let portal = !self.config.containers[ci].folder_portal_path.trim().is_empty();
+            if portal {
+                let c = self.config.containers[ci].clone();
+                if let Some(items) = self.portal_items_if_any(&c) {
+                    idxs.sort_unstable();
+                    idxs.dedup();
+                    let mut removed_any = false;
+                    for &ii in idxs.iter().rev() {
+                        if let Some(it) = items.get(ii) {
+                            let path = if !it.shortcut_path.is_empty() {
+                                it.shortcut_path.clone()
+                            } else {
+                                it.target_path.clone()
+                            };
+                            if !path.is_empty() && shell::recycle_path(&path) {
+                                removed_any = true;
+                            }
+                        }
+                    }
+                    if removed_any {
+                        self.portal_cache.remove(&c.folder_portal_path);
+                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                        any = true;
+                    }
+                }
+            } else {
+                idxs.sort_unstable();
+                idxs.dedup();
+                let len = self.config.containers[ci].shortcuts.len();
+                idxs.retain(|&i| i < len);
+                let mut last_removed = None;
+                for &ii in idxs.iter().rev() {
+                    let removed = self.config.containers[ci].shortcuts.remove(ii);
+                    last_removed = Some((ci, removed, ii));
+                }
+                if let Some(u) = last_removed {
+                    self.undo_delete = Some(u);
+                    any = true;
+                }
+            }
+            self.container_selected.remove(&ci);
+            if self.selected_item.map(|(c, _)| c) == Some(ci) {
+                self.selected_item = None;
+            }
+        }
+        if any {
+            self.mark_dirty();
+        }
+        any
+    }
     fn handle_keyboard(&mut self, ctx: &egui::Context, sw: f32, sh: f32) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -3956,14 +4509,8 @@ impl PalisadesApp {
             None
         };
         if del {
-            if let Some((ci, ii)) = self.selected_item {
-                if ci < self.config.containers.len() && ii < self.config.containers[ci].shortcuts.len() {
-                    let item = self.config.containers[ci].shortcuts.remove(ii);
-                    self.undo_delete = Some((ci, item, ii));
-                    self.selected_item = None;
-                    self.mark_dirty();
-                }
-            } else if !self.desktop_selected.is_empty() {
+            let mut handled = self.delete_selected_shortcuts();
+            if !handled && !self.desktop_selected.is_empty() {
                 let paths: Vec<String> = self
                     .desktop_icons
                     .iter()
@@ -3971,6 +4518,33 @@ impl PalisadesApp {
                     .map(|i| i.path.clone())
                     .collect();
                 self.delete_desktop_paths(&paths);
+                handled = true;
+            }
+            if !handled {
+                if let Some(ci) = self.overlay_sel_container {
+                    if ci < self.config.containers.len() {
+                        let removed_id = self.config.containers[ci].id.clone();
+                        self.config.containers.remove(ci);
+                        if self.open_android.as_deref() == Some(removed_id.as_str()) {
+                            self.open_android = None;
+                            self.android_closing = false;
+                            self.android_rename = None;
+                        }
+                        self.container_selected.clear();
+                        self.container_rect_sel = None;
+                        self.shortcut_drag = None;
+                        self.selected_item = None;
+                        self.overlay_sel_container = None;
+                        if self.selected_container == Some(ci) {
+                            self.selected_container = None;
+                        } else if let Some(s) = self.selected_container {
+                            if s > ci {
+                                self.selected_container = Some(s - 1);
+                            }
+                        }
+                        self.mark_dirty();
+                    }
+                }
             }
         }
         if self.selected_item.is_none() {
@@ -4501,6 +5075,10 @@ impl PalisadesApp {
                 .football
                 .fav_rect
                 .map_or(false, |r| r.contains(pointer) || r.contains(ui_ptr));
+        // Panneau Android ouvert = modal : le clic hors panneau ferme le panneau,
+        // il ne doit pas lancer le rectangle de sélection du bureau par-dessus.
+        let android_modal = self.open_android.is_some();
+        let shortcut_busy = self.shortcut_drag.is_some() || self.container_rect_sel.is_some();
         // Couche bureau : l'overlay reste cliquable sur tout l'ecran (il est en bas
         // du z-order, donc les fenetres au-dessus gardent leurs clics) pour le trace
         // de rectangle au clic gauche et les icones du bureau.
@@ -4514,7 +5092,7 @@ impl PalisadesApp {
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
-        self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit, any_menu_open, pointer, sw, sh);
+        self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy, any_menu_open, pointer, sw, sh);
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
@@ -4864,6 +5442,11 @@ impl PalisadesApp {
                     self.open_android = Some(c.id.clone());
                     self.android_closing = false;
                     self.android_rename = None;
+                    self.overlay_sel_container = Some(idx);
+                    self.desktop_selected.clear();
+                    self.selected_item = None;
+                    self.container_selected.remove(&idx);
+                    self.auto_hide_leave.insert(c.id.clone(), Instant::now());
                     self.android_anim = anim::ExpandAnimator::default();
                     self.android_anim.update(true, Instant::now(), c.android_animation_duration_ms);
                     ctx.request_repaint();
@@ -4923,6 +5506,7 @@ impl PalisadesApp {
             let mut search_close = false;
             let mut unlock_attempt: Option<String> = None;
             let mut ctx_menu_open: Option<Pos2> = None;
+            let mut select_container_click = false;
             let is_locked_screen = c.is_password_locked && !self.unlocked.contains(&c.id);
             let lock_pw_initial = self.lock_inputs.get(&c.id).cloned().unwrap_or_default();
             let mut lock_pw = lock_pw_initial.clone();
@@ -4974,6 +5558,9 @@ impl PalisadesApp {
                     // click_and_drag : sans le sens click, clicked_by(Secondary) n'est
                     // jamais vrai (clic droit cassé sur les containers et widgets).
                     let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::click_and_drag());
+                    if drag_resp.clicked() {
+                        select_container_click = true;
+                    }
                     let header_drag_zone = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 34.0));
                     let press_origin = ctx.input(|i| i.pointer.press_origin());
                     // Conteneur avec raccourcis : le corps sert au rectangle de
@@ -5606,6 +6193,12 @@ impl PalisadesApp {
                             }
                         });
                 });
+            if select_container_click {
+                self.overlay_sel_container = Some(idx);
+                self.desktop_selected.clear();
+                self.selected_item = None;
+                self.container_selected.remove(&idx);
+            }
             if let Some(z) = content_zone_frame {
                 self.container_content_rects.insert(idx, z);
             }
@@ -5863,6 +6456,11 @@ impl PalisadesApp {
                         ItemAction::Select => {
                             let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
                             self.selected_item = Some((idx, orig));
+                            let mut s = HashSet::new();
+                            s.insert(orig);
+                            self.container_selected.insert(idx, s);
+                            self.desktop_selected.clear();
+                            self.overlay_sel_container = None;
                         }
                         ItemAction::Remove => {
                             if !portal_mode {
@@ -6103,10 +6701,17 @@ impl PalisadesApp {
                             self.config.defaults = self.config.containers[idx].clone();
                         }
                         HamburgerAction::Delete => {
+                            let removed_id = self.config.containers[idx].id.clone();
                             self.config.containers.remove(idx);
                             self.container_selected.clear();
                             self.container_rect_sel = None;
                             self.shortcut_drag = None;
+                            if self.open_android.as_deref() == Some(removed_id.as_str()) {
+                                self.open_android = None;
+                                self.android_closing = false;
+                                self.android_rename = None;
+                            }
+                            self.overlay_sel_container = None;
                             self.mark_dirty();
                             break;
                         }
@@ -9431,5 +10036,217 @@ mod tests {
         assert!(!out.shapes.is_empty());
         let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
+    fn android_folder_details_view_and_filter_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-details".to_string();
+        c.name = "Apps".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 150.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 10.0;
+        c.view_mode = "Details".to_string();
+        c.shortcuts = ["Alpha", "Beta", "Gamma"]
+            .iter()
+            .map(|n| Item { name: (*n).to_string(), ..Default::default() })
+            .collect();
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_android = Some("android-details".to_string());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 3, "3 lignes en mode Details");
+        let h = rects[0].1.height();
+        assert!((h - 28.0).abs() < 1.5, "hauteur ligne Details: {}", h);
+        // Filtre recherche du panneau : ne garde que Beta.
+        app.config.containers[0].filter_enabled = true;
+        app.config.containers[0].filter_pattern = "Beta".to_string();
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 1, "filtre panneau Android");
+        assert_eq!(rects[0].0, 1, "index d'origine conservé");
+        // Hamburger + loupe dans le panneau ouvert.
+        let (_, pr) = app.android_panel_rect.expect("rect panneau");
+        let menu_pos = Pos2::new(pr.left() + 8.0 + 15.0, pr.top() + 5.0 + 14.0);
+        click_overlay(&ctx, &mut app, size, menu_pos);
+        assert_eq!(app.menu_for, Some(0), "menu hamburger Android ouvert");
+        app.menu_for = None;
+        let search_pos = Pos2::new(pr.right() - 38.0 + 15.0, pr.top() + 5.0 + 14.0);
+        click_overlay(&ctx, &mut app, size, search_pos);
+        assert!(
+            app.search_open.contains("android-details"),
+            "loupe Android ouvre la recherche"
+        );
+    }
+
+    #[test]
+    fn android_panel_drag_does_not_draw_desktop_marquee_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-drag".to_string();
+        c.name = "Apps".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 150.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 10.0;
+        c.shortcuts = ["One", "Two", "Three", "Four"]
+            .iter()
+            .map(|n| Item { name: (*n).to_string(), ..Default::default() })
+            .collect();
+        cfg.containers.push(c);
+        let mut b = Container::default();
+        b.id = "target-b".to_string();
+        b.name = "B".to_string();
+        b.x = 900.0;
+        b.y = 520.0;
+        b.width = 300.0;
+        b.height = 150.0;
+        b.is_expanded = true;
+        cfg.containers.push(b);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_android = Some("android-drag".to_string());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 4);
+        let r0 = rects[0].1;
+        let r1 = rects[1].1;
+        // Marquee depuis le bas vide du panneau vers les 2 premiers items.
+        let zone = app.container_content_rects.get(&0).copied().expect("zone panneau");
+        let start = Pos2::new(zone.left() + 2.0, zone.bottom() - 4.0);
+        let end = Pos2::new(r1.right() - 2.0, r0.top() + 2.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.container_selected.get(&0).map(|s| s.len()), Some(2));
+        assert!(app.draw_rect.is_none());
+        // Drag des 2 éléments sélectionnés vers le conteneur B.
+        let target = Pos2::new(1000.0, 600.0);
+        let p0 = app.container_item_rects.get(&0).unwrap()[0].1.center();
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p0)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p0), ev_btn(p0, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(target)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(
+            app.draw_rect.is_none(),
+            "pas de rectangle de bureau dessiné pendant le drag Android"
+        );
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(target, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.config.containers[0].shortcuts.len(), 2);
+        assert_eq!(app.config.containers[1].shortcuts.len(), 2);
+    }
+
+    #[test]
+    fn delete_key_removes_selected_shortcuts_and_selected_container_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "del-test".to_string();
+        c.name = "Del".to_string();
+        c.x = 100.0;
+        c.y = 100.0;
+        c.width = 300.0;
+        c.height = 200.0;
+        c.is_expanded = true;
+        c.shortcuts = ["A", "B", "C"]
+            .iter()
+            .map(|n| Item { name: (*n).to_string(), ..Default::default() })
+            .collect();
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        let mut sel = HashSet::new();
+        sel.insert(0usize);
+        sel.insert(2usize);
+        app.container_selected.insert(0, sel);
+        app.selected_item = Some((0, 0));
+        let del = egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let _ = test_frame_events(&ctx, size, vec![del.clone()], |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1, "sélection multi supprimée");
+        assert_eq!(app.config.containers[0].shortcuts[0].name, "B");
+        // Suppr sur un conteneur sélectionné sur l'overlay.
+        app.overlay_sel_container = Some(0);
+        app.selected_item = None;
+        app.container_selected.clear();
+        let _ = test_frame_events(&ctx, size, vec![del], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.config.containers.is_empty(), "conteneur supprimé par Suppr");
+        assert_eq!(app.overlay_sel_container, None);
+    }
+
+    #[test]
+    fn android_auto_close_after_idle_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "android-idle".to_string();
+        c.name = "Idle".to_string();
+        c.is_android_folder = true;
+        c.x = 300.0;
+        c.y = 150.0;
+        c.width = 96.0;
+        c.height = 96.0;
+        c.android_animation_duration_ms = 10.0;
+        c.auto_hide = true;
+        c.auto_hide_delay_ms = 1000.0;
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_android = Some("android-idle".to_string());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        app.auto_hide_leave
+            .insert("android-idle".to_string(), Instant::now() - Duration::from_secs(5));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.android_closing, "panneau Android fermé après inactivité");
+    }
+
+    #[test]
+    fn dashboard_current_page_search_filters_cards_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.dash_page = DashPage::Containers;
+        app.dash_page_search = "auto-close".to_string();
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let visible: Vec<String> = ctx
+            .data(|d| d.get_temp(Id::new("dash_visible_sections")))
+            .unwrap_or_default();
+        assert!(visible.iter().any(|s| s == "android folder settings"));
+        assert!(!visible.iter().any(|s| s == "behavior"));
+        app.dash_page_search.clear();
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let gone: Option<Vec<String>> = ctx.data(|d| d.get_temp(Id::new("dash_visible_sections")));
+        assert!(gone.is_none(), "filtre retiré quand la recherche est vide");
     }
 }

@@ -2,6 +2,16 @@
 
 ## Non publié
 
+### Correctifs et nouveautés : Post-it redimensionnable par sélection, Android Folder Details/recherche/auto-close, Suppr partout, drag Android, recherche page en haut (2026-12-20)
+- **Post-it > A+/A-** : les boutons sont toujours visibles (y compris sur une note de largeur par défaut) et le texte sélectionné garde sa sélection quand on clique sur la barre : seuls les caractères sélectionnés (ou la ligne du curseur) changent de taille.
+- **Android Folder > affichage ligne par ligne** : nouveau mode « Details » dans le menu hamburger du panneau et dans le dashboard (Android Folder Settings > View mode), avec icône + nom sur une ligne par élément.
+- **Android Folder > menu hamburger + loupe** : le panneau ouvert affiche un bouton hamburger (Create shortcut, Filter, View mode, Icon size, Auto-close, Lock, Sort, Rename, Settings, Delete…) et une loupe qui ouvre une recherche inline filtrant les éléments du panneau.
+- **Android Folder > auto-fermeture** : « Auto-close panel when idle » + « Close delay (ms, 0 = 1000) » dans le dashboard (et option dans le menu hamburger) ferment le panneau après un délai sans mouvement/saisie ; les conteneurs classiques gardent leur Auto-hide + délai (plage portée à 0–10000 ms).
+- **Touche Suppr partout** : supprime la sélection multiple de raccourcis (conteneurs classiques et panneau Android), les éléments d'un dossier portail (corbeille), le conteneur/dossier Android sélectionné au clic sur l'overlay, et les icônes du bureau même si un raccourci de conteneur était encore sélectionné avant ; repli de suppression si la corbeille Windows échoue.
+- **Drag dans un Android Folder** : le rectangle de sélection du bureau n'est plus dessiné par-dessus pendant qu'on déplace des éléments du panneau (panneau ouvert = modal pour le bureau).
+- **Dashboard > recherche** : la recherche de la page courante est en haut de la page (et non plus dans la sidebar) et masque les cartes/sections sans rapport ; la recherche « All pages » reste dans le menu latéral Palisades avec navigation vers la carte.
+- Tests : 80 verts (dont `saved_selection_survives_toolbar_focus_loss`, `android_folder_details_view_and_filter_headless`, `android_panel_drag_does_not_draw_desktop_marquee_headless`, `delete_key_removes_selected_shortcuts_and_selected_container_headless`, `android_auto_close_after_idle_headless`, `dashboard_current_page_search_filters_cards_headless`).
+
 ### Correctifs et nouveautés : Post-it multi-notes, Folder Portal Android, gaps Football négatifs, lignes des raccourcis classiques, recherche dashboard, sélection rectangle + drag (2026-12-20)
 - **Post-it > menus A et ☰** : corrigé pour de bon quand plusieurs notes sont sur le bureau (le rendu du 2e Post-it remettait le menu du 1er à zéro dans la même frame) ; le toggle est aussi ignoré s'il est rejoué sur une 2e passe egui de la même frame.
 - **Android Folder > Folder Portal** : renseigner un chemin dans la carte « Folder Portal » du dashboard fait maintenant afficher le contenu vivant du dossier dans le panneau Android (et dans l'aperçu 2×2 de la tuile), même si des raccourcis étaient stockés avant ; cache 10 s, lancement et clic droit shell comme les raccourcis classiques.
