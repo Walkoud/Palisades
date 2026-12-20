@@ -2,6 +2,13 @@
 
 ## Non publié
 
+### Fixes : filtre Following only, collision des containers fermés, z-order Android Folder, drag de Follow teams (2026-12-20)
+- **Follow teams** : ajout du filtre « Following only » (n'affiche que les ligues et équipes suivies, combinable avec la recherche).
+- **Containers fermés** : le snap et l'anti-collision au déplacement utilisent la hauteur visible (repliée) des autres containers au lieu de leur hauteur ouverte — on peut de nouveau placer un container juste en dessous d'un container fermé.
+- **Android Folder** : les tuiles sont dessinées avant les autres containers, donc un container ouvert par-dessus passe devant.
+- **Follow teams (drag)** : déplacer la fenêtre ne trace plus de rectangle de sélection sur le bureau (sa zone est exclue des interactions desktop).
+- Tests : 57 verts.
+
 ### Follow teams : vraie fenêtre de recherche + option « Show resize handle » + fermeture des menus en fade (2026-12-20)
 - **Football > Favorites** : fenêtre « Follow teams » 320×420 fidèle au .NET — champ de recherche (focus auto, accents ignorés, alias français), ligues proposées à cocher, équipes du monde ESPN chargées à la demande (endpoint `site.api /teams`, cache mémoire), compteur, bouton Refresh et bouton Close.
 - **Dashboard > Settings** : nouvelle carte « Desktop » avec « Show resize handle » (défaut activé) pour masquer la poignée visuelle des widgets/containers ; la zone de redimensionnement reste active.

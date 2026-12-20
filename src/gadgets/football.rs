@@ -270,6 +270,10 @@ pub struct FootballState {
     pub fav_focus_pending: bool,
     /// Chargement des équipes en cours.
     pub fav_loading: bool,
+    /// Filtre « Following only » de la fenêtre Favorites.
+    pub fav_following_only: bool,
+    /// Rect de la fenêtre Follow teams (pour ne pas dessiner sur l'overlay en la déplaçant).
+    pub fav_rect: Option<Rect>,
     pub cfg: FootballConfig,
     // Filtres rapides (barres au survol).
     pub filter_finished_only: bool,
@@ -339,6 +343,8 @@ impl Default for FootballState {
             fav_search: String::new(),
             fav_focus_pending: false,
             fav_loading: false,
+            fav_following_only: false,
+            fav_rect: None,
             cfg: FootballConfig::default(),
             filter_finished_only: false,
             filter_date: None,
@@ -1206,6 +1212,7 @@ impl FootballState {
         let mut favs = self.favorites.clone();
         let mut fav_leagues = self.favorite_leagues.clone();
         let mut focus_pending = self.fav_focus_pending;
+        let mut following_only = self.fav_following_only;
         let mut refresh_clicked = false;
         let mut close_clicked = false;
         let mut teams: Vec<FootballTeam> = Vec::new();
@@ -1224,7 +1231,7 @@ impl FootballState {
         let screen = ctx.content_rect();
         let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
         let hint_c = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
-        egui::Window::new("Follow teams")
+        let win_resp = egui::Window::new("Follow teams")
             .collapsible(false)
             .resizable(false)
             .default_size([320.0, 420.0])
@@ -1269,7 +1276,11 @@ impl FootballState {
                     te.request_focus();
                     focus_pending = false;
                 }
-                ui.add_space(6.0);
+                ui.add_space(4.0);
+                if fav_check_row(ui, following_only, "Following only") {
+                    following_only = !following_only;
+                }
+                ui.add_space(2.0);
                 let q = search_norm(&search);
                 let mut shown_teams = 0usize;
                 egui::ScrollArea::vertical()
@@ -1292,6 +1303,9 @@ impl FootballState {
                                 continue;
                             }
                             let checked = is_league_fav(&fav_leagues, slug);
+                            if following_only && !checked {
+                                continue;
+                            }
                             if fav_check_row(ui, checked, name) {
                                 toggle_league_fav(&mut fav_leagues, slug);
                             }
@@ -1310,17 +1324,22 @@ impl FootballState {
                             {
                                 continue;
                             }
+                            let checked = favs.iter().any(|f| f.eq_ignore_ascii_case(&t.name));
+                            if following_only && !checked {
+                                continue;
+                            }
                             shown_teams += 1;
                             if shown_teams > 60 {
                                 break;
                             }
-                            let checked = favs.iter().any(|f| f.eq_ignore_ascii_case(&t.name));
                             if fav_check_row(ui, checked, &t.name) {
                                 toggle_fav(&mut favs, &t.name);
                             }
                         }
                         if shown_teams == 0 {
-                            let msg = if q.is_empty() {
+                            let msg = if following_only && q.is_empty() {
+                                "No followed teams yet."
+                            } else if q.is_empty() {
                                 "No teams loaded yet - refresh the widget first."
                             } else {
                                 "No match. Try another spelling."
@@ -1360,6 +1379,8 @@ impl FootballState {
         self.favorites = favs;
         self.favorite_leagues = fav_leagues;
         self.fav_focus_pending = focus_pending;
+        self.fav_following_only = following_only;
+        self.fav_rect = win_resp.map(|r| r.response.rect);
         if refresh_clicked {
             self.fav_loading = true;
             self.refresh(cmd);
@@ -1368,6 +1389,7 @@ impl FootballState {
         }
         if !open_win || close_clicked {
             self.show_favorites = false;
+            self.fav_rect = None;
         }
     }
 }

@@ -3266,7 +3266,10 @@ impl PalisadesApp {
         let target_idx = (0..self.config.containers.len()).find(|&i| {
             let c = &self.config.containers[i];
             match pointer {
-                Some(p) => p.x >= c.x && p.x <= c.x + c.width && p.y >= c.y && p.y <= c.y + c.height,
+                Some(p) => {
+                    let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
+                    p.x >= c.x && p.x <= c.x + c.width && p.y >= c.y && p.y <= c.y + ch
+                }
                 None => true,
             }
         });
@@ -3385,7 +3388,8 @@ impl PalisadesApp {
                 let _ = (sw, sh);
                 let target = (0..self.config.containers.len()).find(|&i| {
                     let c = &self.config.containers[i];
-                    c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + c.height
+                    let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
+                    c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + ch
                 })
                 .or_else(|| self.selected_item.map(|(ci, _)| ci))
                 .or(Some(0));
@@ -3843,6 +3847,12 @@ impl PalisadesApp {
             pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
         });
         let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
+        let ui_ptr = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+        let fav_hit = self.football.show_favorites
+            && self
+                .football
+                .fav_rect
+                .map_or(false, |r| r.contains(pointer) || r.contains(ui_ptr));
         // Couche bureau : l'overlay reste cliquable sur tout l'ecran (il est en bas
         // du z-order, donc les fenetres au-dessus gardent leurs clics) pour le trace
         // de rectangle au clic gauche et les icones du bureau.
@@ -3856,7 +3866,7 @@ impl PalisadesApp {
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
-        self.desktop_pointer(ctx, container_hit || gadget_hit, any_menu_open, pointer, sw, sh);
+        self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit, any_menu_open, pointer, sw, sh);
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
@@ -3885,7 +3895,17 @@ impl PalisadesApp {
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();
         let mut prof_cont_items: Vec<(String, f64)> = Vec::new();
-        for idx in 0..n_containers {
+        // Les dossiers Android (tuile) sont peints en premier pour rester SOUS
+        // les autres containers (un container ouvert par-dessus doit les couvrir).
+        let mut cont_order: Vec<usize> = (0..n_containers).collect();
+        cont_order.sort_by_key(|&i| {
+            if self.config.containers[i].is_android_folder {
+                0u8
+            } else {
+                1u8
+            }
+        });
+        for idx in cont_order {
             let prof_t_one = Instant::now();
             let c = self.config.containers[idx].clone();
             if !c.is_visible {
@@ -4950,7 +4970,11 @@ impl PalisadesApp {
                     // Pas de snap/collision pour les curtains.
                 } else {
                 let w = self.config.containers[idx].width;
-                let h = self.config.containers[idx].height;
+                let h = if self.config.containers[idx].is_expanded {
+                    self.config.containers[idx].height
+                } else {
+                    self.config.containers[idx].collapsed_height.max(36.0)
+                };
                 // Position proposée recalculée depuis l'origine (position du container
                 // + curseur au clic) : l'aimant ne décale jamais durablement le
                 // container par rapport au curseur, dès qu'on tire il se décolle.
@@ -4973,7 +4997,10 @@ impl PalisadesApp {
                         .iter()
                         .enumerate()
                         .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
-                        .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
+                        .map(|(_, cc)| {
+                            let ch = if cc.is_expanded { cc.height } else { cc.collapsed_height.max(36.0) };
+                            (cc.x, cc.y, cc.width, ch)
+                        })
                         .collect();
                     let (sx, sy, gx, gy) = overlay::snap_position(raw_x, raw_y, w, h, &others, sw, sh, overlay::SNAP_THRESHOLD);
                     nx = sx;
@@ -5487,14 +5514,18 @@ impl PalisadesApp {
                         .iter()
                         .enumerate()
                         .filter(|(i, cc)| *i != idx && cc.is_visible && !cc.is_curtain_mode)
-                        .map(|(_, cc)| (cc.x, cc.y, cc.width, cc.height))
+                        .map(|(_, cc)| {
+                            let ch = if cc.is_expanded { cc.height } else { cc.collapsed_height.max(36.0) };
+                            (cc.x, cc.y, cc.width, ch)
+                        })
                         .collect();
                     let margin = 40.0f32;
+                    let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
                     let sx = c.x.clamp(margin - c.width, (sw - margin).max(margin - c.width));
-                    let sy = c.y.clamp(margin - c.height, (sh - margin).max(margin - c.height));
-                    let (cx, cy) = overlay::resolve_collision(sx, sy, c.width, c.height, &others, 0.0);
+                    let sy = c.y.clamp(margin - ch, (sh - margin).max(margin - ch));
+                    let (cx, cy) = overlay::resolve_collision(sx, sy, c.width, ch, &others, 0.0);
                     self.config.containers[idx].x = cx.clamp(margin - c.width, (sw - margin).max(margin - c.width));
-                    self.config.containers[idx].y = cy.clamp(margin - c.height, (sh - margin).max(margin - c.height));
+                    self.config.containers[idx].y = cy.clamp(margin - ch, (sh - margin).max(margin - ch));
                     self.sync_screen_profile(idx);
                     self.mark_dirty();
                 }
