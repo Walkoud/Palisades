@@ -10552,6 +10552,7 @@ mod tests {
         let ctx = test_ctx();
         let mut app = PalisadesApp::for_test(rich_config());
         app.dash_page = DashPage::Containers;
+        app.selected_container = Some(4);
         app.dash_page_search = "panel width".to_string();
         let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         let visible: Vec<String> = ctx
@@ -10585,6 +10586,24 @@ mod tests {
         assert!(app.dash_highlight_label.is_some(), "réglage ciblé mis en surbrillance");
         let gone: Option<Vec<String>> = ctx.data(|d| d.get_temp(Id::new("dash_visible_sections")));
         assert!(gone.is_none(), "filtre retiré quand la recherche est vide");
+        // Recherche "idle" avec un conteneur classique sélectionné : la carte
+        // Android Folder Settings (conditionnelle) ne doit pas apparaître.
+        app.selected_container = Some(0);
+        app.dash_page_search = "idle".to_string();
+        app.dash_page_strict = true;
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let visible: Vec<String> = ctx
+            .data(|d| d.get_temp(Id::new("dash_visible_sections")))
+            .unwrap_or_default();
+        assert!(visible.iter().any(|s| s == "behavior"));
+        assert!(!visible.iter().any(|s| s == "android folder settings"));
+        // Avec un Android Folder sélectionné, la carte Android apparaît.
+        app.selected_container = Some(4);
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let visible: Vec<String> = ctx
+            .data(|d| d.get_temp(Id::new("dash_visible_sections")))
+            .unwrap_or_default();
+        assert!(visible.iter().any(|s| s == "android folder settings"));
     }
 
     #[test]

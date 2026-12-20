@@ -204,3 +204,10 @@ Décision : sur la page Containers du dashboard, un ComboBox « Editing containe
 Raison : l'utilisateur réglait le délai sur un Android Folder (« Salut cv tu vas bien », carte « Auto-close panel when idle ») en croyant modifier le conteneur classique « Médias » (resté à 0 ms), car le sélecteur d'origine était en haut de la carte Container Properties et sortait de l'écran au défilement.
 
 Conséquence : aucune nouvelle dépendance ; les cartes Behavior et Android Folder Settings gardent aussi « Container: <nom> » et le champ Exact delay.
+## ADR-032 - Recherche de page filtrée selon le type du conteneur sélectionné (2026-12-20, accepté ; précise ADR-028)
+
+Décision : dash_matching_entries reçoit llow_android et llow_svg dérivés du conteneur sélectionné ; les entrées des cartes conditionnelles « Android Folder Settings », « Android Folder Appearance » et « Configure SVG Buttons » sont ignorées quand le conteneur sélectionné n'est pas respectivement un Android Folder ou un SVG Button Container. Le filtrage des cartes (dash_visible_sections) et la navigation 1/5 utilisent la même liste filtrée.
+
+Raison : avec « Médias » sélectionné via Edit Properties, la recherche « idle » affichait Android Folder Settings et la navigation basculait sur un Android Folder à cause de dash_ensure_section, alors que cette carte n'existe pas pour un conteneur classique.
+
+Conséquence : test headless vérifiant « idle » sur conteneur classique (Behavior seul) puis sur Android Folder (Android Folder Settings présent).

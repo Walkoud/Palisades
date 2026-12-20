@@ -267,6 +267,8 @@ fn dash_matching_entries(
     query: &str,
     page: DashPage,
     strict: bool,
+    allow_android: bool,
+    allow_svg: bool,
 ) -> Vec<(&'static str, &'static str)> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -276,6 +278,15 @@ fn dash_matching_entries(
     let mut out: Vec<(&'static str, &'static str)> = Vec::new();
     for (p, section, label, keywords) in DASH_SEARCH_INDEX {
         if *p != page {
+            continue;
+        }
+        // Cartes conditionnelles : visibles seulement pour le bon type de
+        // conteneur sélectionné (Android Folder, SVG Button).
+        let sec_l = section.to_lowercase();
+        if sec_l.contains("android folder") && !allow_android {
+            continue;
+        }
+        if sec_l.contains("configure svg") && !allow_svg {
             continue;
         }
         let hay = format!("{} {} {}", section, label, keywords).to_lowercase();
@@ -299,7 +310,7 @@ fn dash_matching_entries(
 /// Sections/cartes uniques correspondant à la recherche (filtrage des cartes).
 fn dash_matching_sections_mode(query: &str, page: DashPage, strict: bool) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
-    for (section, _label) in dash_matching_entries(query, page, strict) {
+    for (section, _label) in dash_matching_entries(query, page, strict, true, true) {
         if !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
             out.push(section);
         }
@@ -1255,6 +1266,11 @@ impl PalisadesApp {
                 let mut nav_entries: Vec<(&'static str, &'static str)> = Vec::new();
                 let mut page_q = String::new();
                 let dash_page = self.dash_page;
+                let (allow_android, allow_svg) = self
+                    .selected_container
+                    .and_then(|i| self.config.containers.get(i))
+                    .map(|c| (c.is_android_folder, c.is_svg_button_container))
+                    .unwrap_or((false, false));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Search this page").size(11.0).color(MUTED));
                     let w = (ui.available_width() - 290.0).clamp(120.0, 320.0);
@@ -1281,8 +1297,13 @@ impl PalisadesApp {
                             page_q.clear();
                             query_changed = true;
                         }
-                        nav_entries =
-                            dash_matching_entries(&page_q, dash_page, self.dash_page_strict);
+                        nav_entries = dash_matching_entries(
+                            &page_q,
+                            dash_page,
+                            self.dash_page_strict,
+                            allow_android,
+                            allow_svg,
+                        );
                         let total = nav_entries.len();
                         if total > 0 {
                             let key = format!("{:?}|{}|{}", dash_page, page_q, self.dash_page_strict);
@@ -1329,8 +1350,13 @@ impl PalisadesApp {
                     ui.ctx()
                         .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
                 } else {
-                    let entries =
-                        dash_matching_entries(&page_q, self.dash_page, self.dash_page_strict);
+                    let entries = dash_matching_entries(
+                        &page_q,
+                        self.dash_page,
+                        self.dash_page_strict,
+                        allow_android,
+                        allow_svg,
+                    );
                     let mut sections: Vec<&'static str> = Vec::new();
                     for (sec, _) in &entries {
                         if !sections.iter().any(|s| s.eq_ignore_ascii_case(sec)) {

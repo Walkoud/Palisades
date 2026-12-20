@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Correctifs : la recherche de page n'affiche plus les cartes conditionnelles d'un autre type de conteneur (2026-12-20)
+- **Dashboard > Containers > Search this page** : avec un conteneur classique sélectionné (ex. Médias), la recherche « idle » ne propose plus la carte Android Folder Settings (ni Android Folder Appearance, ni Configure SVG Buttons) — seuls les réglages réellement affichés pour le conteneur sélectionné apparaissent dans le filtre et la navigation 1/5. Les cartes Android reviennent quand un Android Folder est sélectionné.
+- Tests : 85 verts (`dashboard_current_page_search_filters_cards_headless` vérifie l'absence de la carte Android pour un conteneur classique et sa présence pour un Android Folder).
+
 ### Correctifs : sélecteur de conteneur toujours visible en haut de la page Containers (2026-12-20)
 - **Dashboard > Containers** : combo **Editing container** collé en haut de la page (au-dessus de la recherche), toujours visible quand on fait défiler les cartes. On voit immédiatement quel conteneur est modifié et on peut passer à « Médias » sans remonter dans « Container Properties ».
 - Tests : 85 verts.
