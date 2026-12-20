@@ -1,4 +1,4 @@
-﻿use crate::core::theme;
+use crate::core::theme;
 use crate::icons::cache::texture_from_bytes;
 use crate::net::football_api::{days_from_civil, FootballCmd};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -262,12 +262,68 @@ pub struct FootballState {
     pub show_favorites: bool,
     /// Ligues favorites (slugs ESPN) ; vide = toutes les ligues.
     pub favorite_leagues: Vec<String>,
+    /// Équipes connues (monde ESPN, chargées à l'ouverture des favoris).
+    pub known_teams: Vec<FootballTeam>,
+    /// Recherche dans la fenêtre Favorites.
+    pub fav_search: String,
+    /// Focus à donner au champ de recherche à la prochaine frame.
+    pub fav_focus_pending: bool,
+    /// Chargement des équipes en cours.
+    pub fav_loading: bool,
     pub cfg: FootballConfig,
     // Filtres rapides (barres au survol).
     pub filter_finished_only: bool,
     pub filter_date: Option<String>,
     pub filter_league: Option<String>,
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct FootballTeam {
+    pub name: String,
+    pub league_slug: String,
+}
+
+/// Ligues proposées dans la fenêtre Follow teams (comme CuratedLeagues du .NET).
+pub const CURATED_LEAGUES: &[(&str, &str)] = &[
+    ("eng.1", "Premier League"),
+    ("eng.2", "Championship"),
+    ("esp.1", "La Liga"),
+    ("esp.2", "Segunda División"),
+    ("ita.1", "Serie A"),
+    ("ita.2", "Serie B"),
+    ("ger.1", "Bundesliga"),
+    ("ger.2", "2. Bundesliga"),
+    ("fra.1", "Ligue 1"),
+    ("ned.1", "Eredivisie"),
+    ("por.1", "Liga Portugal"),
+    ("sco.1", "Premiership (SCO)"),
+    ("bel.1", "Pro League (BEL)"),
+    ("aut.1", "Bundesliga (AUT)"),
+    ("den.1", "Superliga (DEN)"),
+    ("nor.1", "Eliteserien"),
+    ("swe.1", "Allsvenskan"),
+    ("tur.1", "Süper Lig (Türkiye)"),
+    ("usa.1", "MLS"),
+    ("mex.1", "Liga MX"),
+    ("bra.1", "Serie A (BRA)"),
+    ("arg.1", "Primera División (ARG)"),
+    ("chn.1", "Super League (CHN)"),
+    ("jpn.1", "J1 League"),
+    ("aus.1", "A-League"),
+    ("uefa.champions", "Champions League"),
+    ("uefa.europa", "Europa League"),
+    ("uefa.europa.conf", "Conference League"),
+    ("uefa.nations", "Nations League"),
+    ("fifa.world", "World Cup"),
+    ("fifa.worldq.conmebol", "World Cup Qual. (CONMEBOL)"),
+    ("conmebol.america", "Copa América"),
+    ("fifa.friendly", "Friendlies"),
+    ("uefa.euro", "Euro"),
+    ("fifa.cwc", "Club World Cup"),
+    ("eng.fa", "FA Cup"),
+    ("esp.copa_del_rey", "Copa del Rey"),
+    ("ita.coppa_italia", "Coppa Italia"),
+];
 
 impl Default for FootballState {
     fn default() -> Self {
@@ -279,6 +335,10 @@ impl Default for FootballState {
             favorites: Vec::new(),
             show_favorites: false,
             favorite_leagues: Vec::new(),
+            known_teams: Vec::new(),
+            fav_search: String::new(),
+            fav_focus_pending: false,
+            fav_loading: false,
             cfg: FootballConfig::default(),
             filter_finished_only: false,
             filter_date: None,
@@ -1136,61 +1196,313 @@ impl FootballState {
 
         // -------- fenêtre Favorites… --------
         if self.show_favorites {
-            self.draw_favorites_window(ui.ctx());
+            self.draw_favorites_window(ui.ctx(), cmd);
         }
     }
 
-    fn draw_favorites_window(&mut self, ctx: &egui::Context) {
-        let mut open = true;
-        let mut teams: Vec<String> = Vec::new();
-        for m in &self.matches {
-            for t in [&m.home, &m.away] {
-                if !t.is_empty() && !teams.iter().any(|x| x.eq_ignore_ascii_case(t)) {
-                    teams.push(t.clone());
-                }
-            }
-        }
+    fn draw_favorites_window(&mut self, ctx: &egui::Context, cmd: &Sender<FootballCmd>) {
+        let mut open_win = true;
+        let mut search = self.fav_search.clone();
         let mut favs = self.favorites.clone();
-        egui::Window::new("Favorite teams")
+        let mut fav_leagues = self.favorite_leagues.clone();
+        let mut focus_pending = self.fav_focus_pending;
+        let mut refresh_clicked = false;
+        let mut close_clicked = false;
+        let mut teams: Vec<FootballTeam> = Vec::new();
+        for t in &self.known_teams {
+            push_team(&mut teams, &t.name, &t.league_slug);
+        }
+        for m in &self.matches {
+            push_team(&mut teams, &m.home, &m.league_slug);
+            push_team(&mut teams, &m.away, &m.league_slug);
+        }
+        for f in &favs {
+            push_team(&mut teams, f, "");
+        }
+        teams.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        let loading = self.fav_loading;
+        let screen = ctx.content_rect();
+        let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+        let hint_c = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
+        egui::Window::new("Follow teams")
             .collapsible(false)
             .resizable(false)
-            .open(&mut open)
+            .default_size([320.0, 420.0])
+            .default_pos(Pos2::new(
+                screen.center().x - 160.0,
+                screen.center().y - 210.0,
+            ))
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(0x33, 0x33, 0x33)))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .open(&mut open_win)
             .show(ctx, |ui| {
-                ui.label("Click a team to follow / unfollow:");
-                if teams.is_empty() {
-                    ui.label("Refresh matches first to list teams.");
+                ui.set_width(296.0);
+                ui.label(
+                    egui::RichText::new("Search teams")
+                        .size(14.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                );
+                ui.add_space(4.0);
+                let te = egui::Frame::new()
+                    .fill(Color32::from_rgb(0x2D, 0x2D, 0x2D))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(0x44, 0x44, 0x44)))
+                    .corner_radius(CornerRadius::same(2))
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut search)
+                                .frame(egui::Frame::NONE)
+                                .hint_text("Search teams...")
+                                .desired_width(f32::INFINITY)
+                                .text_color(Color32::WHITE)
+                                .font(FontId::proportional(13.0)),
+                        )
+                    })
+                    .inner;
+                if focus_pending {
+                    te.request_focus();
+                    focus_pending = false;
                 }
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for t in &teams {
-                            let fav = favs.iter().any(|f| f.eq_ignore_ascii_case(t));
-                            let label = format!("{} {}", if fav { "★" } else { "☆" }, t);
-                            if ui.selectable_label(fav, label).clicked() {
-                                toggle_fav(&mut favs, t);
+                ui.add_space(6.0);
+                let q = search_norm(&search);
+                let mut shown_teams = 0usize;
+                egui::ScrollArea::vertical()
+                    .id_salt("fb_fav_scroll")
+                    .max_height(250.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("Leagues (follow = all its matches)")
+                                .size(11.0)
+                                .strong()
+                                .color(accent),
+                        );
+                        for (slug, name) in CURATED_LEAGUES {
+                            if !q.is_empty()
+                                && !search_norm(name).contains(&q)
+                                && !slug.to_lowercase().contains(&q)
+                            {
+                                continue;
                             }
+                            let checked = is_league_fav(&fav_leagues, slug);
+                            if fav_check_row(ui, checked, name) {
+                                toggle_league_fav(&mut fav_leagues, slug);
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new("Teams")
+                                .size(11.0)
+                                .strong()
+                                .color(accent),
+                        );
+                        for t in &teams {
+                            if !q.is_empty()
+                                && !search_norm(&t.name).contains(&q)
+                                && !fr_alias_match(&t.name, &q)
+                            {
+                                continue;
+                            }
+                            shown_teams += 1;
+                            if shown_teams > 60 {
+                                break;
+                            }
+                            let checked = favs.iter().any(|f| f.eq_ignore_ascii_case(&t.name));
+                            if fav_check_row(ui, checked, &t.name) {
+                                toggle_fav(&mut favs, &t.name);
+                            }
+                        }
+                        if shown_teams == 0 {
+                            let msg = if q.is_empty() {
+                                "No teams loaded yet - refresh the widget first."
+                            } else {
+                                "No match. Try another spelling."
+                            };
+                            ui.label(egui::RichText::new(msg).size(11.0).color(hint_c));
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let status = if loading {
+                        "Loading teams...".to_string()
+                    } else {
+                        format!("{} teams worldwide.", teams.len())
+                    };
+                    ui.label(egui::RichText::new(status).size(10.0).color(hint_c));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Refresh").clicked() {
+                            refresh_clicked = true;
                         }
                     });
                 });
-                if !favs.is_empty() {
-                    ui.separator();
-                    ui.label("Following:");
-                    for f in favs.clone() {
-                        ui.horizontal(|ui| {
-                            ui.label(&f);
-                            if ui.small_button("✕").clicked() {
-                                if let Some(pos) = favs.iter().position(|x| x.eq_ignore_ascii_case(&f)) {
-                                    favs.remove(pos);
-                                }
-                            }
-                        });
-                    }
+                ui.add_space(6.0);
+                let close_btn = egui::Button::new(
+                    egui::RichText::new("Close").color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(0x3B, 0x82, 0xF6))
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(4));
+                if ui
+                    .add_sized([ui.available_width(), 28.0], close_btn)
+                    .clicked()
+                {
+                    close_clicked = true;
                 }
             });
+        self.fav_search = search;
         self.favorites = favs;
-        if !open {
+        self.favorite_leagues = fav_leagues;
+        self.fav_focus_pending = focus_pending;
+        if refresh_clicked {
+            self.fav_loading = true;
+            self.refresh(cmd);
+            let leagues: Vec<String> = CURATED_LEAGUES.iter().map(|(s, _)| s.to_string()).collect();
+            let _ = cmd.send(FootballCmd::FetchTeams { leagues });
+        }
+        if !open_win || close_clicked {
             self.show_favorites = false;
         }
     }
+}
+
+fn push_team(teams: &mut Vec<FootballTeam>, name: &str, slug: &str) {
+    if name.is_empty() {
+        return;
+    }
+    if !teams.iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
+        teams.push(FootballTeam {
+            name: name.to_string(),
+            league_slug: slug.to_string(),
+        });
+    }
+}
+
+/// Minuscule + accents retirés ("Türkiye" -> "turkiye"), comme SearchNorm du .NET.
+fn search_norm(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.trim().to_lowercase().chars() {
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => out.push('a'),
+            'æ' => out.push_str("ae"),
+            'ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => out.push('o'),
+            'œ' => out.push_str("oe"),
+            'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'ß' => out.push_str("ss"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Exonymes français -> noms ESPN (équipes nationales).
+fn fr_alias_match(espn_name: &str, q: &str) -> bool {
+    const ALIASES: &[(&str, &str)] = &[
+        ("angleterre", "england"),
+        ("espagne", "spain"),
+        ("allemagne", "germany"),
+        ("italie", "italy"),
+        ("pays-bas", "netherlands"),
+        ("pays bas", "netherlands"),
+        ("hollande", "netherlands"),
+        ("belgique", "belgium"),
+        ("suisse", "switzerland"),
+        ("pologne", "poland"),
+        ("croatie", "croatia"),
+        ("serbie", "serbia"),
+        ("turquie", "turkiye"),
+        ("turc", "turkiye"),
+        ("grece", "greece"),
+        ("suede", "sweden"),
+        ("norvege", "norway"),
+        ("danemark", "denmark"),
+        ("autriche", "austria"),
+        ("ecosse", "scotland"),
+        ("galles", "wales"),
+        ("pays de galles", "wales"),
+        ("irlande", "ireland"),
+        ("roumanie", "romania"),
+        ("hongrie", "hungary"),
+        ("tchequie", "czechia"),
+        ("armenie", "armenia"),
+        ("azerbaidjan", "azerbaijan"),
+        ("bielorussie", "belarus"),
+        ("chypre", "cyprus"),
+        ("georgie", "georgia"),
+        ("moldavie", "moldova"),
+        ("macedoine", "macedonia"),
+        ("montenegro", "montenegro"),
+    ];
+    if q.is_empty() || espn_name.is_empty() {
+        return false;
+    }
+    let norm = search_norm(espn_name);
+    for (fr, en) in ALIASES {
+        if (q.contains(fr) || q.contains(en)) && norm.contains(en) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ligne à cocher style .NET (case 14 px, texte blanc 12 px).
+fn fav_check_row(ui: &mut Ui, checked: bool, label: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 22.0),
+        Sense::click(),
+    );
+    let p = ui.painter();
+    let bx = Rect::from_min_size(
+        Pos2::new(rect.left() + 1.0, rect.center().y - 7.0),
+        Vec2::splat(14.0),
+    );
+    if checked {
+        p.rect_filled(bx, CornerRadius::same(3), Color32::from_rgb(0x3B, 0x82, 0xF6));
+        let s = Stroke::new(1.8, Color32::WHITE);
+        p.line_segment(
+            [
+                Pos2::new(bx.left() + 3.0, bx.center().y),
+                Pos2::new(bx.left() + 6.0, bx.bottom() - 4.0),
+            ],
+            s,
+        );
+        p.line_segment(
+            [
+                Pos2::new(bx.left() + 6.0, bx.bottom() - 4.0),
+                Pos2::new(bx.right() - 3.0, bx.top() + 4.0),
+            ],
+            s,
+        );
+    } else {
+        p.rect_stroke(
+            bx,
+            CornerRadius::same(3),
+            Stroke::new(1.0, Color32::from_rgb(0x66, 0x66, 0x66)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.text(
+        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
 }
 
 struct Chip {
@@ -1882,5 +2194,21 @@ fn draw_dark_card(
     }
     if r_lig.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorites_search_normalizes_accents_and_aliases() {
+        assert_eq!(search_norm("Türkiye"), "turkiye");
+        assert_eq!(search_norm("Segunda División"), "segunda division");
+        assert_eq!(search_norm("  Paris Saint-Germain "), "paris saint-germain");
+        assert!(fr_alias_match("England", "angleterre"));
+        assert!(fr_alias_match("Türkiye", "turquie"));
+        assert!(!fr_alias_match("Arsenal", "espagne"));
+        assert!(CURATED_LEAGUES.iter().any(|(s, _)| *s == "eng.1"));
     }
 }

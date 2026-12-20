@@ -1989,6 +1989,15 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut self.config.settings.snap_enabled, "Snap to screen edges and other containers (Alt disables)");
         });
         arctic_card(ui, |ui| {
+            card_title(ui, "Desktop");
+            changed |= arctic_switch(ui, &mut self.config.settings.show_desktop_resize_handle, "Show resize handle");
+            ui.label(
+                egui::RichText::new("Hides the corner grip on widgets and containers. Resizing stays available.")
+                    .size(10.0)
+                    .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
+        });
+        arctic_card(ui, |ui| {
             card_title(ui, "Football");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Card style");

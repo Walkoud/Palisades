@@ -319,6 +319,11 @@ fn item_height(ctx: &egui::Context) -> f32 {
 
 /// Affiche un menu Kali à `pos`. Retourne (rect total incl. sous-menus ouverts, id cliqué).
 pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_content_w: f32) -> (Rect, Option<String>) {
+    // Opacité globale du menu (fade-out géré par l'overlay via une valeur temporaire).
+    let alpha: f32 = ctx
+        .data(|d| d.get_temp::<f32>(Id::new("menu_fade_alpha")))
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
     let (aw, _) = measure(ctx, entries);
     let content_w = aw.max(min_content_w);
     let item_h = item_height(ctx);
@@ -336,6 +341,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
+            ui.set_opacity(alpha);
             egui::Frame::new()
                 .fill(MENU_BG)
                 .stroke(Stroke::new(1.0, MENU_BORDER))
@@ -510,5 +516,10 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
 
     let total = panel_rect.union(sub_rect);
     ctx.data_mut(|d| d.insert_temp(id, (open, sub_rect)));
-    (total, clicked.or(sub_clicked))
+    let clicked = if alpha >= 0.999 {
+        clicked.or(sub_clicked)
+    } else {
+        None
+    };
+    (total, clicked)
 }

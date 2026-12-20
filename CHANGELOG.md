@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Follow teams : vraie fenêtre de recherche + option « Show resize handle » + fermeture des menus en fade (2026-12-20)
+- **Football > Favorites** : fenêtre « Follow teams » 320×420 fidèle au .NET — champ de recherche (focus auto, accents ignorés, alias français), ligues proposées à cocher, équipes du monde ESPN chargées à la demande (endpoint `site.api /teams`, cache mémoire), compteur, bouton Refresh et bouton Close.
+- **Dashboard > Settings** : nouvelle carte « Desktop » avec « Show resize handle » (défaut activé) pour masquer la poignée visuelle des widgets/containers ; la zone de redimensionnement reste active.
+- **Menus contextuels overlay** : ne se ferment plus qu'au-delà de 120 px autour du menu (au lieu du bord exact), puis fade-out de 180 ms (opacité décroissante, clics ignorés pendant le fade).
+- Test : `favorites_search_normalizes_accents_and_aliases` — 57 tests verts.
+
 ### Edit Properties ramène le dashboard au premier plan + Card Size actif en thème classic (2026-12-20)
 - **Edit Properties** (menus overlay, widgets, island, containers) : le dashboard est restauré s'il est minimisé et passé au premier plan (`ViewportCommand::Focus` + fallback Win32 `focus_window`, 3 frames).
 - **Football Card Size** : le curseur n'agissait que sur les cartes sombres (`dark`) ; les lignes `classic` appliquent maintenant `CardScale` (hauteur, polices, écussons, score, espacements). Affichage du curseur à 2 décimales quand la plage est petite.

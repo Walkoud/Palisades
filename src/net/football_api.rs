@@ -5,26 +5,130 @@ use std::io::Read;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
+#[derive(Clone, Debug, Default)]
+pub struct TeamEntry {
+    pub name: String,
+    pub league_slug: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum FootballEvent {
+    Matches(Result<Vec<MatchInfo>, String>),
+    Teams(Vec<TeamEntry>),
+}
+
 #[derive(Clone, Debug)]
 pub enum FootballCmd {
     Refresh { leagues: Vec<String> },
+    FetchTeams { leagues: Vec<String> },
 }
 
 pub fn spawn_worker(
     cmd_rx: Receiver<FootballCmd>,
-    ev_tx: Sender<Result<Vec<MatchInfo>, String>>,
+    ev_tx: Sender<FootballEvent>,
 ) {
     std::thread::spawn(move || {
         let mut cache: HashMap<String, Vec<u8>> = HashMap::new();
+        let mut teams_cache: HashMap<String, Vec<TeamEntry>> = HashMap::new();
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
                 FootballCmd::Refresh { leagues } => {
                     let res = fetch_leagues(&leagues, &mut cache);
-                    let _ = ev_tx.send(res);
+                    let _ = ev_tx.send(FootballEvent::Matches(res));
+                }
+                FootballCmd::FetchTeams { leagues } => {
+                    let mut wanted: Vec<String> = Vec::new();
+                    for l in &leagues {
+                        let slug = l.trim().to_lowercase();
+                        if !slug.is_empty() && !wanted.contains(&slug) {
+                            wanted.push(slug);
+                        }
+                    }
+                    let missing: Vec<String> = wanted
+                        .iter()
+                        .filter(|s| !teams_cache.contains_key(*s))
+                        .cloned()
+                        .collect();
+                    for chunk in missing.chunks(8) {
+                        let fetched: Vec<(String, Vec<TeamEntry>)> = std::thread::scope(|scope| {
+                            let handles: Vec<_> = chunk
+                                .iter()
+                                .map(|slug| {
+                                    let slug = slug.clone();
+                                    scope.spawn(move || {
+                                        let teams = fetch_league_teams(&slug);
+                                        (slug, teams)
+                                    })
+                                })
+                                .collect();
+                            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                        });
+                        for (slug, teams) in fetched {
+                            // Même une ligue vide est mémorisée pour ne pas la
+                            // redemander à chaque ouverture.
+                            teams_cache.insert(slug, teams);
+                        }
+                    }
+                    let mut all: Vec<TeamEntry> = Vec::new();
+                    for slug in &wanted {
+                        if let Some(list) = teams_cache.get(slug) {
+                            for t in list {
+                                if !all
+                                    .iter()
+                                    .any(|x: &TeamEntry| x.name.eq_ignore_ascii_case(&t.name))
+                                {
+                                    all.push(t.clone());
+                                }
+                            }
+                        }
+                    }
+                    let _ = ev_tx.send(FootballEvent::Teams(all));
                 }
             }
         }
     });
+}
+
+/// Toutes les équipes d'une ligue ESPN (endpoint site /teams, une requête).
+fn fetch_league_teams(slug: &str) -> Vec<TeamEntry> {
+    let url = format!(
+        "https://site.api.espn.com/apis/site/v2/sports/soccer/{}/teams",
+        slug
+    );
+    let Ok(resp) = ureq::get(&url)
+        .set("User-Agent", "Mozilla/5.0 PalisadesRust/0.1")
+        .timeout(Duration::from_secs(10))
+        .call()
+    else {
+        return Vec::new();
+    };
+    let Ok(body) = resp.into_string() else {
+        return Vec::new();
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let teams = root
+        .get("sports")
+        .and_then(|v| v.get(0))
+        .and_then(|v| v.get("leagues"))
+        .and_then(|v| v.get(0))
+        .and_then(|v| v.get("teams"))
+        .and_then(|v| v.as_array());
+    if let Some(arr) = teams {
+        for entry in arr {
+            let team = entry.get("team").unwrap_or(entry);
+            let name = str_field(team, &["displayName", "shortDisplayName", "name"]);
+            if !name.is_empty() {
+                out.push(TeamEntry {
+                    name,
+                    league_slug: slug.to_string(),
+                });
+            }
+        }
+    }
+    out
 }
 
 pub fn fetch_leagues(

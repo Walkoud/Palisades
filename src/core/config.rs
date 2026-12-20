@@ -34,6 +34,10 @@ pub struct Settings {
     pub football_favorites: Vec<String>,
     #[serde(default = "dtrue2")]
     pub snap_enabled: bool,
+    /// Afficher la poignée visuelle de redimensionnement (widgets, notes, coins
+    /// des containers). La zone de resize reste active même masquée.
+    #[serde(default = "dtrue2")]
+    pub show_desktop_resize_handle: bool,
     #[serde(default = "d300u32")]
     pub private_box_auto_lock_seconds: u32,
     #[serde(default = "dtrue2")]
@@ -167,6 +171,7 @@ impl Default for Settings {
             plugins_enabled: HashMap::new(),
             football_favorites: Vec::new(),
             snap_enabled: true,
+            show_desktop_resize_handle: true,
             private_box_auto_lock_seconds: 300,
             auto_snapshot_enabled: true,
             max_snapshots: 10,

@@ -167,7 +167,7 @@ struct PalisadesApp {
     radio_rx: Receiver<radio_browser::RadioEvent>,
     radio_cmd: Sender<radio_browser::RadioCmd>,
     football: football_g::FootballState,
-    foot_rx: Receiver<Result<Vec<football_g::MatchInfo>, String>>,
+    foot_rx: Receiver<football_api::FootballEvent>,
     foot_cmd: Sender<football_api::FootballCmd>,
     crest_cache: HashMap<String, egui::TextureHandle>,
     sysmon: sysmon::SysmonState,
@@ -303,6 +303,9 @@ struct PalisadesApp {
     dash_logo: HashMap<String, egui::TextureHandle>,
     /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
     menu_outside_since: Option<Instant>,
+    /// Début du fade-out du menu contextuel overlay (le menu reste dessiné
+    /// avec une opacité décroissante jusqu'à la fin, puis les états sont vidés).
+    menu_fade_start: Option<Instant>,
     // Note: desktop icon grid helpers are free functions below (DESKTOP_ICON_W/H grid).
 }
 fn hash_bytes(b: &[u8]) -> u64 {
@@ -1147,7 +1150,7 @@ impl PalisadesApp {
         let (radio_ev_tx, radio_rx) = channel::<radio_browser::RadioEvent>();
         let radio_icon_tx = radio_ev_tx.clone();
         let (foot_cmd, foot_cmd_rx) = channel::<football_api::FootballCmd>();
-        let (foot_ev_tx, foot_rx) = channel::<Result<Vec<football_g::MatchInfo>, String>>();
+        let (foot_ev_tx, foot_rx) = channel::<football_api::FootballEvent>();
         if runtime {
             autosort::spawn_watcher(autosort_tx);
             smtc::spawn_worker(media_cmd_rx, media_ev_tx);
@@ -1355,6 +1358,7 @@ impl PalisadesApp {
             overlay_ctx: None,
             dash_logo: HashMap::new(),
             menu_outside_since: None,
+            menu_fade_start: None,
         }
     }
     /// Instance sans workers ni tray pour les tests headless (aucune fenêtre).
@@ -1371,7 +1375,8 @@ impl PalisadesApp {
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
-    fn close_overlay_menus(&mut self) {
+    /// Vide immédiatement tous les menus overlay (sans fade).
+    fn clear_overlay_menus_now(&mut self) {
         self.menu_for = None;
         self.ctx_menu_for = None;
         self.item_menu = None;
@@ -1381,7 +1386,20 @@ impl PalisadesApp {
         self.np_bar_menu = None;
         self.island_menu = None;
         self.menu_outside_since = None;
+        self.menu_fade_start = None;
         self.menu_rect = None;
+    }
+    /// Ferme les menus overlay avec un fade-out (sauf si déjà en cours).
+    fn close_overlay_menus(&mut self) {
+        if self.menu_fade_start.is_none() && self.menu_rect.is_some() {
+            self.menu_fade_start = Some(Instant::now());
+            self.menu_outside_since = None;
+            if let Some(ctx) = &self.overlay_ctx {
+                ctx.request_repaint();
+            }
+        } else if self.menu_fade_start.is_none() {
+            self.clear_overlay_menus_now();
+        }
     }
     /// Chemins ciblés par le menu d'une icône (sélection multiple prise en compte).
     fn desktop_menu_targets(&self, path: &str) -> Vec<String> {
@@ -1778,6 +1796,16 @@ impl PalisadesApp {
             }
             "fb_fav" => {
                 self.football.show_favorites = true;
+                self.football.fav_search.clear();
+                self.football.fav_focus_pending = true;
+                self.football.fav_loading = true;
+                let leagues: Vec<String> = football_g::CURATED_LEAGUES
+                    .iter()
+                    .map(|(s, _)| s.to_string())
+                    .collect();
+                let _ = self
+                    .foot_cmd
+                    .send(football_api::FootballCmd::FetchTeams { leagues });
             }
             "delete" => {
                 self.config.gadgets.remove(gi);
@@ -3088,16 +3116,28 @@ impl PalisadesApp {
                 self.mark_dirty();
             }
         }
-        while let Ok(res) = self.foot_rx.try_recv() {
-            match res {
-                Ok(list) => {
-                    self.football.matches = list;
-                    self.football.loaded = true;
-                    self.football.status.clear();
-                }
-                Err(_e) => {
-                    self.football.loaded = true;
-                    self.football.status = "Offline — cannot reach ESPN.".to_string();
+        while let Ok(ev) = self.foot_rx.try_recv() {
+            match ev {
+                football_api::FootballEvent::Matches(res) => match res {
+                    Ok(list) => {
+                        self.football.matches = list;
+                        self.football.loaded = true;
+                        self.football.status.clear();
+                    }
+                    Err(_e) => {
+                        self.football.loaded = true;
+                        self.football.status = "Offline - cannot reach ESPN.".to_string();
+                    }
+                },
+                football_api::FootballEvent::Teams(list) => {
+                    self.football.known_teams = list
+                        .into_iter()
+                        .map(|t| football_g::FootballTeam {
+                            name: t.name,
+                            league_slug: t.league_slug,
+                        })
+                        .collect();
+                    self.football.fav_loading = false;
                 }
             }
         }
@@ -3714,6 +3754,34 @@ impl PalisadesApp {
             || self.desktop_menu.is_some()
             || self.np_bar_menu.is_some()
             || self.island_menu.is_some();
+        // Fade-out des menus : opacité décroissante avant de vider les états.
+        const MENU_FADE_MS: u64 = 180;
+        if any_menu_open {
+            if let Some(t0) = self.menu_fade_start {
+                let t = t0.elapsed().as_secs_f32() * 1000.0 / MENU_FADE_MS as f32;
+                if t >= 1.0 {
+                    self.clear_overlay_menus_now();
+                    ctx.data_mut(|d| d.insert_temp(Id::new("menu_fade_alpha"), 1.0f32));
+                } else {
+                    let a = (1.0 - t).clamp(0.0, 1.0);
+                    ctx.data_mut(|d| d.insert_temp(Id::new("menu_fade_alpha"), a));
+                    ctx.request_repaint();
+                }
+            } else {
+                ctx.data_mut(|d| d.insert_temp(Id::new("menu_fade_alpha"), 1.0f32));
+            }
+        } else {
+            self.menu_fade_start = None;
+            ctx.data_mut(|d| d.insert_temp(Id::new("menu_fade_alpha"), 1.0f32));
+        }
+        let any_menu_open = self.menu_for.is_some()
+            || self.ctx_menu_for.is_some()
+            || self.item_menu.is_some()
+            || self.widget_menu.is_some()
+            || self.draw_rect_menu.is_some()
+            || self.desktop_menu.is_some()
+            || self.np_bar_menu.is_some()
+            || self.island_menu.is_some();
         self.overlay_ctx = Some(ctx.clone());
         if any_menu_open && ctx.input(|i| i.pointer.any_click()) {
             if let (Some(p), Some(r)) = (ctx.input(|i| i.pointer.latest_pos()), self.menu_rect) {
@@ -3722,11 +3790,17 @@ impl PalisadesApp {
                 }
             }
         }
-        // Fermeture automatique quand la souris s'éloigne du menu (grâce 300 ms
-        // pour laisser le temps d'atteindre un sous-menu ou de bouger un peu).
-        if any_menu_open {
+        // Fermeture automatique quand la souris s'éloigne du menu : il faut
+        // sortir d'une marge de 120 px autour du panneau (pour laisser le temps
+        // d'atteindre un sous-menu ou de bouger un peu), puis grâce de 300 ms
+        // avant le fade-out.
+        if any_menu_open && self.menu_fade_start.is_none() {
+            const MENU_CLOSE_MARGIN: f32 = 120.0;
             let ptr = ctx.input(|i| i.pointer.latest_pos());
-            let outside = matches!((ptr, self.menu_rect), (Some(p), Some(r)) if !r.contains(p));
+            let outside = matches!(
+                (ptr, self.menu_rect),
+                (Some(p), Some(r)) if !r.expand(MENU_CLOSE_MARGIN).contains(p)
+            );
             if outside {
                 let since = *self.menu_outside_since.get_or_insert_with(Instant::now);
                 let grace = Duration::from_millis(300);
@@ -4107,7 +4181,7 @@ impl PalisadesApp {
                     ctx.request_repaint();
                 }
                 if let Some(p) = ctx_req {
-                    self.close_overlay_menus();
+                    self.clear_overlay_menus_now();
                     self.ctx_menu_for = Some((idx, p));
                 }
                 if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
@@ -4802,9 +4876,11 @@ impl PalisadesApp {
                                     }
                                 } else {
                                     let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
-                                    let p = ui.painter().clone();
-                                    p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
-                                    p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
+                                    if self.config.settings.show_desktop_resize_handle {
+                                        let p = ui.painter().clone();
+                                        p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
+                                        p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
+                                    }
                                     let r = ui.interact(corner, Id::new(("resize", idx)), Sense::drag());
                                     if r.hovered() || r.dragged() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
@@ -5833,10 +5909,14 @@ impl PalisadesApp {
                     // masquée visuellement), 3 traits #50FFFFFF.
                     let rr = Rect::from_min_size(Pos2::new(rect.right() - 14.0, rect.bottom() - 14.0), Vec2::new(12.0, 12.0));
                     let rresp = ui.interact(rr, Id::new(("gresize", gi)), Sense::drag());
-                    let grip = Stroke::new(1.2, theme::parse_color("#50FFFFFF", g_alpha));
-                    p.line_segment([Pos2::new(rr.left() + 8.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 8.0)], grip);
-                    p.line_segment([Pos2::new(rr.left() + 4.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 4.0)], grip);
-                    p.line_segment([Pos2::new(rr.left(), rr.bottom()), Pos2::new(rr.right(), rr.top())], grip);
+                    // Poignée visuelle masquable via Settings > Show resize handle ;
+                    // la zone de resize reste active même masquée (comme le .NET).
+                    if self.config.settings.show_desktop_resize_handle {
+                        let grip = Stroke::new(1.2, theme::parse_color("#50FFFFFF", g_alpha));
+                        p.line_segment([Pos2::new(rr.left() + 8.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 8.0)], grip);
+                        p.line_segment([Pos2::new(rr.left() + 4.0, rr.bottom()), Pos2::new(rr.right(), rr.top() + 4.0)], grip);
+                        p.line_segment([Pos2::new(rr.left(), rr.bottom()), Pos2::new(rr.right(), rr.top())], grip);
+                    }
                     if rresp.dragged() && !g.locked {
                         size_delta += rresp.drag_delta();
                     }
