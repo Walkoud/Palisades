@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Correctifs : Post-it (menus A/☰), taille des nouveaux Android Folders, couleurs et espacements Football, animation du bouton actualiser (2026-12-20)
+- **Post-it > menus A et ☰** : le popup de couleurs est maintenant dessiné dans sa propre couche au-dessus du widget (plus rogné par le cadre de la note) ; il reste ouvert après le clic d'ouverture, ne se ferme plus au relâchement de la souris, se ferme au clic sur une couleur, sur un clic en dehors ou avec Échap. La barre d'outils reste visible menu ouvert.
+- **Android Folder** : un nouveau dossier créé depuis le clic droit du bureau (ou par tracé de rectangle) fait désormais toujours 96×96 px, centré sur le clic/le rectangle, comme le .NET (avant il prenait la taille par défaut 420×320 ou le rectangle). Les dossiers Android déjà créés trop grands sont recentrés et ramenés à 96×96 au démarrage.
+- **Football > couleurs** : « Finished (past) text color » et « Live text color » ajoutés à la liste des couleurs de texte ; le texte des équipes des cartes dark terminées prend aussi la couleur « passé » (sauf couleur d'équipe personnalisée) ; nouvelle couleur de direct personnalisable (`LiveColor`).
+- **Football > espacements** : nouvelle section « Spacing / Gaps (px) » : écart entre lignes classic (`RowGap`), entre cartes dark (`CardGap`), entre la ligne date/ligue et la ligne équipes (`LineGap`), autour du score/« vs » (`VsGap`), entre écusson et nom d'équipe (`TeamGap`), après la bande de date (`DateGap`).
+- **Football > bouton actualiser** : le clic réveille immédiatement l'overlay et le glyphe ⟳ tourne au moins 700 ms en plus de la requête (même si la réponse arrive instantanément), avec un glyphe légèrement plus grand.
+- Tests : 67 verts (dont `new_android_folder_is_96_tile_centered_on_click`, `football_refresh_click_starts_spinner_headless`, clic sur une ligne du popup Post-it, parsing `LiveColor`/gaps).
+
 ### Correctifs et réglages : single-click par cible, lignes des raccourcis Android, taille des logos et matchs futurs/passés Football, spinner Refresh (2026-12-20)
 - **Ouverture 1 clic par cible** : dans Settings > Desk Settings, deux interrupteurs indépendants « Single-click: desktop icons (overlay) » et « Single-click: containers (shortcuts, Android Folder panel) » (les deux désactivés par défaut = double-clic). On peut donc activer uniquement les containers, uniquement l'overlay, les deux ou aucun. Le réglage containers surcharge l'option « Single-click to open » de chaque container ; il s'applique aux raccourcis des containers classiques/curtains et du panneau Android Folder.
 - **Android Folder > raccourcis** : le réglage 1/2/3 lignes s'applique désormais aux noms des raccourcis dans le panneau ouvert (et plus au titre) : « Shortcut names max lines » dans la carte Grid, retour à la ligne + ellipsis au-delà, hauteur des cellules adaptée ; le titre garde son option « Two-line title » (1 ou 2 lignes) comme le .NET.

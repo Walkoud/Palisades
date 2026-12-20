@@ -464,7 +464,9 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
         }
     }
 
-    // Popup de couleurs (sous le bouton correspondant).
+    // Popup de couleurs (sous le bouton correspondant), dans sa propre Area
+    // au-dessus du widget pour ne pas être rogné par le clip du gadget et pour
+    // recevoir les clics sans passer par le corps du widget.
     if let Some(kind) = *view.menu {
         let items: &[(&str, &str)] = if kind == 0 { &BG_COLORS } else { &FG_COLORS };
         let w = 168.0f32.min(rect.width() - 8.0).max(90.0);
@@ -474,63 +476,73 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
         } else {
             (rect.right() - w - 34.0).clamp(rect.left() + 4.0, (rect.right() - w - 4.0).max(rect.left() + 4.0))
         };
-        let popup = Rect::from_min_size(Pos2::new(left, rect.top() + 28.0), Vec2::new(w, h));
-        let p = ui.painter().clone();
-        p.rect_filled(popup, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x1E, 0x1E, 0x1E, 0xF2));
-        p.rect_stroke(
-            popup,
-            CornerRadius::same(6),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x30)),
-            egui::StrokeKind::Inside,
-        );
-        let mut pick: Option<String> = None;
-        let mut inside_click = false;
-        for (i, (hex, label)) in items.iter().enumerate() {
-            let row = Rect::from_min_size(
-                Pos2::new(popup.left() + 4.0, popup.top() + 4.0 + i as f32 * 24.0),
-                Vec2::new(w - 8.0, 22.0),
-            );
-            let resp = ui.interact(row, ui.id().with(("postit_pick", kind, i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
-            }
-            let sw = Rect::from_center_size(Pos2::new(row.left() + 14.0, row.center().y), Vec2::new(14.0, 14.0));
-            p.circle_filled(sw.center(), 7.0, parse_hex(hex, "#000000"));
-            p.circle_stroke(sw.center(), 7.0, Stroke::new(1.0, Color32::WHITE));
-            p.text(
-                Pos2::new(row.left() + 28.0, row.center().y),
-                Align2::LEFT_CENTER,
-                *label,
-                FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-            if resp.clicked() {
-                pick = Some((*hex).to_string());
-                inside_click = true;
-            }
+        let screen = ui.ctx().content_rect();
+        let mut top = rect.top() + 28.0;
+        if top + h > screen.bottom() - 4.0 {
+            top = (rect.top() - h - 4.0).max(screen.top() + 4.0);
         }
-        if inside_click {
-            if let Some(hex) = pick {
-                if kind == 0 {
-                    *view.bg_color = hex;
-                } else {
-                    *view.text_color = hex;
+        let left = left.clamp(screen.left() + 4.0, (screen.right() - w - 4.0).max(screen.left() + 4.0));
+        let popup = Rect::from_min_size(Pos2::new(left, top), Vec2::new(w, h));
+        let mut pick: Option<String> = None;
+        egui::Area::new(ui.id().with("postit_popup"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(popup.min)
+            .constrain(false)
+            .show(ui.ctx(), |ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+                let p = ui.painter().clone();
+                p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x1E, 0x1E, 0x1E, 0xF2));
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x30)),
+                    egui::StrokeKind::Inside,
+                );
+                for (i, (hex, label)) in items.iter().enumerate() {
+                    let row = Rect::from_min_size(
+                        Pos2::new(r.left() + 4.0, r.top() + 4.0 + i as f32 * 24.0),
+                        Vec2::new(w - 8.0, 22.0),
+                    );
+                    let resp = ui.interact(row, ui.id().with(("postit_pick", kind, i)), Sense::click());
+                    if resp.hovered() {
+                        p.rect_filled(row, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                    }
+                    let sw = Rect::from_center_size(Pos2::new(row.left() + 14.0, row.center().y), Vec2::new(14.0, 14.0));
+                    p.circle_filled(sw.center(), 7.0, parse_hex(hex, "#000000"));
+                    p.circle_stroke(sw.center(), 7.0, Stroke::new(1.0, Color32::WHITE));
+                    p.text(
+                        Pos2::new(row.left() + 28.0, row.center().y),
+                        Align2::LEFT_CENTER,
+                        *label,
+                        FontId::proportional(12.0),
+                        Color32::WHITE,
+                    );
+                    if resp.clicked() {
+                        pick = Some((*hex).to_string());
+                    }
                 }
-                changed = true;
+            });
+        if let Some(hex) = pick {
+            if kind == 0 {
+                *view.bg_color = hex;
+            } else {
+                *view.text_color = hex;
             }
+            changed = true;
             *view.menu = None;
-        } else if !opened_this_frame && ui.ctx().input(|i| i.pointer.any_click()) {
+        } else if !opened_this_frame && ui.ctx().input(|i| i.pointer.any_pressed()) {
             let on_button = ui
                 .ctx()
-                .input(|i| i.pointer.interact_pos())
-                .map(|p| a_rect.contains(p) || bg_rect.contains(p))
+                .input(|i| i.pointer.latest_pos())
+                .map(|p| a_rect.contains(p) || bg_rect.contains(p) || popup.contains(p))
                 .unwrap_or(false);
             if !on_button {
                 *view.menu = None;
             }
         }
-        let _ = view.title;
-        return changed;
+        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+            *view.menu = None;
+        }
     }
 
     // Barre flottante en bas (hauteur 32, marge 8 bas, centrée).

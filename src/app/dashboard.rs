@@ -756,6 +756,7 @@ impl PalisadesApp {
                         base.name = "Android Folder".to_string();
                         base.width = 96.0;
                         base.height = 96.0;
+                        base.corner_radius = 24.0;
                         self.config.containers.push(base);
                         self.selected_container = Some(self.config.containers.len() - 1);
                         self.selected_gadget = None;
@@ -4160,6 +4161,8 @@ impl PalisadesApp {
                         ("ScoreColor", "Score / time color"),
                         ("DateColor", "Date color"),
                         ("LeagueColor", "League color"),
+                        ("FinishedTextColor", "Finished (past) text color"),
+                        ("LiveColor", "Live text color"),
                     ] {
                         let mut col = fget_s(g, key, "");
                         ui.horizontal_wrapped(|ui| {
@@ -4183,6 +4186,22 @@ impl PalisadesApp {
                         ("LeagueFontSize", "League size", 22.0),
                     ] {
                         let mut v = fget_u(g, key, 0.0) as f32;
+                        if arctic_slider(ui, &mut v, 0.0, max, label) {
+                            custom_set(g, key, serde_json::json!(v));
+                            changed = true;
+                        }
+                    }
+                    ui.add_space(4.0);
+                    section_label(ui, "Spacing / Gaps (px)");
+                    for (key, label, def, max) in [
+                        ("RowGap", "Row gap (classic)", 8.0f64, 40.0f32),
+                        ("CardGap", "Card gap (dark)", 6.0, 40.0),
+                        ("LineGap", "Line gap (date to teams)", 0.0, 40.0),
+                        ("VsGap", "VS / score gap", 0.0, 40.0),
+                        ("TeamGap", "Crest to team name gap", 4.0, 24.0),
+                        ("DateGap", "Gap after date band", 4.0, 30.0),
+                    ] {
+                        let mut v = fget_u(g, key, def) as f32;
                         if arctic_slider(ui, &mut v, 0.0, max, label) {
                             custom_set(g, key, serde_json::json!(v));
                             changed = true;

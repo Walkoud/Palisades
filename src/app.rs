@@ -1199,6 +1199,23 @@ impl PalisadesApp {
             football_api::spawn_worker(foot_cmd_rx, foot_ev_tx);
         }
         let autostart = std::env::args().any(|a| a == "--autostart");
+        // Corrige les dossiers Android créés avant le correctif de taille
+        // (la tuile .NET fait toujours 96x96) en conservant leur centre.
+        let mut android_fixed = false;
+        for c in &mut config.containers {
+            if c.is_android_folder && (c.width > 160.0 || c.height > 160.0) {
+                let cx = c.x + c.width * 0.5;
+                let cy = c.y + c.height * 0.5;
+                c.width = 96.0;
+                c.height = 96.0;
+                c.x = (cx - 48.0).max(0.0);
+                c.y = (cy - 48.0).max(0.0);
+                android_fixed = true;
+            }
+        }
+        if android_fixed {
+            let _ = config.save(&path);
+        }
         let mut football = football_g::FootballState::default();
         if !config.settings.football_league.is_empty() {
             football.league = config.settings.football_league.clone();
@@ -1240,6 +1257,7 @@ impl PalisadesApp {
                 .any(|w| w.eq_ignore_ascii_case("Football"));
         if runtime && want_football {
             football.loading = true;
+            football.spin_until = Some(Instant::now() + Duration::from_millis(700));
             football.status = "Loading...".to_string();
             let _ = foot_cmd.send(football_api::FootballCmd::Refresh {
                 leagues: football.cfg.leagues.clone(),
@@ -2874,11 +2892,12 @@ impl PalisadesApp {
         if base.name.is_empty() || base.name == "New Container" {
             base.name = "New Container".to_string();
         }
-        let (w, h) = if let Some(r) = rect {
+        let (rw, rh) = if let Some(r) = rect {
             (r.width().clamp(160.0, sw), r.height().clamp(110.0, sh))
         } else {
             (base.width.clamp(220.0, sw), base.height.clamp(140.0, sh))
         };
+        let (w, h) = (rw, rh);
         base.x = x;
         base.y = y;
         base.width = w;
@@ -2893,8 +2912,17 @@ impl PalisadesApp {
                 base.name = "SVG Buttons".to_string();
             }
             "android" => {
+                // .NET : la tuile Android fait toujours 96x96, centrée sur le
+                // clic / le rectangle tracé (App.xaml.cs SelectedContainerType.AndroidFolder).
+                const TILE: f32 = 96.0;
+                let (rw, rh) = rect.map(|r| (r.width(), r.height())).unwrap_or((0.0, 0.0));
                 base.is_android_folder = true;
                 base.name = "Android Folder".to_string();
+                base.width = TILE;
+                base.height = TILE;
+                base.x = (ox + ((rw - TILE) * 0.5).max(0.0)).clamp(0.0, (sw - TILE).max(0.0));
+                base.y = (oy + ((rh - TILE) * 0.5).max(0.0)).clamp(0.0, (sh - TILE).max(0.0));
+                base.corner_radius = 24.0;
             }
             "portal" => {
                 base.folder_portal_path = Self::desktop_dirs()
@@ -3341,6 +3369,7 @@ impl PalisadesApp {
         let fb_minutes = self.football.cfg.refresh_minutes.max(1);
         if self.last_football_refresh.elapsed() >= Duration::from_secs(fb_minutes as u64 * 60) {
             self.football.loading = true;
+            self.football.spin_until = Some(Instant::now() + Duration::from_millis(700));
             let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh {
                 leagues: self.football.cfg.leagues.clone(),
             });
@@ -8361,6 +8390,51 @@ mod tests {
         // Clic ailleurs dans la note : ferme le menu.
         click_overlay(&ctx, &mut app, size, Pos2::new(180.0, 200.0));
         assert_eq!(app.postit_menu, None);
+        // Rouvre le menu A puis clique sur la 1re couleur (noir, déjà active) :
+        // le clic sur la ligne du popup est pris en compte et referme le menu.
+        let a_pos = Pos2::new(100.0 + 320.0 - 50.0, 100.0 + 28.0 + 14.0);
+        click_overlay(&ctx, &mut app, size, a_pos);
+        assert_eq!(app.postit_menu, Some((0, 1)), "menu A ouvert");
+        let w = 168.0f32;
+        let left = 420.0 - w - 34.0;
+        let row0 = Pos2::new(left + 4.0 + (w - 8.0) * 0.5, 100.0 + 28.0 + 28.0 + 4.0 + 11.0);
+        click_overlay(&ctx, &mut app, size, row0);
+        assert_eq!(app.postit_menu, None, "choix d'une couleur referme le menu");
+    }
+
+    #[test]
+    fn new_android_folder_is_96_tile_centered_on_click() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut app = PalisadesApp::for_test(cfg);
+        app.create_from_rect("android", Pos2::new(200.0, 150.0), None, 1280.0, 720.0);
+        let c = app.config.containers.last().expect("container créé");
+        assert!(c.is_android_folder);
+        assert_eq!(c.width, 96.0);
+        assert_eq!(c.height, 96.0);
+        assert_eq!((c.x, c.y), (200.0, 150.0));
+    }
+
+    #[test]
+    fn football_refresh_click_starts_spinner_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut g = GadgetInstance::new(GadgetKind::Football, "Football", 100.0, 100.0);
+        g.width = 380.0;
+        g.height = 300.0;
+        cfg.gadgets.push(g);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        // Header du widget Football : bouton ⟳ en haut à droite.
+        let btn = Pos2::new(100.0 + 380.0 - 10.0 - 13.0, 100.0 + 28.0 + 8.0 + 13.0);
+        click_overlay(&ctx, &mut app, size, btn);
+        assert!(app.football.loading, "le clic sur ⟳ lance le chargement");
+        assert!(app.football.spin_until.is_some(), "rotation minimale programmée");
     }
 
     #[test]
@@ -8397,7 +8471,14 @@ mod tests {
             "DateColor": "#123456",
             "DateFontSize": 11.0,
             "LeagueColor": "#ABCDEF",
-            "LeagueFontSize": 10.0
+            "LeagueFontSize": 10.0,
+            "LiveColor": "#FF00AA",
+            "RowGap": 14.0,
+            "CardGap": 10.0,
+            "LineGap": 6.0,
+            "VsGap": 12.0,
+            "TeamGap": 8.0,
+            "DateGap": 9.0
         });
         let cfg = football_g::config_from_custom(&custom, "Default", true, 10);
         assert_eq!(cfg.team_name_format, "abbr");
@@ -8407,17 +8488,28 @@ mod tests {
         assert_eq!(cfg.score_color, "#0000FF");
         assert_eq!(cfg.date_color, "#123456");
         assert_eq!(cfg.league_color, "#ABCDEF");
+        assert_eq!(cfg.live_color, "#FF00AA");
         assert_eq!(cfg.today_font_size, 18.0);
         assert_eq!(cfg.team_font_size, 15.0);
         assert_eq!(cfg.score_font_size, 20.0);
         assert_eq!(cfg.date_font_size, 11.0);
         assert_eq!(cfg.league_font_size, 10.0);
+        assert_eq!(cfg.row_gap, 14.0);
+        assert_eq!(cfg.card_gap, 10.0);
+        assert_eq!(cfg.line_gap, 6.0);
+        assert_eq!(cfg.vs_gap, 12.0);
+        assert_eq!(cfg.team_gap, 8.0);
+        assert_eq!(cfg.date_gap, 9.0);
         // Format inconnu -> full ; valeurs par défaut sinon.
         let cfg2 = football_g::config_from_custom(&serde_json::json!({ "TeamNameFormat": "nope" }), "Default", true, 10);
         assert_eq!(cfg2.team_name_format, "full");
         assert_eq!(cfg2.logo_size, 0.0);
         assert_eq!(cfg2.team_font_size, 0.0);
         assert!(cfg2.team_color.is_empty());
+        assert!(cfg2.live_color.is_empty());
+        assert_eq!(cfg2.row_gap, 8.0);
+        assert_eq!(cfg2.card_gap, 6.0);
+        assert_eq!(cfg2.team_gap, 4.0);
     }
 
     #[test]

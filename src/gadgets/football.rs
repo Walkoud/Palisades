@@ -4,7 +4,7 @@ use crate::net::football_api::{days_from_civil, FootballCmd};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Default)]
 pub struct MatchInfo {
@@ -77,6 +77,15 @@ pub struct FootballConfig {
     pub date_font_size: f32,
     pub league_color: String,
     pub league_font_size: f32,
+    /// Couleur du direct (vide = rouge par défaut).
+    pub live_color: String,
+    /// Espacements personnalisables (px, multipliés par Card Size).
+    pub row_gap: f32,
+    pub card_gap: f32,
+    pub line_gap: f32,
+    pub vs_gap: f32,
+    pub team_gap: f32,
+    pub date_gap: f32,
 }
 
 impl Default for FootballConfig {
@@ -115,6 +124,13 @@ impl Default for FootballConfig {
             date_font_size: 0.0,
             league_color: String::new(),
             league_font_size: 0.0,
+            live_color: String::new(),
+            row_gap: 8.0,
+            card_gap: 6.0,
+            line_gap: 0.0,
+            vs_gap: 0.0,
+            team_gap: 4.0,
+            date_gap: 4.0,
         }
     }
 }
@@ -315,6 +331,27 @@ pub fn config_from_custom(
     if let Some(v) = ci_f64(&obj, &["LeagueFontSize", "league_font_size"]) {
         cfg.league_font_size = v.clamp(0.0, 48.0) as f32;
     }
+    if let Some(v) = ci_str(&obj, &["LiveColor", "live_color"]) {
+        cfg.live_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_f64(&obj, &["RowGap", "row_gap"]) {
+        cfg.row_gap = v.clamp(0.0, 64.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["CardGap", "card_gap"]) {
+        cfg.card_gap = v.clamp(0.0, 64.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["LineGap", "line_gap"]) {
+        cfg.line_gap = v.clamp(0.0, 64.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["VsGap", "vs_gap"]) {
+        cfg.vs_gap = v.clamp(0.0, 64.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["TeamGap", "team_gap"]) {
+        cfg.team_gap = v.clamp(0.0, 32.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["DateGap", "date_gap"]) {
+        cfg.date_gap = v.clamp(0.0, 40.0) as f32;
+    }
     cfg
 }
 
@@ -325,6 +362,9 @@ pub struct FootballState {
     pub loaded: bool,
     /// Requête ESPN en cours (anime le bouton actualiser).
     pub loading: bool,
+    /// Durée minimale de rotation du bouton actualiser (même si la réponse
+    /// arrive instantanément depuis le cache).
+    pub spin_until: Option<Instant>,
     /// Équipes favorites (noms d'affichage ESPN), persistées dans Settings.
     pub favorites: Vec<String>,
     /// Fenêtre « Favorites… » ouverte (menu clic droit du widget).
@@ -406,6 +446,7 @@ impl Default for FootballState {
             status: String::new(),
             loaded: false,
             loading: false,
+            spin_until: None,
             favorites: Vec::new(),
             show_favorites: false,
             favorite_leagues: Vec::new(),
@@ -748,10 +789,17 @@ struct FbActions {
 impl FootballState {
     pub fn refresh(&mut self, cmd: &Sender<FootballCmd>) {
         self.loading = true;
+        self.spin_until = Some(Instant::now() + Duration::from_millis(700));
         self.status = "Loading...".to_string();
         let _ = cmd.send(FootballCmd::Refresh {
             leagues: self.cfg.leagues.clone(),
         });
+    }
+
+    /// Vrai tant que le bouton actualiser doit tourner (requête en cours ou
+    /// durée minimale d'animation non écoulée).
+    fn spinning(&self) -> bool {
+        self.loading || self.spin_until.map_or(false, |t| Instant::now() < t)
     }
 
     pub fn draw(
@@ -774,7 +822,7 @@ impl FootballState {
         const TEXT: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
         let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
         let faint = Color32::from_rgba_unmultiplied(255, 255, 255, 0x50);
-        let live_c = Color32::from_rgb(0xFF, 0x5F, 0x56);
+        let live_c = opt_color(&cfg.live_color).unwrap_or(Color32::from_rgb(0xFF, 0x5F, 0x56));
         let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
         let semibold = FontId::new(13.0, egui::FontFamily::Name("semibold".into()));
         let mut actions = FbActions::default();
@@ -1008,13 +1056,14 @@ impl FootballState {
             );
             let r_ref = ui.interact(refresh_rect, ui.id().with("fb_refresh_btn"), Sense::click());
             let refresh_col = if r_ref.hovered() { TEXT } else { dim };
-            if self.loading {
-                // Rotation continue du glyphe tant que la requête ESPN tourne.
+            if self.spinning() {
+                // Rotation continue du glyphe tant que la requête ESPN tourne
+                // (et au moins 700 ms après un clic pour que l'animation soit visible).
                 ui.ctx().request_repaint();
                 let angle = (ui.input(|i| i.time) as f32 * 6.0) % std::f32::consts::TAU;
                 let gal = p.layout_no_wrap(
                     "⟳".to_string(),
-                    FontId::proportional(12.0),
+                    FontId::proportional(14.0),
                     refresh_col,
                 );
                 let rv = egui::emath::Rot2::from_angle(angle) * gal.rect.center().to_vec2();
@@ -1023,16 +1072,21 @@ impl FootballState {
                     egui::epaint::TextShape::new(pos, gal, refresh_col).with_angle(angle),
                 ));
             } else {
+                if self.spin_until.is_some() {
+                    self.spin_until = None;
+                }
                 p.text(
                     refresh_rect.center(),
                     Align2::CENTER_CENTER,
                     "⟳",
-                    FontId::proportional(12.0),
+                    FontId::proportional(14.0),
                     refresh_col,
                 );
             }
             if r_ref.clicked() && !self.loading {
                 actions.refresh = true;
+                // Réveille immédiatement l'overlay pour démarrer la rotation.
+                ui.ctx().request_repaint();
             }
             if r_ref.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1306,6 +1360,7 @@ impl FootballState {
         // -------- applique actions --------
         if actions.refresh {
             self.refresh(cmd);
+            ui.ctx().request_repaint();
         }
         if let Some(t) = actions.toggle_team.take() {
             toggle_fav(&mut self.favorites, &t);
@@ -1735,7 +1790,7 @@ fn draw_date_band(ui: &mut Ui, m: &MatchInfo, cfg: &FootballConfig, today: &str)
     );
     let _ = ui.allocate_space(Vec2::new(0.0, 0.0));
     // marge basse (4) + haut (6) : le bandeau complet fait ~28 px ; on a déjà 24.
-    ui.add_space(4.0);
+    ui.add_space(cfg.date_gap.clamp(0.0, 40.0));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1751,22 +1806,27 @@ fn draw_classic_row(
     live_c: Color32,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
+    let row_gap = cfg.row_gap.clamp(0.0, 64.0) * s;
+    let line_gap = cfg.line_gap.clamp(0.0, 64.0) * s;
+    let vs_gap = cfg.vs_gap.clamp(0.0, 64.0) * s;
+    let team_gap = cfg.team_gap.clamp(0.0, 32.0) * s;
     let crest_sz = if cfg.logo_size > 0.0 {
         cfg.logo_size.clamp(6.0, 96.0) * s
     } else {
         18.0 * s
     };
     let extra = (crest_sz - 18.0 * s).max(0.0);
+    let row_h = 46.0 * s + extra + line_gap;
     let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 54.0 * s + extra),
+        Vec2::new(ui.available_width(), row_h + row_gap),
         Sense::hover(),
     );
-    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0 * s + extra));
+    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), row_h));
     let p = ui.painter().clone();
     let text_c = Color32::from_rgb(0xF0, 0xF0, 0xF0);
     let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
     let faint = Color32::from_rgba_unmultiplied(255, 255, 255, 0x50);
-    let live = live_c;
+    let live = opt_color(&cfg.live_color).unwrap_or(live_c);
     let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
     let fin_brush = if m.is_finished() {
         let c = finished_color(cfg);
@@ -1922,7 +1982,7 @@ fn draw_classic_row(
         egui::FontFamily::Name("semibold".into()),
     );
     let score_w = font_w(ui, &score_txt, score_font.clone());
-    let mid_y = row.top() + 30.0 * s + extra * 0.5;
+    let mid_y = row.top() + 30.0 * s + extra * 0.5 + line_gap;
     let score_rect = Rect::from_center_size(
         Pos2::new(row.center().x, mid_y),
         Vec2::new(score_w + 16.0 * s, 22.0 * s),
@@ -1955,7 +2015,7 @@ fn draw_classic_row(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let mid_gap = score_w * 0.5 + 16.0 * s;
+    let mid_gap = score_w * 0.5 + 16.0 * s + vs_gap;
     let home_fav = is_fav(favorites, &m.home, &m.home_id);
     let away_fav = is_fav(favorites, &m.away, &m.away_id);
     // On ne peut pas emprunter `crest_cache` dans deux closures simultanément :
@@ -1979,10 +2039,10 @@ fn draw_classic_row(
         let sw = font_w(ui, star_txt, star_f.clone());
         let nw = font_w(ui, &name_short, name_f.clone());
         let crest_w = crest_sz;
-        let total = sw + crest_w + 4.0 * s + nw;
+        let total = sw + crest_w + team_gap + nw;
         let (start_x, cream_x) = if align_right {
             ((row.center().x - mid_gap - total).max(row.left()),
-             row.center().x - mid_gap - nw - 4.0 * s - crest_w * 0.5)
+             row.center().x - mid_gap - nw - team_gap - crest_w * 0.5)
         } else {
             (row.center().x + mid_gap, row.center().x + mid_gap + sw + crest_w * 0.5)
         };
@@ -2040,7 +2100,7 @@ fn draw_classic_row(
                 cfg.show_crests,
             );
             p.text(
-                Pos2::new(start_x + sw + crest_sz + 4.0 * s, mid_y),
+                Pos2::new(start_x + sw + crest_sz + team_gap, mid_y),
                 Align2::LEFT_CENTER,
                 &name_short,
                 name_f,
@@ -2119,20 +2179,25 @@ fn draw_dark_card(
     today: &str,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
+    let card_gap = cfg.card_gap.clamp(0.0, 64.0) * s;
+    let line_gap = cfg.line_gap.clamp(0.0, 64.0) * s;
+    let vs_gap = cfg.vs_gap.clamp(0.0, 64.0) * s;
+    let team_gap = cfg.team_gap.clamp(0.0, 32.0) * s;
     let crest_sz = if cfg.logo_size > 0.0 {
         cfg.logo_size.clamp(6.0, 96.0) * s
     } else {
         28.0 * s
     };
     let extra = (crest_sz - 28.0 * s).max(0.0);
-    let h = 96.0 * s + extra + 6.0;
+    let card_h = 96.0 * s + extra + line_gap;
+    let h = card_h + card_gap;
     let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), 96.0 * s + extra));
+    let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), card_h));
     let p = ui.painter().clone();
     let dark_card = Color32::from_rgb(0x18, 0x19, 0x1C);
     let dark_date = Color32::from_rgb(0x8A, 0x8E, 0x96);
     let white = Color32::WHITE;
-    let live = Color32::from_rgb(0xFF, 0x5F, 0x56);
+    let live = opt_color(&cfg.live_color).unwrap_or(Color32::from_rgb(0xFF, 0x5F, 0x56));
     let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
     let fin_brush = if m.is_finished() {
         let c = finished_color(cfg);
@@ -2147,7 +2212,7 @@ fn draw_dark_card(
     p.rect_filled(card, CornerRadius::same(8), dark_card);
     let pad_x = 10.0 * s;
     let pad_top = 8.0 * s;
-    let center_w = 64.0 * s + 20.0 * s;
+    let center_w = 64.0 * s + 20.0 * s + vs_gap;
     let col_w = ((card.width() - pad_x * 2.0 - center_w) * 0.5).max(40.0);
     let home_cx = card.left() + pad_x + col_w * 0.5;
     let away_cx = card.right() - pad_x - col_w * 0.5;
@@ -2186,7 +2251,7 @@ fn draw_dark_card(
                 "",
                 true,
             );
-            y += crest_sz + 4.0 * s;
+            y += crest_sz + team_gap;
         }
         let shown = team_display_name(cfg, team_name, abbr);
         let is_abbr_fmt = cfg.team_name_format == "abbr";
@@ -2198,7 +2263,7 @@ fn draw_dark_card(
         } else {
             11.5
         };
-        let team_col = opt_color(&cfg.team_color).unwrap_or(white);
+        let team_col = opt_color(&cfg.team_color).unwrap_or_else(|| fin_brush.unwrap_or(white));
         ui.painter().text(
             Pos2::new(cx_team, y + 8.0 * s),
             Align2::CENTER_CENTER,
@@ -2237,7 +2302,7 @@ fn draw_dark_card(
         }
     };
 
-    let main_cy = card.top() + pad_top + 30.0 * s + extra * 0.5;
+    let main_cy = card.top() + pad_top + 30.0 * s + extra * 0.5 + line_gap * 0.35;
     let home_fav = is_fav(favorites, &m.home, &m.home_id);
     let away_fav = is_fav(favorites, &m.away, &m.away_id);
     // Bloc centre.
