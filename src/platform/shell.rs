@@ -5,7 +5,7 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_HDROP, CF_TEXT, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
     DragQueryFileW, ShellExecuteW, DROPFILES, SHFileOperationW, SHFILEOPSTRUCTW, FOF_ALLOWUNDO,
     FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT, FO_COPY, FO_DELETE,
@@ -248,30 +248,60 @@ pub fn clipboard_has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
 }
 
-/// Lit le texte Unicode du presse-papiers Windows (CF_UNICODETEXT).
+/// Lit le texte du presse-papiers Windows : CF_UNICODETEXT, sinon CF_TEXT,
+/// sinon le premier chemin d'un CF_HDROP (fichier copié dans l'Explorateur).
 pub fn clipboard_get_text() -> Option<String> {
     unsafe {
         if OpenClipboard(None).is_err() {
             return None;
         }
         let res = (|| -> Option<String> {
-            if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
-                return None;
+            if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() {
+                let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+                let hg = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let ptr = GlobalLock(hg);
+                if ptr.is_null() {
+                    return None;
+                }
+                let p = ptr as *const u16;
+                let mut len = 0usize;
+                while *p.add(len) != 0 {
+                    len += 1;
+                }
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+                let _ = GlobalUnlock(hg);
+                return Some(s);
             }
-            let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
-            let hg = windows::Win32::Foundation::HGLOBAL(handle.0);
-            let ptr = GlobalLock(hg);
-            if ptr.is_null() {
-                return None;
+            if IsClipboardFormatAvailable(CF_TEXT.0 as u32).is_ok() {
+                let handle = GetClipboardData(CF_TEXT.0 as u32).ok()?;
+                let hg = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let ptr = GlobalLock(hg);
+                if ptr.is_null() {
+                    return None;
+                }
+                let bytes = std::ffi::CStr::from_ptr(ptr as *const i8).to_bytes();
+                let s = String::from_utf8_lossy(bytes).to_string();
+                let _ = GlobalUnlock(hg);
+                if !s.is_empty() {
+                    return Some(s);
+                }
             }
-            let p = ptr as *const u16;
-            let mut len = 0usize;
-            while *p.add(len) != 0 {
-                len += 1;
+            if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
+                let handle = GetClipboardData(CF_HDROP.0 as u32).ok()?;
+                let hdrop = HDROP(handle.0);
+                let count = DragQueryFileW(hdrop, u32::MAX, None);
+                if count > 0 {
+                    let len = DragQueryFileW(hdrop, 0, None) as usize;
+                    if len > 0 {
+                        let mut buf = vec![0u16; len + 1];
+                        let n = DragQueryFileW(hdrop, 0, Some(&mut buf)) as usize;
+                        if n > 0 {
+                            return Some(String::from_utf16_lossy(&buf[..n]));
+                        }
+                    }
+                }
             }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
-            let _ = GlobalUnlock(hg);
-            Some(s)
+            None
         })();
         let _ = CloseClipboard();
         res

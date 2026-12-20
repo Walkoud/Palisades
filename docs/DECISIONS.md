@@ -114,7 +114,7 @@ Conséquence : les chemins manuels restent utilisables (tests/headless) ; l'UI r
 
 Décision : eframe est compilé sans la feature `clipboard` (`default-features = false`, `NativeOptions.clipboard_shortcuts = false`) ; `raw_input_hook` traduit Ctrl+C/X/V en `Event::Copy/Cut/Paste(texte)` en lisant le presse-papiers Windows (`shell::clipboard_get_text`, `CF_UNICODETEXT`) et `output_hook` réécrit les `OutputCommand::CopyText` via `shell::clipboard_set_text`. Les menus contextuels Cut/Copy/Paste/Select All sont ajoutés par `src/app/textedit.rs` sur tous les champs texte hors mots de passe.
 Raison : arboard n'est pas disponible offline et une dépendance presse-papiers supplémentaire n'est pas justifiée ; le presse-papiers Win32 est déjà utilisé pour la copie de fichiers (`CF_HDROP`).
-Conséquence : Ctrl+V est intercepté avant egui, donc les champs désactivés/mots de passe doivent rester hors du hook ou ignorer l'événement ; les tests headless ne touchent jamais au vrai presse-papiers (seule la traduction C/X est vérifiée).
+Conséquence : Ctrl+V est intercepté avant egui, donc les champs désactivés/mots de passe doivent rester hors du hook ou ignorer l'événement ; les tests headless ne touchent jamais au vrai presse-papiers (seule la traduction C/X est vérifiée). Les viewports immédiats (overlay, dashboard, Island, barre Now Playing) n'appellent pas `raw_input_hook`/`output_hook` dans eframe 0.38 : la même traduction est appliquée dans `clipboard_bridge_begin`/`clipboard_bridge_end` autour de chaque passe immédiate (et `clipboard_get_text` retombe sur `CF_TEXT` puis le premier chemin `CF_HDROP`).
 
 ## ADR-020 - Aperçu des snapshots sans capture d'écran système (2026-12-20, accepté)
 

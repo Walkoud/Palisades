@@ -3486,7 +3486,9 @@ impl PalisadesApp {
                 .with_position([0.0, 0.0])
                 .with_inner_size([ov_w, ov_h]),
             move |ctx2, _class| {
+                clipboard_bridge_begin(ctx2);
                 app.overlay_frame(ctx2);
+                clipboard_bridge_end(ctx2);
             },
         );
         let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
@@ -3505,7 +3507,9 @@ impl PalisadesApp {
                     .with_min_inner_size([900.0, 550.0])
                     .with_position([70.0, 30.0]),
                 move |ctx2, _class| {
+                    clipboard_bridge_begin(ctx2);
                     app.draw_dashboard(ctx2);
+                    clipboard_bridge_end(ctx2);
                 },
             );
         }
@@ -3525,7 +3529,9 @@ impl PalisadesApp {
                     .with_inner_size([iw, ih])
                     .with_position([island_x, island_y]),
                 move |ctx2, _class| {
+                    clipboard_bridge_begin(ctx2);
                     app.draw_island(ctx2);
+                    clipboard_bridge_end(ctx2);
                 },
             );
             // La fenêtre Island change de taille pendant l'animation : on
@@ -3557,7 +3563,9 @@ impl PalisadesApp {
                     .with_inner_size([bar_w, 52.0])
                     .with_position([bar_x, (sh - 104.0).max(0.0)]),
                 move |ctx2, _class| {
+                    clipboard_bridge_begin(ctx2);
                     app.draw_nowplaying_bar(ctx2);
+                    clipboard_bridge_end(ctx2);
                 },
             );
             dwm::cut_top_line("Palisades Now Playing");
@@ -6562,6 +6570,65 @@ fn item_idx_in_original(c: &Container, filtered_idx: usize) -> usize {
         }
     }
     filtered_idx}
+
+/// Traduit les raccourcis Ctrl+C/X/V en événements presse-papiers egui, avec
+/// le presse-papiers Windows réel (eframe est compilé sans la feature clipboard).
+fn translate_clipboard_events(events: &mut Vec<egui::Event>) {
+    let mut out = Vec::with_capacity(events.len());
+    for ev in events.drain(..) {
+        if let egui::Event::Key { key, pressed: true, modifiers, .. } = &ev {
+            if modifiers.ctrl && !modifiers.alt {
+                match key {
+                    egui::Key::C => {
+                        out.push(egui::Event::Copy);
+                        continue;
+                    }
+                    egui::Key::X => {
+                        out.push(egui::Event::Cut);
+                        continue;
+                    }
+                    egui::Key::V => {
+                        if let Some(text) = shell::clipboard_get_text() {
+                            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                            if !text.is_empty() {
+                                out.push(egui::Event::Paste(text));
+                            }
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.push(ev);
+    }
+    *events = out;
+}
+
+/// Les viewports immédiats (overlay, dashboard, island, barre Now Playing) ne
+/// passent pas par `App::raw_input_hook` / `App::output_hook` d'eframe : on
+/// applique la traduction presse-papiers au début et à la fin de chaque passe.
+fn clipboard_bridge_begin(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        let mut ev = std::mem::take(&mut i.events);
+        translate_clipboard_events(&mut ev);
+        i.events = ev;
+    });
+}
+fn clipboard_bridge_end(ctx: &egui::Context) {
+    let texts: Vec<String> = ctx.output_mut(|o| {
+        o.commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    });
+    for t in texts {
+        shell::clipboard_set_text(&t);
+    }
+}
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Win+D intercepte par le hook clavier : on minimise/restaure nous-memes.
@@ -6626,35 +6693,7 @@ impl eframe::App for PalisadesApp {
     /// Traduit Ctrl+C/X/V en événements presse-papiers egui avec le vrai
     /// presse-papiers Windows (clipboard_shortcuts=false côté eframe).
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let mut out = Vec::with_capacity(raw_input.events.len());
-        for ev in raw_input.events.drain(..) {
-            if let egui::Event::Key { key, pressed: true, modifiers, .. } = &ev {
-                if modifiers.ctrl && !modifiers.alt {
-                    match key {
-                        egui::Key::C => {
-                            out.push(egui::Event::Copy);
-                            continue;
-                        }
-                        egui::Key::X => {
-                            out.push(egui::Event::Cut);
-                            continue;
-                        }
-                        egui::Key::V => {
-                            if let Some(text) = shell::clipboard_get_text() {
-                                let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                                if !text.is_empty() {
-                                    out.push(egui::Event::Paste(text));
-                                }
-                            }
-                            continue;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            out.push(ev);
-        }
-        raw_input.events = out;
+        translate_clipboard_events(&mut raw_input.events);
     }
     /// Recopie les CopyText d'egui dans le presse-papiers Windows.
     fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
@@ -7889,7 +7928,19 @@ mod tests {
         assert!(matches!(ri.events[1], egui::Event::Cut));
         // Ctrl+A n'est pas capté (laisse egui gérer).
         assert!(matches!(ri.events[2], egui::Event::Key { key: egui::Key::A, .. }));
-        // Ctrl+V : utilise le presse-papiers Windows (sans le modifier ici).
+        // Viewports immédiats (dashboard/overlay) : même traduction via ctx.input.
+        let ctx2 = test_ctx();
+        let ri2 = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+            events: vec![key(egui::Key::C, true)],
+            ..Default::default()
+        };
+        let mut out = ctx2.run_ui(ri2, |ui| {
+            clipboard_bridge_begin(ui.ctx());
+            let events = ui.input(|i| i.events.clone());
+            assert!(matches!(events[0], egui::Event::Copy));
+        });
+        out.textures_delta.clear();
         let _ = &app;
     }
 

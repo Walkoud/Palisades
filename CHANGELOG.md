@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Presse-papiers dans le dashboard/overlay : bridge sur les viewports immédiats (2026-12-20)
+- **Cause du Ctrl+C/X/V inopérant dans le dashboard** : `App::raw_input_hook` et `App::output_hook` d'eframe ne sont appelés que pour le viewport racine (hôte 1x1) ; les viewports immédiats (dashboard, overlay, Island, barre Now Playing) passent directement par `render_immediate_viewport` sans ces hooks. La traduction Ctrl+C/X/V et l'écriture Windows des `CopyText` sont maintenant appliquées au début et à la fin de chaque passe de viewport immédiat (`clipboard_bridge_begin`/`clipboard_bridge_end`).
+- **Presse-papiers fichiers** : `clipboard_get_text` lit `CF_UNICODETEXT`, sinon `CF_TEXT`, sinon le premier chemin d'un `CF_HDROP` (fichier/dossier copié dans l'Explorateur) pour coller directement un chemin dans « Shortcut / folder path ».
+- Test : traduction vérifiée aussi via `ctx.input_mut` (viewports immédiats) ; 54 tests verts.
+
 ### Post-it : listes numérotées/puces, taille de texte par sélection, menu ☰ fiable (2026-12-20)
 - **Listes** : Entrée sur `1. item` poursuit automatiquement avec `2. `, puis `3. `, etc. ; même logique pour `• ` et `☐ ` (item vide → Entrée retire le préfixe). Les boutons `•`, `1.` et `☑` insèrent le préfixe, rendent le focus au texte et placent le curseur à la fin.
 - **Taille de texte par sélection/ligne** : `A+` / `A-` appliquent désormais la taille au texte sélectionné (ou à la ligne du curseur si aucun sélection), pas à toute la note. Les tailles par caractère sont conservées (`char_sizes` dans `custom`) à travers les éditions.
