@@ -63,6 +63,18 @@ pub struct FootballConfig {
     pub show_live_on_discord: bool,
     pub card_scale: f32,
     pub date_format: String,
+    /// Affichage des noms d'équipes : "full" | "abbr" | "compact".
+    pub team_name_format: String,
+    pub today_color: String,
+    pub today_font_size: f32,
+    pub team_color: String,
+    pub team_font_size: f32,
+    pub score_color: String,
+    pub score_font_size: f32,
+    pub date_color: String,
+    pub date_font_size: f32,
+    pub league_color: String,
+    pub league_font_size: f32,
 }
 
 impl Default for FootballConfig {
@@ -89,6 +101,17 @@ impl Default for FootballConfig {
             show_live_on_discord: true,
             card_scale: 1.0,
             date_format: "text".to_string(),
+            team_name_format: "full".to_string(),
+            today_color: String::new(),
+            today_font_size: 0.0,
+            team_color: String::new(),
+            team_font_size: 0.0,
+            score_color: String::new(),
+            score_font_size: 0.0,
+            date_color: String::new(),
+            date_font_size: 0.0,
+            league_color: String::new(),
+            league_font_size: 0.0,
         }
     }
 }
@@ -247,6 +270,44 @@ pub fn config_from_custom(
         } else {
             "text".to_string()
         };
+    }
+    if let Some(v) = ci_str(&obj, &["TeamNameFormat", "team_name_format"]) {
+        let f = v.trim().to_lowercase();
+        cfg.team_name_format = if f == "abbr" || f == "compact" {
+            f
+        } else {
+            "full".to_string()
+        };
+    }
+    if let Some(v) = ci_str(&obj, &["TodayColor", "today_color"]) {
+        cfg.today_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_str(&obj, &["TeamColor", "team_color"]) {
+        cfg.team_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_str(&obj, &["ScoreColor", "score_color"]) {
+        cfg.score_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_str(&obj, &["DateColor", "date_color"]) {
+        cfg.date_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_str(&obj, &["LeagueColor", "league_color"]) {
+        cfg.league_color = v.trim().to_string();
+    }
+    if let Some(v) = ci_f64(&obj, &["TodayFontSize", "today_font_size"]) {
+        cfg.today_font_size = v.clamp(0.0, 48.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["TeamFontSize", "team_font_size"]) {
+        cfg.team_font_size = v.clamp(0.0, 48.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["ScoreFontSize", "score_font_size"]) {
+        cfg.score_font_size = v.clamp(0.0, 48.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["DateFontSize", "date_font_size"]) {
+        cfg.date_font_size = v.clamp(0.0, 48.0) as f32;
+    }
+    if let Some(v) = ci_f64(&obj, &["LeagueFontSize", "league_font_size"]) {
+        cfg.league_font_size = v.clamp(0.0, 48.0) as f32;
     }
     cfg
 }
@@ -572,6 +633,44 @@ fn finished_color(cfg: &FootballConfig) -> Color32 {
         Color32::TRANSPARENT
     } else {
         theme::parse_color(c, 1.0)
+    }
+}
+
+/// Couleur personnalisée optionnelle (chaîne vide = couleur du thème).
+fn opt_color(hex: &str) -> Option<Color32> {
+    let t = hex.trim();
+    if t.is_empty() {
+        None
+    } else {
+        let c = theme::parse_color(t, 1.0);
+        if c == Color32::TRANSPARENT {
+            None
+        } else {
+            Some(c)
+        }
+    }
+}
+
+/// Taille personnalisée (0 = taille par défaut).
+fn opt_size(v: f32, default: f32) -> f32 {
+    if v > 0.0 {
+        v
+    } else {
+        default
+    }
+}
+
+/// Nom d'équipe affiché selon le format configuré.
+fn team_display_name(cfg: &FootballConfig, name: &str, abbr: &str) -> String {
+    let n = if name.is_empty() { "?" } else { name };
+    match cfg.team_name_format.as_str() {
+        "abbr" => tri_code(n, abbr),
+        "compact" => n
+            .split_whitespace()
+            .next()
+            .unwrap_or(n)
+            .to_string(),
+        _ => n.to_string(),
     }
 }
 
@@ -1571,28 +1670,41 @@ fn draw_section_header(ui: &mut Ui, text: &str, accent: Color32) {
 }
 
 fn draw_date_band(ui: &mut Ui, m: &MatchInfo, cfg: &FootballConfig, today: &str) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
     let dark_date = Color32::from_rgb(0x8A, 0x8E, 0x96);
-    let text = match m.utc_secs {
-        None => "—".to_string(),
+    let (text, is_today) = match m.utc_secs {
+        None => ("-".to_string(), false),
         Some(s) => {
             let lt = local_time(s);
             let k = date_key(lt);
             if &k == today {
-                "Today".to_string()
+                ("Today".to_string(), true)
             } else if k == day_offset_key(s, 1) {
-                "Tomorrow".to_string()
+                ("Tomorrow".to_string(), true)
+            } else if k == day_offset_key(s, -1) {
+                ("Yesterday".to_string(), true)
             } else {
-                format_band_date(lt, cfg)
+                (format_band_date(lt, cfg), false)
             }
         }
     };
+    let fs = if is_today {
+        opt_size(cfg.today_font_size, 12.0)
+    } else {
+        opt_size(cfg.date_font_size, 12.0)
+    };
+    let color = if is_today {
+        opt_color(&cfg.today_color).unwrap_or(dark_date)
+    } else {
+        opt_color(&cfg.date_color).unwrap_or(dark_date)
+    };
+    let row_h = 24.0f32.max(fs + 10.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
     ui.painter().text(
-        Pos2::new(rect.left() + 2.0, rect.top() + 12.0),
+        Pos2::new(rect.left() + 2.0, rect.top() + row_h * 0.5),
         Align2::LEFT_CENTER,
         text,
-        FontId::proportional(12.0),
-        dark_date,
+        FontId::proportional(fs),
+        color,
     );
     let _ = ui.allocate_space(Vec2::new(0.0, 0.0));
     // marge basse (4) + haut (6) : le bandeau complet fait ~28 px ; on a déjà 24.
@@ -1631,6 +1743,8 @@ fn draw_classic_row(
         None
     };
     let top_y = row.top() + 7.0 * s;
+    let date_fs = opt_size(cfg.date_font_size, 10.0);
+    let today_fs = opt_size(cfg.today_font_size, 10.0);
     // Statut (gauche).
     if m.is_live() {
         let clock = if m.clock.is_empty() { "LIVE" } else { &m.clock };
@@ -1638,7 +1752,7 @@ fn draw_classic_row(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             format!("● {}", clock),
-            FontId::new(10.0 * s, egui::FontFamily::Name("semibold".into())),
+            FontId::new(date_fs * s, egui::FontFamily::Name("semibold".into())),
             live,
         );
     } else if m.is_finished() {
@@ -1655,18 +1769,24 @@ fn draw_classic_row(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(10.0 * s),
+            FontId::proportional(date_fs * s),
             fin_brush.unwrap_or(faint),
         );
     } else {
+        let mut when_is_today = false;
         let when = if let Some(u) = m.utc_secs {
             let lt = local_time(u);
             let k = date_key(lt);
             let hm = format!("{:02}:{:02}", lt.hh, lt.mm);
             if k == today {
+                when_is_today = true;
                 format!("Today {}", hm)
             } else if k == day_offset_key(u, 1) {
+                when_is_today = true;
                 format!("Tomorrow {}", hm)
+            } else if k == day_offset_key(u, -1) {
+                when_is_today = true;
+                format!("Yesterday {}", hm)
             } else {
                 match cfg.date_format.as_str() {
                     "numeric" => format!("{:02}/{:02}/{:02} {}", lt.d, lt.m, lt.y % 100, hm),
@@ -1684,12 +1804,18 @@ fn draw_classic_row(
         } else {
             "—".to_string()
         };
+        let when_fs = if when_is_today { today_fs } else { date_fs };
+        let when_col = if when_is_today {
+            opt_color(&cfg.today_color).unwrap_or(dim)
+        } else {
+            opt_color(&cfg.date_color).unwrap_or(dim)
+        };
         p.text(
             Pos2::new(row.left(), top_y),
             Align2::LEFT_CENTER,
             when,
-            FontId::proportional(10.0 * s),
-            dim,
+            FontId::proportional(when_fs * s),
+            when_col,
         );
     }
     // Ligue (droite) : ★ + logo 12 + nom 9.
@@ -1700,8 +1826,8 @@ fn draw_classic_row(
         m.league.as_str()
     };
     let star_txt = if league_fav { "★ " } else { "☆ " };
-    let star_f = FontId::proportional(9.0 * s);
-    let name_f = FontId::proportional(9.0 * s);
+    let star_f = FontId::proportional(opt_size(cfg.league_font_size, 9.0) * s);
+    let name_f = FontId::proportional(opt_size(cfg.league_font_size, 9.0) * s);
     let sw = font_w(ui, star_txt, star_f.clone());
     let nw = font_w(ui, lname, name_f.clone());
     let has_llogo = !m.league_logo.is_empty() && !m.league_logo_bytes.is_empty();
@@ -1740,7 +1866,7 @@ fn draw_classic_row(
         Align2::LEFT_CENTER,
         lname,
         name_f,
-        faint,
+        opt_color(&cfg.league_color).unwrap_or(faint),
     );
     if r_lig.clicked() {
         actions.toggle_league = Some(m.league_slug.clone());
@@ -1755,7 +1881,10 @@ fn draw_classic_row(
     } else {
         "vs".to_string()
     };
-    let score_font = FontId::new(13.0 * s, egui::FontFamily::Name("semibold".into()));
+    let score_font = FontId::new(
+        opt_size(cfg.score_font_size, 13.0) * s,
+        egui::FontFamily::Name("semibold".into()),
+    );
     let score_w = font_w(ui, &score_txt, score_font.clone());
     let mid_y = row.top() + 30.0 * s;
     let score_rect = Rect::from_center_size(
@@ -1769,6 +1898,8 @@ fn draw_classic_row(
     );
     let score_col = if m.is_live() {
         live
+    } else if let Some(sc) = opt_color(&cfg.score_color) {
+        sc
     } else if let Some(fc) = fin_brush {
         fc
     } else {
@@ -1804,8 +1935,9 @@ fn draw_classic_row(
                       actions: &mut FbActions,
                       id_key: &str| {
         let name = if team_name.is_empty() { "?" } else { team_name };
-        let name_short = trunc(name, 16);
-        let name_f = FontId::proportional(12.0 * s);
+        let shown = team_display_name(cfg, name, abbr);
+        let name_short = trunc(&shown, 16);
+        let name_f = FontId::proportional(opt_size(cfg.team_font_size, 12.0) * s);
         let star_txt = if fav { "★ " } else { "☆ " };
         let star_f = FontId::proportional(11.0 * s);
         let sw = font_w(ui, star_txt, star_f.clone());
@@ -1830,7 +1962,7 @@ fn draw_classic_row(
         );
         let star_rect = Rect::from_min_size(block_rect.min, Vec2::new(sw.max(10.0), 22.0 * s));
         let p = ui.painter();
-        let name_col = fin_brush.unwrap_or(text_c);
+        let name_col = opt_color(&cfg.team_color).unwrap_or_else(|| fin_brush.unwrap_or(text_c));
         if align_right {
             p.text(
                 Pos2::new(row.center().x - mid_gap, mid_y),
@@ -2016,13 +2148,23 @@ fn draw_dark_card(
             );
             y += crest_sz + 4.0 * s;
         }
-        let code = tri_code(team_name, abbr);
+        let shown = team_display_name(cfg, team_name, abbr);
+        let is_abbr_fmt = cfg.team_name_format == "abbr";
+        let disp = if is_abbr_fmt { shown } else { trunc(&shown, 14) };
+        let team_fs = if cfg.team_font_size > 0.0 {
+            cfg.team_font_size
+        } else if is_abbr_fmt {
+            14.0
+        } else {
+            11.5
+        };
+        let team_col = opt_color(&cfg.team_color).unwrap_or(white);
         ui.painter().text(
             Pos2::new(cx_team, y + 8.0 * s),
             Align2::CENTER_CENTER,
-            code,
-            FontId::new(14.0 * s, egui::FontFamily::Name("semibold".into())),
-            white,
+            disp,
+            FontId::new(team_fs * s, egui::FontFamily::Name("semibold".into())),
+            team_col,
         );
         y += 18.0 * s;
         let star_rect = Rect::from_center_size(
@@ -2093,11 +2235,19 @@ fn draw_dark_card(
     } else {
         main = "—".to_string();
     }
+    if let Some(sc) = opt_color(&cfg.score_color) {
+        if !m.is_live() {
+            main_c = sc;
+        }
+    }
     p.text(
         Pos2::new(cx, main_cy),
         Align2::CENTER_CENTER,
         &main,
-        FontId::new(16.0 * s, egui::FontFamily::Name("semibold".into())),
+        FontId::new(
+            opt_size(cfg.score_font_size, 16.0) * s,
+            egui::FontFamily::Name("semibold".into()),
+        ),
         main_c,
     );
     if !sub.is_empty() {
@@ -2149,8 +2299,11 @@ fn draw_dark_card(
         m.league.as_str()
     };
     let star_txt = if league_fav { "★ " } else { "☆ " };
-    let star_f = FontId::proportional(8.0 * s);
-    let name_f = FontId::proportional(9.0 * s);
+    let league_fs = opt_size(cfg.league_font_size, 9.0);
+    let date_fs = opt_size(cfg.date_font_size, 9.0);
+    let today_fs = opt_size(cfg.today_font_size, 9.0);
+    let star_f = FontId::proportional((league_fs - 1.0).max(6.0) * s);
+    let name_f = FontId::proportional(league_fs * s);
     let sw = font_w(ui, star_txt, star_f.clone());
     let nw = font_w(ui, lname, name_f.clone());
     let has_logo = !m.league_logo.is_empty() && !m.league_logo_bytes.is_empty();
@@ -2162,10 +2315,14 @@ fn draw_dark_card(
     } else {
         String::new()
     };
+    let date_is_today = date_str.starts_with("Today")
+        || date_str.starts_with("Tomorrow")
+        || date_str.starts_with("Yesterday");
+    let date_font_sz = if date_is_today { today_fs } else { date_fs };
     let date_w = if date_str.is_empty() {
         0.0
     } else {
-        font_w(ui, &date_str, FontId::proportional(9.0 * s))
+        font_w(ui, &date_str, FontId::proportional(date_font_sz * s))
     };
     let left_area_w = card.width() - pad_x * 2.0 - date_w;
     let lx_center = card.left() + pad_x + left_area_w * 0.5;
@@ -2200,15 +2357,20 @@ fn draw_dark_card(
         Align2::LEFT_CENTER,
         lname,
         name_f,
-        dark_date,
+        opt_color(&cfg.league_color).unwrap_or(dark_date),
     );
     if !date_str.is_empty() {
+        let date_col = if date_is_today {
+            opt_color(&cfg.today_color).unwrap_or(dark_date)
+        } else {
+            opt_color(&cfg.date_color).unwrap_or(dark_date)
+        };
         p.text(
             Pos2::new(card.right() - pad_x, fy),
             Align2::RIGHT_CENTER,
             date_str,
-            FontId::proportional(9.0 * s),
-            dark_date,
+            FontId::proportional(date_font_sz * s),
+            date_col,
         );
     }
     if r_lig.clicked() {

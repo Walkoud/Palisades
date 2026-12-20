@@ -2,6 +2,20 @@
 
 ## Non publié
 
+### Lot de 11 correctifs : bureau, pause plein écran, Android Folder, snapshots, Football, z-order (2026-12-20)
+- **Icônes du bureau** : une icône déjà placée garde sa case même si un container la recouvre (seules les nouvelles icônes évitent les containers et gadgets).
+- **Pause plein écran** : nouvelle option `Settings > App Settings > Performance > Pause Palisades when a fullscreen app is focused` (défaut désactivé). Un watcher vérifie toutes les 2 s même quand Palisades est suspendu et reprend automatiquement à la sortie du plein écran (indépendant de la pause manuelle du tray).
+- **Ouvrir en 1 clic** : nouvelle option `Settings > Desk Settings > Desktop > Open desktop icons with a single click` (défaut désactivé). En mode 1 clic, l'icône se lance au relâchement si elle n'a pas été déplacée ; le drag reste possible et un double-clic rapide ne lance pas deux fois.
+- **Dashboard > New +** : bouton bleu peint sur mesure (30 px, coins 6, hover/actif, curseur main, tooltip), aligné en bas à droite de l'en-tête ; le menu s'ouvre juste en dessous ; « Android Folder » crée une tuile 96×96 sélectionnée.
+- **Snapshots** : la taille d'écran enregistrée est désormais la taille logique (pixels / mise à l'échelle Windows), donc l'aperçu schématique place correctement les éléments en 125/150 %. L'aperçu gère aussi les tuiles Android (pastille + mini-grille + étiquette), les curtains (géométrie réelle) et les dégradés.
+- **Football personnalisable** : nouveaux réglages dans le dashboard (custom JSON, clés PascalCase compatibles .NET) : format des noms d'équipes (nom complet / premier mot / code 3 lettres), couleurs et tailles de police pour Today, équipes, score, date et ligue (vide/0 = défaut du thème), appliqués aux thèmes classic et dark et à la bande de date.
+- **Android Folder > titre** : nombre max de lignes réglable 1/2/3 (nouveau champ `android_title_lines`, auto depuis `android_title_two_line` si 0) ; le titre du panneau et l'étiquette sous la tuile sont coupés avec « … » au-delà.
+- **Android Folder > tuile et aperçu** : la tuile fermée et l'aperçu du dashboard utilisent le même dégradé/couleurs que le panneau (alpha 230 × opacité tuile), sans voile sombre.
+- **Android Folder > Backdrop** : les réglages s'affichent comme dans le .NET : mode Panel/FullScreen ; style, couleur et assombrissement (%) seulement en FullScreen ; l'assombrissement n'est proposé qu'en style Blur/Darkening.
+- **Android Folder > Properties** : scindé en deux cartes (Settings / Appearance), contrôles regroupés par section ; la liste des raccourcis devient une grille de tuiles 82×84 avec icône réelle, nom sur 2 lignes, bouton × au clic et info-bulle du chemin.
+- **Z-order** : les containers normaux passent en couche `Middle`, toujours au-dessus des tuiles Android et des icônes du bureau (`Background`) ; le panneau Android ouvert reste au premier plan (`Foreground`).
+- Tests : 63 verts (dont `known_desktop_icon_keeps_cell_under_container`, `android_tile_stays_under_container_zorder_headless`, `android_title_max_lines_resolution`, `football_custom_text_fields_parse`, `desktop_single_click_launches_on_release_not_drag_headless`, `snapshot_capture_uses_logical_size_and_preview_renders`).
+
 ### Fixes : filtre Following only, collision des containers fermés, z-order Android Folder, drag de Follow teams (2026-12-20)
 - **Follow teams** : ajout du filtre « Following only » (n'affiche que les ligues et équipes suivies, combinable avec la recherche).
 - **Containers fermés** : le snap et l'anti-collision au déplacement utilisent la hauteur visible (repliée) des autres containers au lieu de leur hauteur ouverte — on peut de nouveau placer un container juste en dessous d'un container fermé.

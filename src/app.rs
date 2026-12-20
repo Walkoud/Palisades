@@ -215,6 +215,12 @@ struct PalisadesApp {
     shell_delete_prompt: Option<(usize, usize, String)>,
     autosort_rx: Receiver<String>,
     suspended: bool,
+    /// Suspendu automatiquement par le mode Performance (plein écran).
+    auto_suspended: bool,
+    /// Dernier contrôle de fenêtre plein écran (toutes les 2 s).
+    last_fullscreen_check: Instant,
+    /// Ratio de mise à l'échelle egui courant (pour les snapshots).
+    ui_ppp: f32,
     dash_container_list: bool,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
@@ -284,6 +290,8 @@ struct PalisadesApp {
     desktop_selected: HashSet<String>,
     desktop_drag: Option<DesktopDrag>,
     desktop_last_click: Option<(String, Instant)>,
+    /// Icône bureau à lancer au relâchement (mode « un seul clic »).
+    desktop_press_launch: Option<String>,
     desktop_scan_at: Instant,
     /// Tracé au clic gauche sur le bureau vide → rectangle → menu de création.
     draw_rect: Option<(Pos2, Pos2)>,
@@ -515,6 +523,65 @@ fn gradient_rounded_rect(
         mesh.add_triangle(0, 1 + i, 1 + ((i + 1) % n));
     }
     painter.add(egui::Shape::mesh(mesh));}
+/// Couleurs (début, fin, dégradé actif) du fond d'un panneau Android ouvert.
+/// Sans override, l'alpha suit `android_panel_background_opacity` (comme le .NET).
+fn android_panel_fill_colors(
+    c: &crate::core::container::Container,
+    alpha_override: Option<f32>,
+) -> (Color32, Color32, bool) {
+    let base = theme::parse_color(&c.android_panel_background_color, 1.0);
+    let alpha = match alpha_override {
+        Some(a) => a.clamp(0.0, 1.0),
+        None => {
+            (c.android_panel_background_opacity.clamp(0.0, 100.0) / 100.0)
+                * (base.a() as f32 / 255.0)
+        }
+    }
+    .clamp(0.0, 1.0);
+    let a8 = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    let start = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a8);
+    let end = match c
+        .android_panel_gradient_end_color
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| theme::parse_color(s, 1.0))
+    {
+        Some(ec) => Color32::from_rgba_unmultiplied(ec.r(), ec.g(), ec.b(), a8),
+        // Comme le .NET : assombrit la couleur de départ (facteur 0.6).
+        None => Color32::from_rgba_unmultiplied(
+            (base.r() as f32 * 0.6) as u8,
+            (base.g() as f32 * 0.6) as u8,
+            (base.b() as f32 * 0.6) as u8,
+            a8,
+        ),
+    };
+    (start, end, c.android_panel_gradient_enabled)
+}
+/// Couleurs de la tuile Android fermée : même teinte/dégradé que le panneau,
+/// alpha 230 × opacité de la tuile fermée (comme AndroidTileBackgroundBrush .NET).
+fn android_tile_fill_colors(
+    c: &crate::core::container::Container,
+    closed_alpha: f32,
+) -> (Color32, Color32, bool) {
+    let base = theme::parse_color(&c.android_panel_background_color, 1.0);
+    let a8 = (230.0 * closed_alpha.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8;
+    let start = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a8);
+    let end = match c
+        .android_panel_gradient_end_color
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| theme::parse_color(s, 1.0))
+    {
+        Some(ec) => Color32::from_rgba_unmultiplied(ec.r(), ec.g(), ec.b(), a8),
+        None => Color32::from_rgba_unmultiplied(
+            (base.r() as f32 * 0.6) as u8,
+            (base.g() as f32 * 0.6) as u8,
+            (base.b() as f32 * 0.6) as u8,
+            a8,
+        ),
+    };
+    (start, end, c.android_panel_gradient_enabled)
+}
 /// Cellule de raccourci : géométrie reprise de ContainerControl.xaml
 /// (Border Margin=4 Padding=4,2 / CornerRadius=6 / hover #25FFFFFF,
 /// icône Grid Margin=4,2,4,4, libellé Segoe UI 10 px limité à la largeur de l'icône).
@@ -815,7 +882,7 @@ impl PalisadesApp {
         let mut rename_cancel = false;
         let title_fs = c.android_header_font_size.clamp(14.0, 40.0);
         let line_h = title_fs * 1.35;
-        let title_lines = if c.android_title_two_line { 2.0 } else { 1.0 };
+        let title_lines = c.android_title_max_lines() as f32;
         let header_h = if c.android_show_header {
             16.0 + line_h * title_lines + 10.0
         } else {
@@ -841,39 +908,8 @@ impl PalisadesApp {
                         Color32::from_rgba_unmultiplied(0, 0, 0, a),
                     );
                 }
-                let mut bgc = theme::parse_color(&c.android_panel_background_color, 1.0);
-                let bg_op = (c.android_panel_background_opacity.clamp(0.0, 100.0) / 100.0)
-                    * (bgc.a() as f32 / 255.0);
-                bgc = Color32::from_rgba_unmultiplied(
-                    bgc.r(),
-                    bgc.g(),
-                    bgc.b(),
-                    (bg_op * 255.0).clamp(0.0, 255.0) as u8,
-                );
-                if c.android_panel_gradient_enabled {
-                    let configured_end = c
-                        .android_panel_gradient_end_color
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .map(|s| theme::parse_color(s, 1.0))
-                        .map(|ec| {
-                            Color32::from_rgba_unmultiplied(ec.r(), ec.g(), ec.b(), bgc.a())
-                        });
-                    let endc = configured_end.unwrap_or_else(|| if bgc.r() as u32 + bgc.g() as u32 + bgc.b() as u32 > 380 {
-                        Color32::from_rgba_unmultiplied(
-                            (bgc.r() as f32 * 0.55) as u8,
-                            (bgc.g() as f32 * 0.55) as u8,
-                            (bgc.b() as f32 * 0.55) as u8,
-                            bgc.a(),
-                        )
-                    } else {
-                        Color32::from_rgba_unmultiplied(
-                            (bgc.r() as u32 + 40).min(255) as u8,
-                            (bgc.g() as u32 + 40).min(255) as u8,
-                            (bgc.b() as u32 + 40).min(255) as u8,
-                            bgc.a(),
-                        )
-                    });
+                let (bgc, endc, gradient_on) = android_panel_fill_colors(&c, None);
+                if gradient_on {
                     gradient_rounded_rect(&p, panel_rect, rad, bgc, endc, c.android_panel_gradient_angle);
                 } else {
                     p.rect_filled(panel_rect, rad, bgc);
@@ -935,22 +971,22 @@ impl PalisadesApp {
                         if title_resp.double_clicked() {
                             rename_buf = Some(c.name.clone());
                         }
-                        let galley = if c.android_title_two_line {
-                            p.layout(
-                                c.name.clone(),
-                                semibold(title_fs),
-                                Color32::WHITE,
-                                (panel_w - 32.0).max(40.0),
-                            )
-                        } else {
-                            p.layout_no_wrap(
-                                truncate_name(&c.name, 32),
-                                semibold(title_fs),
-                                Color32::WHITE,
-                            )
-                        };
+                        // Titre strictement limité à N lignes (1..3) avec ellipsis.
+                        let max_lines = c.android_title_max_lines();
+                        let mut job = egui::text::LayoutJob::simple(
+                            c.name.clone(),
+                            semibold(title_fs),
+                            Color32::WHITE,
+                            (panel_w - 32.0).max(40.0),
+                        );
+                        job.wrap.max_rows = max_lines;
+                        job.wrap.break_anywhere = max_lines == 1;
+                        job.wrap.overflow_character = Some('…');
+                        job.halign = egui::Align::Center;
+                        let galley = p.layout_job(job);
+                        // halign = Center : les glyphes sont déjà centrés autour de x = 0.
                         p.galley(
-                            Pos2::new(title_rect.center().x - galley.size().x * 0.5, title_rect.top()),
+                            Pos2::new(title_rect.center().x, title_rect.top()),
                             galley,
                             Color32::WHITE,
                         );
@@ -1301,6 +1337,9 @@ impl PalisadesApp {
             shell_delete_prompt: None,
             autosort_rx,
             suspended: false,
+            auto_suspended: false,
+            last_fullscreen_check: Instant::now(),
+            ui_ppp: 1.0,
             dash_container_list: false,
             menu_rect: None,
             portal_cache: HashMap::new(),
@@ -1348,6 +1387,7 @@ impl PalisadesApp {
             desktop_selected: HashSet::new(),
             desktop_drag: None,
             desktop_last_click: None,
+            desktop_press_launch: None,
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
             draw_rect_menu: None,
@@ -2395,11 +2435,10 @@ impl PalisadesApp {
                 });
             if let Some(p) = known {
                 let cell = desktop_pos_cell(p);
-                let cell = if desktop_cell_free(cell, &occupied, &blocked, sw, sh, cols, rows) {
-                    cell
-                } else {
-                    nearest_free_cell(cell, &occupied, &blocked, sw, sh, cols, rows)
-                };
+                // Une icône connue garde sa case même si un container la recouvre
+                // (comme le .NET : les containers ne déplacent pas les icônes du
+                // bureau ; seule une autre icône ou un bord d'écran la décale).
+                let cell = known_icon_cell(cell, &occupied, sw, sh, cols, rows);
                 occupied.insert(cell);
                 placed.push(Some(DesktopIcon {
                     path,
@@ -2464,9 +2503,8 @@ impl PalisadesApp {
     }
     /// Peint les icônes du bureau non assignées (couche sous les containers).
     fn draw_desktop_icons(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
-        if self.desktop_icons.is_empty() {
-            return;
-        }
+        // La couche est toujours créée (même vide) pour rester sous les tuiles
+        // Android et les containers dans l'ordre de dessin d'egui.
         let list: Vec<(Pos2, Item, bool, bool)> = self
             .desktop_icons
             .iter()
@@ -2595,6 +2633,7 @@ impl PalisadesApp {
             }
         }
         if pressed && !self.suspended {
+            self.desktop_press_launch = None;
             if !on_overlay_ui && !menus_open {
                 if let Some(icon_idx) = self.desktop_icon_at(pos) {
                     let path = self.desktop_icons[icon_idx].path.clone();
@@ -2614,10 +2653,31 @@ impl PalisadesApp {
                         self.desktop_selected.clear();
                         self.desktop_selected.insert(path.clone());
                     }
-                    if double {
-                        self.desktop_last_click = None;
-                        let item = self.desktop_icons[icon_idx].item.clone();
-                        shell::launch(&item.launch_path());
+                    let single_click = self.config.settings.desktop_single_click;
+                    // En mode 1 clic, le lancement se fait au relâchement (sauf
+                    // si c'est le 2e clic rapide d'un double-clic déjà lancé).
+                    let launch_now = if single_click { !ctrl && !double } else { double };
+                    if launch_now {
+                        if single_click {
+                            self.desktop_press_launch = Some(path.clone());
+                            self.desktop_last_click = None;
+                            let originals: Vec<(usize, Pos2)> = self
+                                .desktop_icons
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, i)| self.desktop_selected.contains(&i.path))
+                                .map(|(i, ic)| (i, ic.pos))
+                                .collect();
+                            self.desktop_drag = Some(DesktopDrag {
+                                start: pos,
+                                originals,
+                                moved: false,
+                            });
+                        } else {
+                            self.desktop_last_click = None;
+                            let item = self.desktop_icons[icon_idx].item.clone();
+                            shell::launch(&item.launch_path());
+                        }
                     } else {
                         self.desktop_last_click = Some((path, now));
                         let originals: Vec<(usize, Pos2)> = self
@@ -2662,7 +2722,19 @@ impl PalisadesApp {
             }
         }
         if released {
+            let pending_launch = self.desktop_press_launch.take();
             if let Some(drag) = self.desktop_drag.take() {
+                if !drag.moved {
+                    if let Some(path) = pending_launch {
+                        if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
+                            let item = ic.item.clone();
+                            shell::launch(&item.launch_path());
+                        }
+                        if self.config.settings.desktop_single_click {
+                            self.desktop_last_click = Some((path, Instant::now()));
+                        }
+                    }
+                }
                 if drag.moved {
                     // Dépôt sur un container ?
                     let target = (0..self.config.containers.len()).find(|&i| {
@@ -2729,7 +2801,9 @@ impl PalisadesApp {
                         self.mark_dirty();
                     }
                 }
-            } else if let Some((start, end)) = self.draw_rect.take() {
+            }
+            self.desktop_press_launch = None;
+            if let Some((start, end)) = self.draw_rect.take() {
                 let r = Rect::from_two_pos(start, end);
                 if r.width() >= 5.0 || r.height() >= 5.0 {
                     let hit: Vec<String> = self
@@ -2855,6 +2929,19 @@ impl PalisadesApp {
         }
         self.mark_dirty();
     }
+    /// Suspend ou reprend Palisades (tray, ou mode Performance plein écran).
+    fn set_suspended_mode(&mut self, suspend: bool) {
+        self.suspended = suspend;
+        if suspend {
+            self.dashboard_open = false;
+            let _ = desktop::show_icons();
+        } else {
+            let _ = desktop::hide_icons();
+        }
+        if let Some(t) = self.tray.as_ref() {
+            t.set_suspended(suspend);
+        }
+    }
     /// Capture un snapshot (layout + thème + opacité globale) puis applique la
     /// limite `max_snapshots` (les plus anciens sont supprimés en premier).
     fn push_snapshot(&mut self, kind: &str, name: Option<String>) {
@@ -2863,6 +2950,7 @@ impl PalisadesApp {
         let _ = s;
         let default_name = format!("Snapshot {}", self.config.snapshots.len() + 1);
         let (scr_w, scr_h) = dwm::screen_size();
+        let ppp = self.ui_ppp.max(0.01);
         let snap = crate::core::config::Snapshot {
             name: name.unwrap_or(default_name),
             created_at: stamp,
@@ -2871,8 +2959,8 @@ impl PalisadesApp {
             kind: kind.to_string(),
             theme_name: self.config.settings.theme_name.clone(),
             global_opacity: self.config.settings.global_opacity,
-            screen_w: scr_w as f32,
-            screen_h: scr_h as f32,
+            screen_w: scr_w as f32 / ppp,
+            screen_h: scr_h as f32 / ppp,
         };
         self.config.snapshots.push(snap);
         self.trim_snapshots();
@@ -3147,16 +3235,11 @@ impl PalisadesApp {
                 tray::TrayAction::Dashboard => self.dashboard_open = !self.dashboard_open,
                 tray::TrayAction::Quit => self.quit_requested = true,
                 tray::TrayAction::ToggleSuspend => {
-                    self.suspended = !self.suspended;
-                    if self.suspended {
-                        self.dashboard_open = false;
-                        let _ = desktop::show_icons();
-                    } else {
-                        let _ = desktop::hide_icons();
+                    let next = !self.suspended;
+                    if !next {
+                        self.auto_suspended = false;
                     }
-                    if let Some(t) = self.tray.as_ref() {
-                        t.set_suspended(self.suspended);
-                    }
+                    self.set_suspended_mode(next);
                     // Les viewports enfants sont retires/recreees par update_impl ;
                     // ne jamais masquer l'hote racine (la boucle UI s'arreterait).
                 }
@@ -3420,6 +3503,8 @@ impl PalisadesApp {
         }
         self.poll_channels(ctx);
         self.handle_dropped(ctx);
+        let ppp_now = ctx.pixels_per_point().max(0.01);
+        self.ui_ppp = ppp_now;
         if self.suspended {
             // Retour anticipe : les viewports enfants ne sont pas appeles ce frame
             // et eframe ferme leurs fenetres (overlay, island, barre, dashboard).
@@ -4102,20 +4187,22 @@ impl PalisadesApp {
                         }
                         let painter = ui.painter().clone();
                         let rad = CornerRadius::same(c.android_tile_corner_radius.clamp(0.0, 40.0) as u8);
-                        // Verre teinté : couleur du panneau (alpha 230) + voile sombre.
-                        let base = theme::parse_color(&c.android_panel_background_color, 1.0);
-                        let bg = Color32::from_rgba_unmultiplied(
-                            base.r(),
-                            base.g(),
-                            base.b(),
-                            (230.0 * closed_alpha) as u8,
-                        );
-                        painter.rect_filled(r, rad, bg);
-                        painter.rect_filled(
-                            r,
-                            rad,
-                            Color32::from_rgba_unmultiplied(0, 0, 0, (0x26 as f32 * closed_alpha) as u8),
-                        );
+                        // Tuile verre teintée : même couleur/dégradé que le panneau
+                        // (alpha 230 × opacité tuile fermée), sans voile sombre.
+                        let (tile_start, tile_end, tile_gradient) =
+                            android_tile_fill_colors(&c, closed_alpha);
+                        if tile_gradient {
+                            gradient_rounded_rect(
+                                &painter,
+                                r,
+                                rad,
+                                tile_start,
+                                tile_end,
+                                c.android_panel_gradient_angle,
+                            );
+                        } else {
+                            painter.rect_filled(r, rad, tile_start);
+                        }
                         // Reflet verre en haut.
                         let sheen = Rect::from_min_size(r.min, Vec2::new(r.width(), r.height() * 0.45));
                         let sheen_c = Color32::from_rgba_unmultiplied(255, 255, 255, (14.0 * closed_alpha) as u8);
@@ -4162,8 +4249,18 @@ impl PalisadesApp {
                         if c.android_show_label && closed_alpha > 0.05 {
                             let col = Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * closed_alpha) as u8);
                             let font = FontId::proportional(11.0);
-                            let txt = truncate_name(&c.name, 24);
-                            let galley = painter.layout_no_wrap(txt, font, col);
+                            let max_lines = c.android_title_max_lines();
+                            let mut job = egui::text::LayoutJob::simple(
+                                c.name.clone(),
+                                font,
+                                col,
+                                150.0,
+                            );
+                            job.wrap.max_rows = max_lines;
+                            job.wrap.break_anywhere = max_lines == 1;
+                            job.wrap.overflow_character = Some('…');
+                            job.halign = egui::Align::Center;
+                            let galley = painter.layout_job(job);
                             let gap_y = c.android_label_gap.max(-10.0);
                             let pill_top = r.bottom() + 3.0 + gap_y;
                             let pill = Rect::from_center_size(
@@ -4176,7 +4273,10 @@ impl PalisadesApp {
                                 Color32::from_rgba_unmultiplied(0, 0, 0, (0xA6 as f32 * closed_alpha) as u8),
                             );
                             painter.galley(
-                                Pos2::new(pill.center().x - galley.size().x * 0.5, pill.center().y - galley.size().y * 0.5),
+                                Pos2::new(
+                                    pill.center().x,
+                                    pill.center().y - galley.size().y * 0.5,
+                                ),
                                 galley,
                                 col,
                             );
@@ -4302,7 +4402,9 @@ impl PalisadesApp {
                 .fixed_pos(Pos2::new(rx, ry))
                 // Ne jamais ramener un container d'un autre ecran dans le viewport.
                 .constrain(false)
-                .order(egui::Order::Background)
+                // Middle : toujours au-dessus des tuiles Android / icones bureau
+                // (Background), quel que soit l'historique d'ordre des couches egui.
+                .order(egui::Order::Middle)
                 .show(ctx, |ui| {
                     // Pendant une animation de hauteur, le contenu garde sa taille pleine
                     // et n'est visible que dans le cadre animé (pas de re-layout).
@@ -6689,6 +6791,21 @@ fn nearest_free_cell(
         }
     }
     (desired.0.max(0), desired.1.max(0))}
+/// Case d'une icône du bureau déjà connue : elle garde sa position même si un
+/// container la recouvre (seuls les autres icônes et les bords d'écran la décalent).
+fn known_icon_cell(
+    desired: (i32, i32),
+    occupied: &HashSet<(i32, i32)>,
+    sw: f32,
+    sh: f32,
+    cols: i32,
+    rows: i32,) -> (i32, i32) {
+    if desktop_cell_free(desired, occupied, &[], sw, sh, cols, rows) {
+        desired
+    } else {
+        nearest_free_cell(desired, occupied, &[], sw, sh, cols, rows)
+    }
+}
 /// Découpe le nom d'une icône du bureau en 2 lignes max (14 caractères/ligne).
 fn desktop_label_lines(name: &str) -> Vec<String> {
     let max = 14usize;
@@ -6826,6 +6943,26 @@ impl eframe::App for PalisadesApp {
             let (cx, cy) = dwm::screen_size();
             dwm::resize_window("Palisades Overlay", cx, cy);
             self.restore_phase = 0;
+        }
+        // Mode Performance : suspend automatiquement quand une app plein écran
+        // a le focus, reprend à sa sortie (contrôle toutes les 2 s, comme le .NET).
+        if self.last_fullscreen_check.elapsed() >= Duration::from_secs(2) {
+            self.last_fullscreen_check = Instant::now();
+            let enabled = self.config.settings.pause_when_fullscreen;
+            let fullscreen = dwm::foreground_is_fullscreen();
+            if enabled && fullscreen {
+                if !self.suspended {
+                    self.auto_suspended = true;
+                    self.set_suspended_mode(true);
+                    ctx.request_repaint();
+                }
+            } else if self.auto_suspended {
+                self.auto_suspended = false;
+                if self.suspended {
+                    self.set_suspended_mode(false);
+                    ctx.request_repaint();
+                }
+            }
         }
         ctx.request_repaint_after(Duration::from_millis(HOUSEKEEPING_MS));
     }
@@ -8214,5 +8351,198 @@ mod tests {
         // Clic ailleurs dans la note : ferme le menu.
         click_overlay(&ctx, &mut app, size, Pos2::new(180.0, 200.0));
         assert_eq!(app.postit_menu, None);
+    }
+
+    #[test]
+    fn android_title_max_lines_resolution() {
+        let mut c = Container::default();
+        // Défaut : two-line activé -> 2 lignes.
+        assert_eq!(c.android_title_max_lines(), 2);
+        c.android_title_two_line = false;
+        assert_eq!(c.android_title_max_lines(), 1);
+        c.android_title_two_line = true;
+        assert_eq!(c.android_title_max_lines(), 2);
+        c.android_title_lines = 3;
+        assert_eq!(c.android_title_max_lines(), 3);
+        c.android_title_lines = 99;
+        assert_eq!(c.android_title_max_lines(), 3);
+        c.android_title_lines = 0;
+        c.android_title_two_line = false;
+        assert_eq!(c.android_title_max_lines(), 1);
+    }
+
+    #[test]
+    fn football_custom_text_fields_parse() {
+        let custom = serde_json::json!({
+            "TeamNameFormat": "abbr",
+            "TodayColor": "#FF0000",
+            "TodayFontSize": 18.0,
+            "TeamColor": "#00FF00",
+            "TeamFontSize": 15.0,
+            "ScoreColor": "#0000FF",
+            "ScoreFontSize": 20.0,
+            "DateColor": "#123456",
+            "DateFontSize": 11.0,
+            "LeagueColor": "#ABCDEF",
+            "LeagueFontSize": 10.0
+        });
+        let cfg = football_g::config_from_custom(&custom, "Default", true, 10);
+        assert_eq!(cfg.team_name_format, "abbr");
+        assert_eq!(cfg.today_color, "#FF0000");
+        assert_eq!(cfg.team_color, "#00FF00");
+        assert_eq!(cfg.score_color, "#0000FF");
+        assert_eq!(cfg.date_color, "#123456");
+        assert_eq!(cfg.league_color, "#ABCDEF");
+        assert_eq!(cfg.today_font_size, 18.0);
+        assert_eq!(cfg.team_font_size, 15.0);
+        assert_eq!(cfg.score_font_size, 20.0);
+        assert_eq!(cfg.date_font_size, 11.0);
+        assert_eq!(cfg.league_font_size, 10.0);
+        // Format inconnu -> full ; valeurs par défaut sinon.
+        let cfg2 = football_g::config_from_custom(&serde_json::json!({ "TeamNameFormat": "nope" }), "Default", true, 10);
+        assert_eq!(cfg2.team_name_format, "full");
+        assert_eq!(cfg2.team_font_size, 0.0);
+        assert!(cfg2.team_color.is_empty());
+    }
+
+    #[test]
+    fn known_desktop_icon_keeps_cell_under_container() {
+        let sw = 1280.0;
+        let sh = 720.0;
+        let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
+        let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
+        let cell = (1, 1);
+        let p = desktop_cell_pos(cell.0, cell.1);
+        let icon_rect = Rect::from_min_size(p, Vec2::new(DESKTOP_ICON_W, DESKTOP_ICON_H));
+        // Un container recouvre la case : une NOUVELLE icône serait bloquée…
+        let container = icon_rect.expand(4.0);
+        let occupied = HashSet::new();
+        assert!(!desktop_cell_free(cell, &occupied, &[container], sw, sh, cols, rows));
+        // … mais une icône déjà connue garde sa case.
+        assert_eq!(known_icon_cell(cell, &occupied, sw, sh, cols, rows), cell);
+        // Deux icônes ne se chevauchent jamais : la 2e est décalée.
+        let mut occupied2 = HashSet::new();
+        occupied2.insert(cell);
+        let other = known_icon_cell(cell, &occupied2, sw, sh, cols, rows);
+        assert_ne!(other, cell);
+    }
+
+    #[test]
+    fn android_tile_stays_under_container_zorder_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut android = Container::default();
+        android.id = "android-z".to_string();
+        android.name = "Apps".to_string();
+        android.is_android_folder = true;
+        android.x = 300.0;
+        android.y = 200.0;
+        android.width = 96.0;
+        android.height = 96.0;
+        android.android_animation_duration_ms = 60.0;
+        android.shortcuts = vec![Item { name: "App".to_string(), ..Default::default() }];
+        cfg.containers.push(android);
+        let mut normal = Container::default();
+        normal.id = "normal-z".to_string();
+        normal.name = "Normal".to_string();
+        normal.x = 250.0;
+        normal.y = 180.0;
+        normal.width = 80.0;
+        normal.height = 160.0;
+        normal.is_expanded = true;
+        normal.shortcuts = vec![Item { name: "X".to_string(), ..Default::default() }];
+        cfg.containers.push(normal);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        // Zone de chevauchement : le container (Middle) est au-dessus de la tuile.
+        let overlap = ctx.layer_id_at(Pos2::new(320.0, 250.0)).expect("couche au chevauchement");
+        assert_eq!(overlap.order, egui::Order::Middle, "couche {:?}", overlap);
+        assert_eq!(overlap.id, Id::new(("container", 1)));
+        // Zone tuile seule : couche Background (tuile Android).
+        let tile_only = ctx.layer_id_at(Pos2::new(380.0, 250.0)).expect("couche tuile");
+        assert_eq!(tile_only.order, egui::Order::Background, "couche {:?}", tile_only);
+        assert_eq!(tile_only.id, Id::new(("android_tile", 0)));
+        // Ouvre le panneau Android (Foreground), puis le referme.
+        app.open_android = Some("android-z".to_string());
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let panel = ctx.layer_id_at(Pos2::new(348.0, 248.0)).expect("panneau");
+        assert_eq!(panel.order, egui::Order::Foreground);
+        app.android_closing = true;
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.open_android, None);
+        // Après fermeture : la tuile reste sous le container.
+        let overlap = ctx.layer_id_at(Pos2::new(320.0, 250.0)).expect("couche après fermeture");
+        assert_eq!(overlap.order, egui::Order::Middle);
+        assert_eq!(overlap.id, Id::new(("container", 1)));
+    }
+
+    #[test]
+    fn desktop_single_click_launches_on_release_not_drag_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        cfg.settings.desktop_single_click = true;
+        let mut app = PalisadesApp::for_test(cfg);
+        app.desktop_icons.push(DesktopIcon {
+            path: "C:\\nope\\fake.lnk".to_string(),
+            item: Item { name: "Fake".to_string(), ..Default::default() },
+            pos: Pos2::new(100.0, 100.0),
+        });
+        let center = Pos2::new(100.0 + DESKTOP_ICON_W * 0.5, 100.0 + 30.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(center)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(center)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(center), ev_btn(center, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert_eq!(app.desktop_press_launch.as_deref(), Some("C:\\nope\\fake.lnk"));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(center, false)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(app.desktop_press_launch.is_none(), "pending consommé au release");
+        assert!(app.desktop_last_click.is_some(), "clic simple mémorisé");
+        // Drag : pas de lancement, icône déplacée.
+        let before = app.desktop_icons[0].pos;
+        let end = Pos2::new(center.x + 120.0, center.y + 80.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(center)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(center), ev_btn(center, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(app.desktop_press_launch.is_none());
+        assert_ne!(app.desktop_icons[0].pos, before, "drag déplace l'icône");
+    }
+
+    #[test]
+    fn snapshot_capture_uses_logical_size_and_preview_renders() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.ui_ppp = 2.0;
+        app.push_snapshot("Manual", Some("Test".to_string()));
+        let snap = app.config.snapshots.last().expect("snapshot créé").clone();
+        let (sw_px, sh_px) = dwm::screen_size();
+        assert_eq!(snap.name, "Test");
+        assert!((snap.screen_w - sw_px as f32 / 2.0).abs() < 0.01);
+        assert!((snap.screen_h - sh_px as f32 / 2.0).abs() < 0.01);
+        assert!(!snap.containers.is_empty());
+        // Aperçu schématique : containers, tuile Android et curtain.
+        app.dash_page = DashPage::Snapshots;
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
     }
 }

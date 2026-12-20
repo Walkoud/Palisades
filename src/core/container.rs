@@ -250,6 +250,9 @@ pub struct Container {
     pub android_panel_show_border: bool,
     #[serde(default = "dtrue")]
     pub android_title_two_line: bool,
+    /// Nombre max de lignes du titre du panneau (0 = auto depuis android_title_two_line).
+    #[serde(default)]
+    pub android_title_lines: u32,
     #[serde(default = "d_android_anim")]
     pub android_open_animation: String,
     #[serde(default = "d_panel_mode")]
@@ -353,6 +356,7 @@ impl Default for Container {
             android_panel_background_opacity: 95.0,
             android_panel_show_border: false,
             android_title_two_line: true,
+            android_title_lines: 0,
             android_open_animation: d_android_anim(),
             android_backdrop_mode: d_panel_mode(),
             title_font_family: String::new(),
@@ -363,6 +367,19 @@ impl Default for Container {
             is_password_locked: false, password_hash: String::new(),
             encrypted_shortcuts: None, title_hover_effect: true,
             shortcuts: Vec::new(),
+        }
+    }
+}
+
+impl Container {
+    /// Lignes max du titre Android : 1..=3, 0 = auto (2 si two_line sinon 1).
+    pub fn android_title_max_lines(&self) -> usize {
+        if self.android_title_lines > 0 {
+            self.android_title_lines.clamp(1, 3) as usize
+        } else if self.android_title_two_line {
+            2
+        } else {
+            1
         }
     }
 }
