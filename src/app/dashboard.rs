@@ -1859,6 +1859,16 @@ impl PalisadesApp {
                         self.config.containers.push(dup);
                         changed = true;
                     }
+                    if ui.button("Duplicate without shortcuts").clicked() {
+                        let mut dup = self.config.containers[i].clone();
+                        dup.id = crate::core::container::new_id();
+                        dup.x += 30.0;
+                        dup.y += 30.0;
+                        dup.shortcuts.clear();
+                        dup.encrypted_shortcuts = None;
+                        self.config.containers.push(dup);
+                        changed = true;
+                    }
                     if ui.button("Delete Container").clicked() {
                         remove_c.set(Some(i));
                     }
@@ -2169,6 +2179,8 @@ impl PalisadesApp {
                     ui.add_space(4.0);
                     section_label(ui, "Title & Label");
                     changed |= arctic_switch(ui, &mut c.android_show_header, "Show panel title");
+                    changed |= arctic_switch(ui, &mut c.show_hamburger, "Show hamburger menu");
+                    changed |= arctic_switch(ui, &mut c.show_search, "Show search button");
                     if c.android_show_header {
                         changed |= arctic_slider(ui, &mut c.android_header_font_size, 14.0, 40.0, "Title size");
                         changed |= arctic_switch(ui, &mut c.android_title_two_line, "Two-line title");
@@ -2319,6 +2331,10 @@ impl PalisadesApp {
             arctic_card_if(ui, "Containers", |ui| {
                 let c = &mut self.config.containers[i];
                 changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
+                section_label(ui, "Header controls");
+                changed |= arctic_switch(ui, &mut c.show_hamburger, "Show hamburger menu");
+                changed |= arctic_switch(ui, &mut c.show_search, "Show search button");
+                changed |= arctic_switch(ui, &mut c.show_collapse_button, "Show collapse button");
                 ui.horizontal_wrapped(|ui| {
                     ui.label("View mode");
                     egui::ComboBox::from_id_salt("cont_view_mode")
@@ -2572,6 +2588,9 @@ impl PalisadesApp {
                     });
             });
             changed |= arctic_slider(ui, &mut d.header_icon_size, 6.0, 16.0, "Icon size");
+            changed |= arctic_switch(ui, &mut d.show_hamburger, "Show hamburger menu");
+            changed |= arctic_switch(ui, &mut d.show_search, "Show search button");
+            changed |= arctic_switch(ui, &mut d.show_collapse_button, "Show collapse button");
             changed |= arctic_switch(ui, &mut d.title_hover_effect, "Highlight on hover");
         });
         arctic_card_if(ui, "Behavior", |ui| {
@@ -2637,6 +2656,7 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.body_gradient_enabled, "Body gradient");
         });
         if changed {
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
             self.mark_dirty();
         }
     }
@@ -2694,6 +2714,15 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut self.config.settings.snap_enabled, "Snap to screen edges and other containers (Alt disables)");
         });
         arctic_card_if(ui, "Desktop", |ui| {
+            if arctic_switch(ui, &mut self.config.defaults.show_recycle_bin, "Show Recycle Bin on desktop overlay") {
+                self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                changed = true;
+            }
+            ui.label(
+                egui::RichText::new("Shows the Windows Recycle Bin icon on the overlay desktop (double-click to open).")
+                    .size(10.0)
+                    .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
             changed |= arctic_switch(ui, &mut self.config.settings.show_desktop_resize_handle, "Show resize handle");
             ui.label(
                 egui::RichText::new("Hides the corner grip on widgets and containers. Resizing stays available.")
@@ -4143,7 +4172,6 @@ impl PalisadesApp {
                 changed |= shortcut_lines_combo(ui, "palisades_shortcut_lines", c);
                 changed |= arctic_switch(ui, &mut c.show_shortcut_arrow, "Show shortcut arrow");
                 changed |= arctic_switch(ui, &mut c.show_resize_handle, "Show resize handle");
-                changed |= arctic_switch(ui, &mut c.show_recycle_bin, "Show Recycle Bin");
                 changed |= arctic_switch(ui, &mut c.title_hover_effect, "Highlight on hover");
                 changed |= arctic_switch(ui, &mut c.is_locked, "Lock position");
                 changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-hide when inactive");

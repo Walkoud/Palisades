@@ -47,6 +47,7 @@ enum ContainerMenuAction {
     ToggleCurtain,
     EditProperties,
     Duplicate,
+    DuplicateWithoutShortcuts,
     Delete,
     NewFolder,
     NewTxt,
@@ -94,6 +95,11 @@ fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32
     t}
 /// Taille d'une cellule d'icône du bureau sur l'overlay.
 const DESKTOP_ICON_W: f32 = 84.0;
+/// GUID shell de la Corbeille Windows (même valeur que le .NET).
+const RECYCLE_BIN_PATH: &str = "shell:::{645FF040-5081-101B-9F08-00AA002F954E}";
+fn is_recycle_bin_path(p: &str) -> bool {
+    p.eq_ignore_ascii_case(RECYCLE_BIN_PATH)
+}
 const DESKTOP_ICON_H: f32 = 96.0;
 const DESKTOP_GRID_ORIGIN: f32 = 12.0;
 /// 12 couleurs des menus contextuels Media/Radio (Widget_Ctx_Col_* du .NET).
@@ -272,6 +278,11 @@ struct PalisadesApp {
     /// proposée se recalcule depuis cette origine pour que l'aimant ne décale
     /// jamais le container par rapport au curseur.
     drag_origin: Option<(f32, f32, Pos2)>,
+    /// Origine du resize d'un conteneur classique : (index, largeur, hauteur,
+    /// curseur egui au départ). La taille se recalcule depuis cette origine pour
+    /// que l'aimant sur la grille d'icônes ne ramène pas chaque frame à la même
+    /// valeur quand la souris bouge par petits pas.
+    resize_origin: Option<(usize, f32, f32, Pos2)>,
     /// Index du container curtain en cours de drag (affiché en bande fermée
     /// pendant le déplacement, puis ré-ancré au bord le plus proche au relâchement).
     curtain_drag: Option<usize>,
@@ -802,6 +813,17 @@ impl PalisadesApp {
                 self.mark_dirty();
                 return true;
             }
+            ContainerMenuAction::DuplicateWithoutShortcuts => {
+                let mut dup = self.config.containers[idx].clone();
+                dup.id = crate::core::container::new_id();
+                dup.x += 30.0;
+                dup.y += 30.0;
+                dup.shortcuts.clear();
+                dup.encrypted_shortcuts = None;
+                self.config.containers.push(dup);
+                self.mark_dirty();
+                return true;
+            }
             ContainerMenuAction::Delete => {
                 let removed_id = self.config.containers[idx].id.clone();
                 self.config.containers.remove(idx);
@@ -1179,22 +1201,8 @@ impl PalisadesApp {
         }
     }
     fn paint_shortcut_interactions(&self, ctx: &egui::Context, sw: f32, sh: f32) {
-        if let Some(ci) = self.overlay_sel_container {
-            if ci < self.config.containers.len() {
-                if let Some(r) = self.container_frame_rect(ci, sw, sh) {
-                    let p = ctx.layer_painter(egui::LayerId::new(
-                        egui::Order::Tooltip,
-                        Id::new("overlay_sel_container"),
-                    ));
-                    p.rect_stroke(
-                        r,
-                        CornerRadius::same(6),
-                        Stroke::new(1.5, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 210)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            }
-        }
+        // Pas de contour visuel autour du conteneur sélectionné : la sélection
+        // sert uniquement à la touche Suppr (style des raccourcis conservé).
         if let Some((_ci, a, b)) = self.container_rect_sel {
             let r = Rect::from_two_pos(a, b);
             if r.width() > 0.5 || r.height() > 0.5 {
@@ -1324,7 +1332,7 @@ impl PalisadesApp {
                 .map(|(i, it)| (i, it.clone()))
                 .collect()
         };
-        let search_active = self.search_open.contains(&c.id);
+        let search_active = c.show_search && self.search_open.contains(&c.id);
         let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
         let mut content_zone_frame: Option<Rect> = None;
         let mut item_rects_frame: Vec<(usize, Rect)> = Vec::new();
@@ -1436,11 +1444,14 @@ impl PalisadesApp {
         let title_fs = c.android_header_font_size.clamp(14.0, 40.0);
         let line_h = title_fs * 1.35;
         let title_lines = c.android_title_max_lines() as f32;
-        // Bandeau de contrôle toujours présent (hamburger + loupe) même sans titre.
+        // Bandeau de contrôle présent (hamburger + loupe) selon les réglages du conteneur.
+        let show_android_controls = c.show_hamburger || c.show_search;
         let header_h = if c.android_show_header {
             (16.0 + line_h * title_lines + 10.0).max(40.0)
-        } else {
+        } else if show_android_controls {
             40.0
+        } else {
+            0.0
         };
         let android_single_click =
             self.config.settings.containers_single_click || !c.open_on_double_click;
@@ -1490,18 +1501,28 @@ impl PalisadesApp {
                     Pos2::new(panel_rect.right() - 38.0, panel_rect.top() + 5.0),
                     Vec2::new(30.0, 28.0),
                 );
-                let menu_resp = ui.interact(menu_btn, Id::new(("android_menu_btn", idx)), Sense::click());
-                let search_resp = ui.interact(search_btn, Id::new(("android_search_btn", idx)), Sense::click());
-                for (r, resp) in [(menu_btn, &menu_resp), (search_btn, &search_resp)] {
-                    if resp.hovered() {
-                        p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x28));
+                let menu_resp = if c.show_hamburger {
+                    ui.interact(menu_btn, Id::new(("android_menu_btn", idx)), Sense::click())
+                } else {
+                    ui.interact(Rect::NOTHING, Id::new(("android_menu_btn", idx)), Sense::hover())
+                };
+                let search_resp = if c.show_search {
+                    ui.interact(search_btn, Id::new(("android_search_btn", idx)), Sense::click())
+                } else {
+                    ui.interact(Rect::NOTHING, Id::new(("android_search_btn", idx)), Sense::hover())
+                };
+                if c.show_hamburger || c.show_search {
+                    for (r, resp, shown) in [(menu_btn, &menu_resp, c.show_hamburger), (search_btn, &search_resp, c.show_search)] {
+                        if shown && resp.hovered() {
+                            p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x28));
+                        }
                     }
                 }
-                if menu_resp.hovered() || search_resp.hovered() {
+                if (c.show_hamburger && menu_resp.hovered()) || (c.show_search && search_resp.hovered()) {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let ctrl_col = Color32::from_rgba_unmultiplied(255, 255, 255, 235);
-                {
+                if c.show_hamburger {
                     let cx = menu_btn.center().x;
                     for dy in [-4.5f32, 0.0, 4.5] {
                         let y = menu_btn.center().y + dy;
@@ -1510,6 +1531,8 @@ impl PalisadesApp {
                             Stroke::new(1.5, ctrl_col),
                         );
                     }
+                }
+                if c.show_search {
                     let sc = Pos2::new(search_btn.center().x - 1.5, search_btn.center().y - 1.5);
                     let r = 5.0;
                     p.circle_stroke(sc, r, Stroke::new(1.5, ctrl_col));
@@ -1518,16 +1541,18 @@ impl PalisadesApp {
                         Stroke::new(1.5, ctrl_col),
                     );
                 }
-                if menu_resp.clicked() {
+                if c.show_hamburger && menu_resp.clicked() {
                     panel_menu_click = true;
                 }
-                if search_resp.clicked() {
+                if c.show_search && search_resp.clicked() {
                     panel_search_toggle = true;
                 }
+                let title_left = if c.show_hamburger { 42.0 } else { 8.0 };
+                let title_right = if c.show_search { 42.0 } else { 8.0 };
                 let title_rect = Rect::from_min_max(
-                    Pos2::new(panel_rect.left() + 42.0, panel_rect.top() + 10.0),
+                    Pos2::new(panel_rect.left() + title_left, panel_rect.top() + 10.0),
                     Pos2::new(
-                        (panel_rect.right() - 42.0).max(panel_rect.left() + 46.0),
+                        (panel_rect.right() - title_right).max(panel_rect.left() + title_left + 4.0),
                         (panel_rect.top() + 10.0 + line_h * title_lines).min(panel_rect.bottom() - 8.0),
                     ),
                 );
@@ -2333,6 +2358,7 @@ impl PalisadesApp {
             drag_last: None,
             snap_guides: None,
             drag_origin: None,
+            resize_origin: None,
             curtain_drag: None,
             last_backup: Instant::now(),
             config_io_path,
@@ -2434,6 +2460,9 @@ impl PalisadesApp {
         }
     }
     fn start_desktop_rename(&mut self, path: &str) {
+        if is_recycle_bin_path(path) {
+            return;
+        }
         let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) else {
             return;
         };
@@ -2511,6 +2540,9 @@ impl PalisadesApp {
     fn delete_desktop_paths(&mut self, paths: &[String]) {
         let mut deleted: HashSet<String> = HashSet::new();
         for p in paths {
+            if is_recycle_bin_path(p) {
+                continue;
+            }
             if shell::recycle_path(p) {
                 deleted.insert(p.clone());
             }
@@ -2647,10 +2679,16 @@ impl PalisadesApp {
             "admin" => shell::launch_admin(path),
             "openwith" => shell::open_with(path),
             "cut" => {
-                let _ = shell::copy_files_to_clipboard(&targets, true);
+                let files: Vec<String> = targets.iter().filter(|p| !is_recycle_bin_path(p)).cloned().collect();
+                if !files.is_empty() {
+                    let _ = shell::copy_files_to_clipboard(&files, true);
+                }
             }
             "copy" => {
-                let _ = shell::copy_files_to_clipboard(&targets, false);
+                let files: Vec<String> = targets.iter().filter(|p| !is_recycle_bin_path(p)).cloned().collect();
+                if !files.is_empty() {
+                    let _ = shell::copy_files_to_clipboard(&files, false);
+                }
             }
             "paste" => {
                 // Comme le .NET : sur un dossier on colle dedans, sinon sur le bureau.
@@ -3391,6 +3429,18 @@ impl PalisadesApp {
             }
         }
         scanned.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+        // Corbeille : icône virtuelle en tête (comme RebuildDesktopIcons du .NET),
+        // affichée quand Defaults > Behavior > Show Recycle Bin est actif.
+        if self.config.defaults.show_recycle_bin {
+            let rb = Item {
+                name: "Recycle Bin".to_string(),
+                target_path: RECYCLE_BIN_PATH.to_string(),
+                icon_path: RECYCLE_BIN_PATH.to_string(),
+                shortcut_path: RECYCLE_BIN_PATH.to_string(),
+                ..Default::default()
+            };
+            scanned.insert(0, (RECYCLE_BIN_PATH.to_string(), rb));
+        }
         let blocked = self.desktop_blocked_rects(sw, sh);
         let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
         let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
@@ -3736,7 +3786,12 @@ impl PalisadesApp {
                         r.contains(pos)
                     });
                     if let Some(ci) = target {
-                        let moved: Vec<String> = self.desktop_selected.iter().cloned().collect();
+                        let moved: Vec<String> = self
+                            .desktop_selected
+                            .iter()
+                            .filter(|p| !is_recycle_bin_path(p))
+                            .cloned()
+                            .collect();
                         let mut removed = false;
                         for path in &moved {
                             if let Some(idx) = self.desktop_icons.iter().position(|i| &i.path == path) {
@@ -4585,10 +4640,12 @@ impl PalisadesApp {
                 let paths: Vec<String> = self
                     .desktop_icons
                     .iter()
-                    .filter(|i| self.desktop_selected.contains(&i.path))
+                    .filter(|i| self.desktop_selected.contains(&i.path) && !is_recycle_bin_path(&i.path))
                     .map(|i| i.path.clone())
                     .collect();
-                let _ = shell::copy_files_to_clipboard(&paths, x);
+                if !paths.is_empty() {
+                    let _ = shell::copy_files_to_clipboard(&paths, x);
+                }
             }
         }
         if ctrl && v {
@@ -5463,6 +5520,7 @@ impl PalisadesApp {
                         menu::Entry::sep(),
                         menu::Entry::item("edit", "Edit Properties"),
                         menu::Entry::item("duplicate", "Duplicate"),
+                        menu::Entry::item("duplicate_clean", "Duplicate without shortcuts"),
                         menu::Entry::item("delete", "Delete Container"),
                     ];
                     let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
@@ -5473,6 +5531,7 @@ impl PalisadesApp {
                             "autohide" => ContainerMenuAction::ToggleAutoHide,
                             "edit" => ContainerMenuAction::EditProperties,
                             "duplicate" => ContainerMenuAction::Duplicate,
+                            "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
                             _ => ContainerMenuAction::Delete,
                         };
                         self.ctx_menu_for = None;
@@ -5493,6 +5552,7 @@ impl PalisadesApp {
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
             let mut size_x_shift = 0.0f32;
+            let mut resize_origin_set: Option<(usize, f32, f32, Pos2)> = None;
             let mut item_action: Option<(ItemAction, usize)> = None;
             let mut menu_action: Option<ContainerMenuAction> = None;
             let mut hm_action: Option<HamburgerAction> = None;
@@ -5773,6 +5833,7 @@ impl PalisadesApp {
                                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                                     ui.add_space(2.0);
                                     let icon_len = c.header_icon_size.max(6.0).clamp(8.0, 20.0);
+                                    if c.show_hamburger {
                                     let (menu_rect, menu_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
                                     if controls_t > 0.01 {
                                         let p = ui.painter();
@@ -5792,6 +5853,8 @@ impl PalisadesApp {
                                         hamburger_clicked = true;
                                         // marqueur: ouvre le menu hamburger via menu_for (appliqué après Area)
                                     }
+                                    }
+                                    if c.show_search {
                                     let (search_rect, search_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
                                     if controls_t > 0.01 {
                                         let p = ui.painter();
@@ -5809,12 +5872,16 @@ impl PalisadesApp {
                                     if header_controls && search_resp.clicked() {
                                         search_toggle = true;
                                     }
+                                    }
                                     // Largeur du titre calculée pour pousser le chevron tout
                                     // à droite (marge droite 2 px comme le XAML), au lieu de
                                     // laisser un vide à droite occupé visuellement par le grip.
                                     let right_extra = if c.is_password_locked { 30.0 } else { 0.0 };
-                                    let title_w = (lw - 2.0 - 34.0 - 30.0 - right_extra - 34.0 - 2.0).max(10.0);
-                                    let search_active = self.search_open.contains(&c.id);
+                                    let menu_w = if c.show_hamburger { 34.0 } else { 0.0 };
+                                    let search_w = if c.show_search { 30.0 } else { 0.0 };
+                                    let chev_w = if c.show_collapse_button { 34.0 } else { 0.0 };
+                                    let title_w = (lw - 2.0 - menu_w - search_w - right_extra - chev_w - 2.0).max(10.0);
+                                    let search_active = c.show_search && self.search_open.contains(&c.id);
                                     if search_active {
                                         // Hybride recherche .NET : champ intégré à la place du
                                         // titre (pill #33FFFFFF, bord #66FFFFFF, rayon 10,
@@ -5945,6 +6012,7 @@ impl PalisadesApp {
                                             p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), ctrl_c);
                                         }
                                     }
+                                    if c.show_collapse_button {
                                     let (chev_rect, chev_resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
                                     if controls_t > 0.01 {
                                         let p = ui.painter();
@@ -5978,6 +6046,7 @@ impl PalisadesApp {
                                     }
                                     if header_controls && chev_resp.clicked() {
                                         collapse_toggle = true;
+                                    }
                                     }
                                     ui.add_space(2.0);
                                 });
@@ -6096,8 +6165,9 @@ impl PalisadesApp {
                                 && !curtain_dragging_now
                                 && !(curtain_open || c.is_curtain_pinned)
                                 && anim_t < 0.05;
-                            if c.show_resize_handle
-                                && !c.is_locked
+                            // Le resize reste actif même si la poignée est masquée
+                            // (Show resize handle = affichage du grip uniquement).
+                            if !c.is_locked
                                 && !bottom_curtain_closed
                                 && !side_curtain_closed
                                 && (c.is_curtain_mode || c.is_expanded)
@@ -6176,7 +6246,7 @@ impl PalisadesApp {
                                     }
                                 } else {
                                     let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
-                                    if self.config.settings.show_desktop_resize_handle {
+                                    if c.show_resize_handle && self.config.settings.show_desktop_resize_handle {
                                         let p = ui.painter().clone();
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
@@ -6185,14 +6255,31 @@ impl PalisadesApp {
                                     if r.hovered() || r.dragged() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
                                     }
+                                    if r.drag_started() {
+                                        let p0 = ctx
+                                            .input(|i| i.pointer.press_origin())
+                                            .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
+                                            .unwrap_or(pointer);
+                                        resize_origin_set = Some((idx, c.width, c.height, p0));
+                                    }
                                     if r.dragged() {
-                                        size_delta += r.drag_delta();
+                                        let ptr_now = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+                                        if let Some((ri, w0, h0, p0)) = resize_origin_set.or(self.resize_origin) {
+                                            if ri == idx {
+                                                let total = ptr_now - p0;
+                                                size_delta.x = (w0 + total.x) - c.width;
+                                                size_delta.y = (h0 + total.y) - c.height;
+                                            }
+                                        }
                                     }
                                 }
                             }
                             }
                         });
                 });
+            if let Some(o) = resize_origin_set {
+                self.resize_origin = Some(o);
+            }
             if select_container_click {
                 self.overlay_sel_container = Some(idx);
                 self.desktop_selected.clear();
@@ -6530,6 +6617,7 @@ impl PalisadesApp {
                 entries.extend([
                     menu::Entry::item("edit", "Edit Properties"),
                     menu::Entry::item("duplicate", "Duplicate"),
+                    menu::Entry::item("duplicate_clean", "Duplicate without shortcuts"),
                     menu::Entry::item("delete", "Delete Container"),
                 ]);
                 let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
@@ -6541,6 +6629,7 @@ impl PalisadesApp {
                         "curtain" => ContainerMenuAction::ToggleCurtain,
                         "edit" => ContainerMenuAction::EditProperties,
                         "duplicate" => ContainerMenuAction::Duplicate,
+                        "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
                         "newfolder" => ContainerMenuAction::NewFolder,
                         "newtxt" => ContainerMenuAction::NewTxt,
                         "newzip" => ContainerMenuAction::NewZip,
@@ -6840,6 +6929,7 @@ impl PalisadesApp {
             }
             self.snap_guides = None;
             self.drag_origin = None;
+            self.resize_origin = None;
             self.curtain_drag = None;
         }
         self.drag_last = self.drag_idx;
@@ -9030,6 +9120,121 @@ mod tests {
             "curtain bas déplacé horizontalement : x={}",
             app.config.containers[0].x
         );
+    }
+
+    #[test]
+    fn classic_container_can_be_resized_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "Classic".into();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 400.0;
+            c.height = 300.0;
+            c.is_curtain_mode = false;
+            c.is_expanded = true;
+            c.auto_hide = false;
+            c.show_title = true;
+            c.show_resize_handle = true;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let fx = 100.0 + 7.0;
+        let fy = 100.0 + 7.0;
+        let fw = 400.0 - 14.0;
+        let fh = 300.0 - 14.0;
+        let start = Pos2::new(fx + fw - 9.0, fy + fh - 9.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        // Petits pas souris (4 px/frame) : l'aimant sur la grille ne doit pas
+        // ramener la taille à la valeur précédente à chaque frame.
+        for i in 1..=20 {
+            let p = Pos2::new(start.x + 4.0 * i as f32, start.y + 3.0 * i as f32);
+            let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| app.overlay_frame(ui.ctx()));
+        }
+        let end = Pos2::new(start.x + 80.0, start.y + 60.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(
+            app.config.containers[0].width >= 460.0 && app.config.containers[0].height >= 350.0,
+            "conteneur classique redimensionné : {}x{}",
+            app.config.containers[0].width,
+            app.config.containers[0].height
+        );
+    }
+
+    #[test]
+    fn duplicate_without_shortcuts_clears_items_headless() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        cfg.containers[0].shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = app.apply_container_menu_action(0, ContainerMenuAction::DuplicateWithoutShortcuts);
+        assert_eq!(app.config.containers.len(), 2);
+        assert!(app.config.containers[1].shortcuts.is_empty());
+        let _ = app.apply_container_menu_action(0, ContainerMenuAction::Duplicate);
+        assert_eq!(app.config.containers.len(), 3);
+        assert_eq!(app.config.containers[2].shortcuts.len(), 1);
+    }
+
+    #[test]
+    fn container_header_controls_can_be_hidden_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 400.0;
+            c.height = 300.0;
+            c.auto_hide = false;
+            c.is_expanded = true;
+            c.show_title = true;
+            c.show_hamburger = false;
+            c.show_search = false;
+            c.show_collapse_button = false;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(Pos2::new(1000.0, 600.0))], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(Pos2::new(1000.0, 600.0))], |ui| app.overlay_frame(ui.ctx()));
+        // Zone du hamburger et de la loupe dans le header : rien ne doit s'ouvrir.
+        let menu_pos = Pos2::new(100.0 + 7.0 + 2.0 + 17.0, 100.0 + 7.0 + 15.0);
+        click_overlay(&ctx, &mut app, size, menu_pos);
+        assert!(app.menu_for.is_none(), "hamburger masqué ne doit pas ouvrir le menu");
+        assert!(app.search_open.is_empty(), "loupe masquée ne doit pas ouvrir la recherche");
+    }
+
+    #[test]
+    fn recycle_bin_overlay_icon_controlled_by_defaults_headless() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.defaults.show_recycle_bin = false;
+        let mut app = PalisadesApp::for_test(cfg);
+        app.refresh_desktop_icons(1280.0, 720.0);
+        assert!(
+            !app.desktop_icons.iter().any(|i| is_recycle_bin_path(&i.path)),
+            "corbeille masquée quand l'option est désactivée"
+        );
+        app.config.defaults.show_recycle_bin = true;
+        app.refresh_desktop_icons(1280.0, 720.0);
+        let rb = app
+            .desktop_icons
+            .iter()
+            .find(|i| is_recycle_bin_path(&i.path))
+            .expect("corbeille affichée quand l'option est activée");
+        assert_eq!(rb.item.display_name(), "Recycle Bin");
+        // Suppr ne doit jamais tenter de supprimer l'icône virtuelle Corbeille.
+        app.delete_desktop_paths(&[RECYCLE_BIN_PATH.to_string()]);
+        assert!(app.desktop_icons.iter().any(|i| is_recycle_bin_path(&i.path)));
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Correctifs et nouveautés : resize des conteneurs classiques, corbeille sur l'overlay, Duplicate without shortcuts, contrôles de header masquables (2026-12-20)
+- **Resize des conteneurs classiques** : la poignée coin bas-droit redimensionne à nouveau les conteneurs normaux (la taille se calcule depuis le début du drag avant l'aimant sur la grille d'icônes, au lieu d'être resnapée à chaque frame ce qui bloquait la taille dès que la souris bougeait par petits pas). Le resize reste actif même si la poignée est masquée (« Show resize handle » ne cache plus que le grip).
+- **Overlay > corbeille** : nouveau réglage dashboard « Show Recycle Bin on desktop overlay » (Settings > Desk Settings, aussi dans Defaults > Behavior) qui affiche l'icône Corbeille Windows sur le bureau de l'overlay ; double-clic pour l'ouvrir, Suppr l'ignore, déplaçable comme les autres icônes.
+- **Conteneurs > Duplicate without shortcuts** : nouvelle entrée dans les menus contextuels overlay (classique et Android Folder) et bouton dans le dashboard ; duplique le conteneur sans ses raccourcis. « Duplicate » garde son comportement (copie avec raccourcis).
+- **Contrôles de header par conteneur** : nouveaux interrupteurs « Show hamburger menu », « Show search button » et « Show collapse button » (Containers > Header controls, Defaults > Header, et Android Folder Settings pour hamburger/loupe). Masquer la loupe ou le hamburger retire le bouton du header classique et du bandeau du panneau Android.
+- **Sélection conteneur** : plus de contour bleu autour du conteneur / Android Folder sélectionné sur l'overlay (la sélection reste active pour la touche Suppr ; le style de sélection des raccourcis est inchangé).
+- Tests : 84 verts (dont `classic_container_can_be_resized_headless`, `duplicate_without_shortcuts_clears_items_headless`, `container_header_controls_can_be_hidden_headless`, `recycle_bin_overlay_icon_controlled_by_defaults_headless`).
+
 ### Correctifs et nouveautés : Post-it redimensionnable par sélection, Android Folder Details/recherche/auto-close, Suppr partout, drag Android, recherche page en haut (2026-12-20)
 - **Post-it > A+/A-** : les boutons sont toujours visibles (y compris sur une note de largeur par défaut) et le texte sélectionné garde sa sélection quand on clique sur la barre : seuls les caractères sélectionnés (ou la ligne du curseur) changent de taille.
 - **Android Folder > affichage ligne par ligne** : nouveau mode « Details » dans le menu hamburger du panneau et dans le dashboard (Android Folder Settings > View mode), avec icône + nom sur une ligne par élément.

@@ -172,8 +172,15 @@ pub struct Container {
     pub shortcut_lines: u32,
     #[serde(default)]
     pub show_shortcut_arrow: bool,
-    #[serde(default)]
+    #[serde(default = "dtrue")]
     pub show_resize_handle: bool,
+    /// Header controls visibility (hamburger / search / collapse chevron).
+    #[serde(default = "dtrue")]
+    pub show_hamburger: bool,
+    #[serde(default = "dtrue")]
+    pub show_search: bool,
+    #[serde(default = "dtrue")]
+    pub show_collapse_button: bool,
     #[serde(default = "dtrue")]
     pub show_recycle_bin: bool,
     #[serde(default)]
@@ -336,7 +343,8 @@ impl Default for Container {
             open_on_double_click: true, show_border: false, border_color: d_border(), rounded_corners: true,
             show_counter: false, shortcut_icon_size: 36.0, header_icon_size: 9.0,
             two_line_shortcuts: false, shortcut_lines: 0, show_shortcut_arrow: true,
-            show_resize_handle: false, show_recycle_bin: true,
+            show_resize_handle: true, show_hamburger: true, show_search: true,
+            show_collapse_button: true, show_recycle_bin: true,
             view_mode: "Icons".to_string(), container_theme_name: String::new(),
             animation_speed_ms: 400.0, is_curtain_mode: false,
             curtain_header_mode: String::new(), curtain_open_width: 300.0,
