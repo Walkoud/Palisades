@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Correctifs et nouveautés : resize par bords des conteneurs, idle time close classique, recherche de page Strict + navigation 1/5 avec surbrillance (2026-12-20)
+- **Resize des conteneurs classiques** : bords de 6 px comme les curtains (gauche, droite, haut, bas) + coin bas-droit ; au survol le bord s'illumine en bleu et le curseur change (↔, ↕, ⤡). Le redimensionnement est continu (plus de saut sur la grille d'icônes) et reste actif même si « Show resize handle » est désactivé ; le bord gauche/droit déplace X, le bord haut déplace Y.
+- **Idle time close pour les conteneurs** : l'option des conteneurs classiques s'appelle maintenant « Auto-close when idle (or on mouse leave) » + « Idle close delay (ms, 0 = 1000) » (Behavior, Defaults et recherche). Un conteneur classique Auto-close se replie après le délai sans mouvement/clic/scroll/clavier, comme le panneau Android Folder ; le libellé Android passe à « Idle close delay (ms, 0 = 1000) ».
+- **Dashboard > recherche de page** : bouton **Strict** (chaque mot doit correspondre au titre de la carte ou au libellé du réglage ; les mots-clés seuls ne suffisent plus) qui masque toutes les cartes sans rapport, y compris Snapshots / Themes Manager / Plugins Manager désormais filtrés. Boutons ◀ / ▶ avec compteur **1/5, 2/5...** pour naviguer entre les cartes résultats : scroll automatique vers la carte et surbrillance bleue animée (pulsation + fondu, ~2 s).
+- Tests : 85 verts (dont `classic_auto_hide_closes_after_idle_headless`, resize par bord gauche dans `classic_container_can_be_resized_headless`, mode strict et surbrillance dans `dashboard_current_page_search_filters_cards_headless`).
+
 ### Correctifs et nouveautés : resize des conteneurs classiques, corbeille sur l'overlay, Duplicate without shortcuts, contrôles de header masquables (2026-12-20)
 - **Resize des conteneurs classiques** : la poignée coin bas-droit redimensionne à nouveau les conteneurs normaux (la taille se calcule depuis le début du drag avant l'aimant sur la grille d'icônes, au lieu d'être resnapée à chaque frame ce qui bloquait la taille dès que la souris bougeait par petits pas). Le resize reste actif même si la poignée est masquée (« Show resize handle » ne cache plus que le grip).
 - **Overlay > corbeille** : nouveau réglage dashboard « Show Recycle Bin on desktop overlay » (Settings > Desk Settings, aussi dans Defaults > Behavior) qui affiche l'icône Corbeille Windows sur le bureau de l'overlay ; double-clic pour l'ouvrir, Suppr l'ignore, déplaçable comme les autres icônes.

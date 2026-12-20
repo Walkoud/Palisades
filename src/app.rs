@@ -41,6 +41,14 @@ struct ItemMenuState {
     item: Item,
     pos: Pos2,}
 #[derive(Clone, Copy, PartialEq)]
+enum ResizeEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Corner,
+}
+#[derive(Clone, Copy, PartialEq)]
 enum ContainerMenuAction {
     ToggleLock,
     ToggleAutoHide,
@@ -243,6 +251,14 @@ struct PalisadesApp {
     dash_search: String,
     /// Recherche locale de la page courante du dashboard (barre en haut).
     dash_page_search: String,
+    /// Mode strict de la recherche de page : toutes les mots doivent correspondre.
+    dash_page_strict: bool,
+    /// Requête/page associée à `dash_match_index` (reset quand elle change).
+    dash_match_key: String,
+    /// Index du résultat courant (affiché « 1/5 », « 2/5 »...).
+    dash_match_index: usize,
+    /// Carte à mettre en surbrillance après navigation vers un résultat.
+    dash_highlight_section: Option<(String, Instant)>,
     menu_rect: Option<Rect>,
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
@@ -282,7 +298,7 @@ struct PalisadesApp {
     /// curseur egui au départ). La taille se recalcule depuis cette origine pour
     /// que l'aimant sur la grille d'icônes ne ramène pas chaque frame à la même
     /// valeur quand la souris bouge par petits pas.
-    resize_origin: Option<(usize, f32, f32, Pos2)>,
+    resize_origin: Option<(usize, ResizeEdge, f32, f32, f32, f32, Pos2)>,
     /// Index du container curtain en cours de drag (affiché en bande fermée
     /// pendant le déplacement, puis ré-ancré au bord le plus proche au relâchement).
     curtain_drag: Option<usize>,
@@ -2333,6 +2349,10 @@ impl PalisadesApp {
             dash_container_list: false,
             dash_search: String::new(),
             dash_page_search: String::new(),
+            dash_page_strict: false,
+            dash_match_key: String::new(),
+            dash_match_index: 0,
+            dash_highlight_section: None,
             menu_rect: None,
             portal_cache: HashMap::new(),
             quit_requested: false,
@@ -4120,16 +4140,42 @@ impl PalisadesApp {
             let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0, 1.0);
             let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect)
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
+            let delay = Duration::from_secs_f32(
+                (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
+            );
             if hovered {
-                self.auto_hide_leave.remove(&id);
                 if !expanded {
                     self.config.containers[idx].is_expanded = true;
                     changed = true;
                 }
+                // Idle time close : même logique que le panneau Android — toute
+                // activité (mouvement, clic, scroll, clavier) repousse la fermeture ;
+                // sans activité pendant le délai, le conteneur se replie et reste
+                // replié tant que la souris est encore dessus.
+                let active = ctx.input(|i| {
+                    i.pointer.delta() != Vec2::ZERO
+                        || i.pointer.any_pressed()
+                        || i.smooth_scroll_delta != Vec2::ZERO
+                        || !i.events.is_empty()
+                });
+                if active {
+                    self.auto_hide_leave.insert(id.clone(), now);
+                }
+                let last = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
+                let elapsed = now.saturating_duration_since(last);
+                let busy = ctx.input(|i| i.pointer.primary_down())
+                    || self.drag_origin.is_some()
+                    || self.resize_origin.is_some();
+                if elapsed >= delay && !busy {
+                    self.config.containers[idx].is_expanded = false;
+                    self.container_suppressed.insert(id.clone());
+                    self.auto_hide_leave.remove(&id);
+                    changed = true;
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(delay.saturating_sub(elapsed));
+                }
             } else if expanded {
-                let delay = Duration::from_secs_f32(
-                    (if delay_ms > 0.0 { delay_ms } else { 1000.0 }) / 1000.0,
-                );
                 let since = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
                 let elapsed = now.saturating_duration_since(since);
                 if elapsed >= delay {
@@ -5552,7 +5598,8 @@ impl PalisadesApp {
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
             let mut size_x_shift = 0.0f32;
-            let mut resize_origin_set: Option<(usize, f32, f32, Pos2)> = None;
+            let mut size_y_shift = 0.0f32;
+            let mut resize_origin_set: Option<(usize, ResizeEdge, f32, f32, f32, f32, Pos2)> = None;
             let mut item_action: Option<(ItemAction, usize)> = None;
             let mut menu_action: Option<ContainerMenuAction> = None;
             let mut hm_action: Option<HamburgerAction> = None;
@@ -6245,30 +6292,86 @@ impl PalisadesApp {
                                         }
                                     }
                                 } else {
+                                    // Conteneur classique : bords de 6 px (gauche, droite,
+                                    // haut, bas) comme les curtains + coin bas-droit, avec
+                                    // surbrillance au survol pour rendre la zone visible.
+                                    let left_edge = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(6.0, fh));
+                                    let right_edge = Rect::from_min_size(Pos2::new(fx + fw - 6.0, fy), Vec2::new(6.0, fh));
+                                    let top_edge = Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, 6.0));
+                                    let bottom_edge = Rect::from_min_size(Pos2::new(fx, fy + fh - 6.0), Vec2::new(fw, 6.0));
                                     let corner = Rect::from_min_size(Pos2::new(fx + fw - 18.0, fy + fh - 18.0), Vec2::new(18.0, 18.0));
                                     if c.show_resize_handle && self.config.settings.show_desktop_resize_handle {
                                         let p = ui.painter().clone();
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                     }
+                                    let edge_accent = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 220);
+                                    let mut edge_origin = |resp: &egui::Response, edge: ResizeEdge, cursor: egui::CursorIcon| {
+                                        if resp.hovered() || resp.dragged() {
+                                            ui.ctx().set_cursor_icon(cursor);
+                                        }
+                                        if resp.drag_started() {
+                                            let p0 = ctx
+                                                .input(|i| i.pointer.press_origin())
+                                                .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
+                                                .unwrap_or(pointer);
+                                            resize_origin_set = Some((idx, edge, c.x, c.y, c.width, c.height, p0));
+                                        }
+                                    };
+                                    let rl = ui.interact(left_edge, Id::new(("resize_l", idx)), Sense::drag());
+                                    edge_origin(&rl, ResizeEdge::Left, egui::CursorIcon::ResizeHorizontal);
+                                    if rl.hovered() || rl.dragged() {
+                                        ui.painter().line_segment([Pos2::new(fx + 1.5, fy + 2.0), Pos2::new(fx + 1.5, fy + fh - 2.0)], Stroke::new(2.5, edge_accent));
+                                    }
+                                    let rr = ui.interact(right_edge, Id::new(("resize_r", idx)), Sense::drag());
+                                    edge_origin(&rr, ResizeEdge::Right, egui::CursorIcon::ResizeHorizontal);
+                                    if rr.hovered() || rr.dragged() {
+                                        ui.painter().line_segment([Pos2::new(fx + fw - 1.5, fy + 2.0), Pos2::new(fx + fw - 1.5, fy + fh - 2.0)], Stroke::new(2.5, edge_accent));
+                                    }
+                                    let rt = ui.interact(top_edge, Id::new(("resize_t", idx)), Sense::drag());
+                                    edge_origin(&rt, ResizeEdge::Top, egui::CursorIcon::ResizeVertical);
+                                    if rt.hovered() || rt.dragged() {
+                                        ui.painter().line_segment([Pos2::new(fx + 2.0, fy + 1.5), Pos2::new(fx + fw - 2.0, fy + 1.5)], Stroke::new(2.5, edge_accent));
+                                    }
+                                    let rb = ui.interact(bottom_edge, Id::new(("resize_b", idx)), Sense::drag());
+                                    edge_origin(&rb, ResizeEdge::Bottom, egui::CursorIcon::ResizeVertical);
+                                    if rb.hovered() || rb.dragged() {
+                                        ui.painter().line_segment([Pos2::new(fx + 2.0, fy + fh - 1.5), Pos2::new(fx + fw - 2.0, fy + fh - 1.5)], Stroke::new(2.5, edge_accent));
+                                    }
                                     let r = ui.interact(corner, Id::new(("resize", idx)), Sense::drag());
-                                    if r.hovered() || r.dragged() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
-                                    }
-                                    if r.drag_started() {
-                                        let p0 = ctx
-                                            .input(|i| i.pointer.press_origin())
-                                            .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
-                                            .unwrap_or(pointer);
-                                        resize_origin_set = Some((idx, c.width, c.height, p0));
-                                    }
-                                    if r.dragged() {
+                                    edge_origin(&r, ResizeEdge::Corner, egui::CursorIcon::ResizeNwSe);
+                                    let dragged_resp = [&rl, &rr, &rt, &rb, &r].into_iter().find(|x| x.dragged());
+                                    if let Some(resp) = dragged_resp {
                                         let ptr_now = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
-                                        if let Some((ri, w0, h0, p0)) = resize_origin_set.or(self.resize_origin) {
+                                        if let Some((ri, edge, x0, y0, w0, h0, p0)) = resize_origin_set.or(self.resize_origin) {
                                             if ri == idx {
                                                 let total = ptr_now - p0;
-                                                size_delta.x = (w0 + total.x) - c.width;
-                                                size_delta.y = (h0 + total.y) - c.height;
+                                                let (mut tw, mut th) = (c.width, c.height);
+                                                match edge {
+                                                    ResizeEdge::Left => tw = w0 - total.x,
+                                                    ResizeEdge::Right => tw = w0 + total.x,
+                                                    ResizeEdge::Top => th = h0 - total.y,
+                                                    ResizeEdge::Bottom => th = h0 + total.y,
+                                                    ResizeEdge::Corner => {
+                                                        tw = w0 + total.x;
+                                                        th = h0 + total.y;
+                                                    }
+                                                }
+                                                let nw = tw.clamp(160.0, sw.max(160.0));
+                                                let nh = th.clamp(120.0, sh.max(120.0));
+                                                if matches!(edge, ResizeEdge::Left | ResizeEdge::Right | ResizeEdge::Corner) {
+                                                    size_delta.x = nw - c.width;
+                                                }
+                                                if matches!(edge, ResizeEdge::Top | ResizeEdge::Bottom | ResizeEdge::Corner) {
+                                                    size_delta.y = nh - c.height;
+                                                }
+                                                if edge == ResizeEdge::Left {
+                                                    size_x_shift = (x0 + w0 - nw) - c.x;
+                                                }
+                                                if edge == ResizeEdge::Top {
+                                                    size_y_shift = (y0 + h0 - nh) - c.y;
+                                                }
+                                                let _ = resp;
                                             }
                                         }
                                     }
@@ -6432,11 +6535,20 @@ impl PalisadesApp {
                     }
                 } else {
                     // Resize aimanté sur les multiples de la cellule d'icônes.
-                    let icon_sz = c.shortcut_icon_size;
-                    let nw = overlay::snap_to_icon_grid(self.config.containers[idx].width + size_delta.x, icon_sz, 160.0, sw);
-                    let nh = overlay::snap_to_icon_grid(self.config.containers[idx].height + size_delta.y, icon_sz, 120.0, sh);
+                    // Conteneur classique : resize continu (comme les curtains),
+                    // largeur min 160 / hauteur min 120, bords gauche/haut déplacent X/Y.
+                    let nw = (self.config.containers[idx].width + size_delta.x).clamp(160.0, sw.max(160.0));
+                    let nh = (self.config.containers[idx].height + size_delta.y).clamp(120.0, sh.max(120.0));
                     self.config.containers[idx].width = nw;
                     self.config.containers[idx].height = nh;
+                    if size_x_shift != 0.0 {
+                        self.config.containers[idx].x = (self.config.containers[idx].x + size_x_shift)
+                            .clamp(0.0, (sw - nw).max(0.0));
+                    }
+                    if size_y_shift != 0.0 {
+                        self.config.containers[idx].y = (self.config.containers[idx].y + size_y_shift)
+                            .clamp(0.0, (sh - nh).max(0.0));
+                    }
                 }
                 self.dragging = true;
                 self.sync_screen_profile(idx);
@@ -9167,6 +9279,25 @@ mod tests {
             app.config.containers[0].width,
             app.config.containers[0].height
         );
+        // Bord gauche (bande 6 px) : élargit vers la gauche et déplace X.
+        let cx = app.config.containers[0].x;
+        let cy = app.config.containers[0].y;
+        let cw = app.config.containers[0].width;
+        let left_start = Pos2::new(cx + 7.0 + 3.0, cy + 7.0 + 120.0);
+        let left_end = Pos2::new(left_start.x - 40.0, left_start.y);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(left_start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(left_start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(left_start), ev_btn(left_start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(left_end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(left_end, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(
+            app.config.containers[0].width >= cw + 35.0 && app.config.containers[0].x <= cx - 35.0,
+            "bord gauche : x={} width={}",
+            app.config.containers[0].x,
+            app.config.containers[0].width
+        );
     }
 
     #[test]
@@ -10442,16 +10573,61 @@ mod tests {
         let ctx = test_ctx();
         let mut app = PalisadesApp::for_test(rich_config());
         app.dash_page = DashPage::Containers;
-        app.dash_page_search = "auto-close".to_string();
+        app.dash_page_search = "panel width".to_string();
         let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         let visible: Vec<String> = ctx
             .data(|d| d.get_temp(Id::new("dash_visible_sections")))
             .unwrap_or_default();
         assert!(visible.iter().any(|s| s == "android folder settings"));
         assert!(!visible.iter().any(|s| s == "behavior"));
+        // Mode strict + surbrillance de la carte résultat.
+        app.dash_page_search = "panel width".to_string();
+        app.dash_page_strict = true;
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let visible: Vec<String> = ctx
+            .data(|d| d.get_temp(Id::new("dash_visible_sections")))
+            .unwrap_or_default();
+        assert_eq!(visible, vec!["android folder settings"]);
+        assert!(!app.dash_match_key.is_empty());
+        app.dash_highlight_section = Some(("android folder settings".to_string(), Instant::now()));
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let hl: Option<(String, f32)> = ctx.data(|d| d.get_temp(Id::new("dash_highlight_card")));
+        assert!(hl.is_some(), "carte résultat mise en surbrillance");
         app.dash_page_search.clear();
+        app.dash_page_strict = false;
         let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         let gone: Option<Vec<String>> = ctx.data(|d| d.get_temp(Id::new("dash_visible_sections")));
         assert!(gone.is_none(), "filtre retiré quand la recherche est vide");
+    }
+
+    #[test]
+    fn classic_auto_hide_closes_after_idle_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.id = "classic-idle".to_string();
+            c.name = "Idle".to_string();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 300.0;
+            c.height = 250.0;
+            c.is_expanded = true;
+            c.auto_hide = true;
+            c.auto_hide_delay_ms = 500.0;
+            c.is_android_folder = false;
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        // Curseur posé sur le conteneur, puis inactivité (aucun événement) :
+        // la dernière activité date de 5 s, le conteneur doit se replier.
+        let pos = Pos2::new(200.0, 200.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        app.auto_hide_leave
+            .insert("classic-idle".to_string(), Instant::now() - Duration::from_secs(5));
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.config.containers[0].is_expanded, "conteneur classique replié après inactivité");
+        assert!(app.container_suppressed.contains("classic-idle"));
     }
 }

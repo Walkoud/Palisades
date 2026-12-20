@@ -32,8 +32,8 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Settings", "Panel width", "android size"),
     (DashPage::Containers, "Android Folder Settings", "Panel height", "android size"),
     (DashPage::Containers, "Android Folder Settings", "View mode", "android icons details list line by line"),
-    (DashPage::Containers, "Android Folder Settings", "Auto-close panel when idle", "android idle close timeout auto-close"),
-    (DashPage::Containers, "Android Folder Settings", "Close delay (ms, 0 = 1000)", "android idle close timeout delay"),
+    (DashPage::Containers, "Android Folder Settings", "Auto-close panel when idle", "android idle time close timeout auto-close"),
+    (DashPage::Containers, "Android Folder Settings", "Idle close delay (ms, 0 = 1000)", "android idle time close timeout delay"),
     (DashPage::Containers, "Android Folder Settings", "Icon size", "android grid icon"),
     (DashPage::Containers, "Android Folder Settings", "Icon spacing", "android gap"),
     (DashPage::Containers, "Android Folder Settings", "Shortcut names max lines", "android lines wrap ellipsis"),
@@ -54,8 +54,8 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Android Folder Appearance", "Tile border", "android tile"),
     (DashPage::Containers, "Android Folder Appearance", "Animation duration", "android speed"),
     (DashPage::Containers, "Android Folder Appearance", "Backdrop dimming", "android backdrop"),
-    (DashPage::Containers, "Behavior", "Auto-hide when inactive", "autohide"),
-    (DashPage::Containers, "Behavior", "Hide delay", "autohide delay"),
+    (DashPage::Containers, "Behavior", "Auto-close when idle", "autohide idle time close inactive"),
+    (DashPage::Containers, "Behavior", "Idle close delay (ms, 0 = 1000)", "autohide idle time close delay"),
     (DashPage::Containers, "Behavior", "Curtain Mode", "curtain"),
     (DashPage::Containers, "Behavior", "Curtain pinned", "curtain pin"),
     (DashPage::Containers, "Behavior", "Curtain direction", "curtain side"),
@@ -119,8 +119,8 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Defaults, "Header", "Title alignment", "align"),
     (DashPage::Defaults, "Header", "Icon size", "header icon"),
     (DashPage::Defaults, "Header", "Highlight on hover", "hover"),
-    (DashPage::Defaults, "Behavior", "Auto-hide", "autohide"),
-    (DashPage::Defaults, "Behavior", "Delay (ms)", "autohide delay"),
+    (DashPage::Defaults, "Behavior", "Auto-close when idle", "autohide idle time close"),
+    (DashPage::Defaults, "Behavior", "Idle close delay (ms)", "autohide idle time close delay"),
     (DashPage::Defaults, "Behavior", "Collapsed height", "collapsed"),
     (DashPage::Defaults, "Behavior", "Lock", "lock position"),
     (DashPage::Defaults, "Behavior", "Open with single click", "single click double"),
@@ -260,24 +260,37 @@ fn dash_search_results(
 }
 
 /// Sections/cartes de la page courante qui correspondent à la recherche locale.
-fn dash_matching_sections(query: &str, page: DashPage) -> Vec<&'static str> {
+/// Mode strict : chaque mot de la requête doit correspondre ; sinon un seul
+/// mot (ou la requête entière) suffit.
+fn dash_matching_sections_mode(query: &str, page: DashPage, strict: bool) -> Vec<&'static str> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
+    let tokens: Vec<&str> = q.split_whitespace().collect();
     let mut out: Vec<&'static str> = Vec::new();
     for (p, section, label, keywords) in DASH_SEARCH_INDEX {
         if *p != page {
             continue;
         }
         let hay = format!("{} {} {}", section, label, keywords).to_lowercase();
-        if hay.contains(&q) || section.to_lowercase().contains(&q) {
-            if !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
-                out.push(*section);
-            }
+        let matched = if strict {
+            // Strict : chaque mot doit apparaître dans le titre de la carte ou
+            // le libellé du réglage (les mots-clés seuls ne suffisent plus).
+            let visible = format!("{} {}", section, label).to_lowercase();
+            !tokens.is_empty() && tokens.iter().all(|t| visible.contains(t))
+        } else {
+            hay.contains(&q) || section.to_lowercase().contains(&q)
+        };
+        if matched && !out.iter().any(|s| s.eq_ignore_ascii_case(section)) {
+            out.push(*section);
         }
     }
     out
+}
+
+fn dash_matching_sections(query: &str, page: DashPage) -> Vec<&'static str> {
+    dash_matching_sections_mode(query, page, false)
 }
 
 fn search_result_row(ui: &mut Ui, page: &str, label: &str) -> bool {
@@ -718,7 +731,7 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     // et passer sous le panneau latéral quand un enfant est trop large).
     let outer_w = ui.available_width();
     let inner_w = (outer_w - 40.0).max(120.0);
-    Frame::new()
+    let resp = Frame::new()
         .fill(GUI_CARD)
         .stroke(Stroke::new(1.0, GUI_BORDER))
         .corner_radius(CornerRadius::same(8))
@@ -729,22 +742,53 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             add(ui);
         });
+    let card_title = ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(Id::new("dash_card_title")))
+        .unwrap_or_default();
+    if !card_title.is_empty() {
+        ui.ctx().data_mut(|d| d.remove::<String>(Id::new("dash_card_title")));
+        dash_card_fx(ui, &card_title, resp.response.rect);
+    }
     ui.add_space(12.0);
 }
 
-fn card_title(ui: &mut Ui, text: &str) {
-    // Résultat de recherche du dashboard : amener la carte correspondante
-    // dans la zone visible du ScrollArea.
+/// Effets de navigation : scroll vers la carte ciblée + surbrillance animée.
+fn dash_card_fx(ui: &mut Ui, title: &str, rect: Rect) {
     let target = ui.ctx().data(|d| d.get_temp::<String>(Id::new("dash_scroll_target")));
     if let Some(t) = target {
-        if t.eq_ignore_ascii_case(text) {
-            ui.scroll_to_rect(
-                Rect::from_min_size(ui.cursor().min, Vec2::new(2.0, 2.0)),
-                Some(egui::Align::Center),
-            );
+        if t.eq_ignore_ascii_case(title) {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
             ui.ctx().data_mut(|d| d.remove::<String>(Id::new("dash_scroll_target")));
         }
     }
+    if let Some((hl, elapsed)) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(String, f32)>(Id::new("dash_highlight_card")))
+    {
+        if hl.eq_ignore_ascii_case(title) {
+            let t = elapsed.clamp(0.0, 2.0);
+            let fade_in = (t / 0.15).clamp(0.0, 1.0);
+            let fade_out = ((2.0 - t) / 0.45).clamp(0.0, 1.0);
+            let pulse = 0.65 + 0.35 * (t * 9.0).sin().abs();
+            let a = (fade_in * fade_out * pulse).clamp(0.0, 1.0);
+            let p = ui.painter();
+            p.rect_filled(
+                rect,
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 42.0) as u8),
+            );
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(3.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (a * 255.0) as u8)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+fn card_title(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(16.0).strong().color(ACCENT));
     ui.add_space(8.0);
 }
@@ -777,10 +821,22 @@ fn arctic_card_if(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     if !dash_section_visible(ui, title) {
         return;
     }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new("dash_card_title"), title.to_string()));
     arctic_card(ui, |ui| {
         card_title(ui, title);
         add(ui);
     });
+}
+
+/// Carte avec titre déjà dessiné par son contenu : filtrée + scroll/highlight.
+fn arctic_card_named(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    if !dash_section_visible(ui, title) {
+        return;
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new("dash_card_title"), title.to_string()));
+    arctic_card(ui, add);
 }
 
 fn arctic_text_edit(ui: &mut Ui, buf: &mut String, width: f32, hint: &str) -> bool {
@@ -1046,6 +1102,9 @@ impl PalisadesApp {
         if let Some(p) = nav_pick {
             self.dash_page = p;
             self.dash_page_search.clear();
+            self.dash_match_key.clear();
+            self.dash_match_index = 0;
+            self.dash_highlight_section = None;
             if let Some(sec) = nav_section {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
@@ -1070,19 +1129,79 @@ impl PalisadesApp {
             )
             .show(ui, |ui| {
                 // Recherche de la page courante : en haut de la page (filtre les
-                // cartes/sections sans rapport avec la requête).
-                let page_q = self.dash_page_search.trim().to_lowercase();
+                // cartes/sections sans rapport avec la requête). Mode Strict =
+                // tous les mots doivent correspondre ; Prev/Next navigue entre
+                // les cartes résultats (1/5, 2/5...) avec scroll + surbrillance.
+                let mut query_changed = false;
+                let mut nav_sections: Vec<&'static str> = Vec::new();
+                let mut page_q = String::new();
+                let dash_page = self.dash_page;
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Search this page").size(11.0).color(MUTED));
-                    let w = (ui.available_width() - 110.0).clamp(160.0, 360.0);
-                    let _ = arctic_text_edit(
+                    let w = (ui.available_width() - 290.0).clamp(120.0, 320.0);
+                    if arctic_text_edit(
                         ui,
                         &mut self.dash_page_search,
                         w,
                         "Filter settings on this page...",
-                    );
-                    if !self.dash_page_search.is_empty() && ui.button("Clear").clicked() {
-                        self.dash_page_search.clear();
+                    ) {
+                        query_changed = true;
+                    }
+                    if ui
+                        .selectable_label(self.dash_page_strict, "Strict")
+                        .on_hover_text("Only show cards matching every word")
+                        .clicked()
+                    {
+                        self.dash_page_strict = !self.dash_page_strict;
+                        query_changed = true;
+                    }
+                    page_q = self.dash_page_search.trim().to_lowercase();
+                    if !page_q.is_empty() {
+                        if ui.button("Clear").clicked() {
+                            self.dash_page_search.clear();
+                            page_q.clear();
+                            query_changed = true;
+                        }
+                        nav_sections =
+                            dash_matching_sections_mode(&page_q, dash_page, self.dash_page_strict);
+                        let total = nav_sections.len();
+                        if total > 0 {
+                            let key = format!("{:?}|{}|{}", dash_page, page_q, self.dash_page_strict);
+                            if query_changed || self.dash_match_key != key {
+                                self.dash_match_key = key;
+                                self.dash_match_index = 0;
+                                self.dash_highlight_section = None;
+                            }
+                            if self.dash_match_index >= total {
+                                self.dash_match_index = 0;
+                            }
+                            let cur = self.dash_match_index;
+                            ui.separator();
+                            if ui.small_button("◀").on_hover_text("Previous match").clicked() {
+                                self.dash_match_index = (cur + total - 1) % total;
+                                let sec = nav_sections[self.dash_match_index];
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
+                                });
+                                self.dash_highlight_section = Some((sec.to_lowercase(), Instant::now()));
+                                ui.ctx().request_repaint();
+                            }
+                            ui.label(
+                                egui::RichText::new(format!("{}/{}", cur + 1, total))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(ACCENT),
+                            );
+                            if ui.small_button("▶").on_hover_text("Next match").clicked() {
+                                self.dash_match_index = (cur + 1) % total;
+                                let sec = nav_sections[self.dash_match_index];
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
+                                });
+                                self.dash_highlight_section = Some((sec.to_lowercase(), Instant::now()));
+                                ui.ctx().request_repaint();
+                            }
+                        }
                     }
                 });
                 ui.add_space(6.0);
@@ -1090,7 +1209,8 @@ impl PalisadesApp {
                     ui.ctx()
                         .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
                 } else {
-                    let sections = dash_matching_sections(&page_q, self.dash_page);
+                    let sections =
+                        dash_matching_sections_mode(&page_q, self.dash_page, self.dash_page_strict);
                     if sections.is_empty() {
                         ui.ctx()
                             .data_mut(|d| d.remove::<Vec<String>>(Id::new("dash_visible_sections")));
@@ -1109,6 +1229,23 @@ impl PalisadesApp {
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(Id::new("dash_visible_sections"), list)
                     });
+                }
+                // Surbrillance animée de la carte ciblée par la navigation.
+                if let Some((title, t0)) = self.dash_highlight_section.clone() {
+                    let el = t0.elapsed().as_secs_f32();
+                    if el >= 2.0 {
+                        self.dash_highlight_section = None;
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<(String, f32)>(Id::new("dash_highlight_card")));
+                    } else {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(Id::new("dash_highlight_card"), (title, el))
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    ui.ctx()
+                        .data_mut(|d| d.remove::<(String, f32)>(Id::new("dash_highlight_card")));
                 }
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
                     match self.dash_page {
@@ -2136,7 +2273,7 @@ impl PalisadesApp {
                     });
                     changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close panel when idle");
                     if c.auto_hide {
-                        changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Close delay (ms, 0 = 1000)");
+                        changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
                     }
                     ui.add_space(4.0);
                     section_label(ui, "Grid");
@@ -2286,8 +2423,8 @@ impl PalisadesApp {
             // -------- Behavior --------
             arctic_card_if(ui, "Behavior", |ui| {
                 let c = &mut self.config.containers[i];
-                changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-hide when inactive");
-                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Hide delay (ms)");
+                changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close when idle (or on mouse leave)");
+                changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
                 ui.horizontal_wrapped(|ui| {
@@ -2595,8 +2732,8 @@ impl PalisadesApp {
         });
         arctic_card_if(ui, "Behavior", |ui| {
             let d = &mut self.config.defaults;
-            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-hide");
-            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Delay (ms)");
+            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (or on mouse leave)");
+            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = 1000)");
             changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
             changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
             let mut single = !d.open_on_double_click;
@@ -2920,7 +3057,7 @@ impl PalisadesApp {
         let mut clear_all = false;
         let mut restore: Option<usize> = None;
         let mut new_rename: Option<(usize, String)> = None;
-        arctic_card(ui, |ui| {
+        arctic_card_named(ui, "Snapshots", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Snapshots").size(16.0).strong().color(ACCENT));
                 {
@@ -3120,7 +3257,7 @@ impl PalisadesApp {
         };
         let cur = theme::by_name(&cur_theme_name);
         let customs = theme::custom_themes();
-        arctic_card(ui, |ui| {
+        arctic_card_named(ui, "Themes Manager", |ui| {
             let inner_w = ui.available_width();
             // En-tête : titre 16 SemiBold accent + Open Themes Folder.
             ui.horizontal_wrapped(|ui| {
@@ -3514,7 +3651,7 @@ impl PalisadesApp {
             }
         }
         let mut changed = false;
-        arctic_card(ui, |ui| {
+        arctic_card_named(ui, "Plugins Manager", |ui| {
             let inner_w = ui.available_width();
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Plugins Manager").font(semibold(16.0)).color(ACCENT));
@@ -5676,11 +5813,20 @@ mod tests {
             .any(|(p, sec, l)| *p == DashPage::Plugins
                 && sec.contains("Football")
                 && l.contains("Row gap")));
-        let page = dash_matching_sections("auto-close", DashPage::Containers);
+        let page = dash_matching_sections("panel width", DashPage::Containers);
         assert!(page.contains(&"Android Folder Settings"));
         assert!(!page.contains(&"Behavior"));
         let page_gaps = dash_matching_sections("row gap", DashPage::Plugins);
         assert!(page_gaps.contains(&"Football Settings"));
         assert!(dash_matching_sections("zzz-nothing", DashPage::Containers).is_empty());
+        // Mode strict : chaque mot doit correspondre au titre/label (les
+        // mots-clés seuls ne suffisent plus).
+        let loose = dash_matching_sections_mode("timeout", DashPage::Containers, false);
+        let strict = dash_matching_sections_mode("timeout", DashPage::Containers, true);
+        assert!(loose.contains(&"Android Folder Settings"));
+        assert!(strict.is_empty());
+        let strict_idle = dash_matching_sections_mode("idle", DashPage::Containers, true);
+        assert!(strict_idle.contains(&"Behavior"));
+        assert!(strict_idle.contains(&"Android Folder Settings"));
     }
 }
