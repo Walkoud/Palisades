@@ -7,7 +7,7 @@
 //! fenêtres dédiées.
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlassParams {
@@ -42,32 +42,39 @@ pub fn material_id(name: &str) -> u8 {
 
 // Style actif global (mis à jour par l'app à chaque frame) : permet aux cartes
 // du dashboard et aux menus (fonctions libres sans config) de suivre le
-// matériau choisi.
-static ACTIVE_MAT: AtomicU8 = AtomicU8::new(MAT_LIQUID);
-static ACTIVE_BG: AtomicU32 = AtomicU32::new(0x3E19_999A); // 0.15f32
-static ACTIVE_SPEC: AtomicU32 = AtomicU32::new(0x3F33_3333); // 0.70f32
-static ACTIVE_REFR: AtomicU32 = AtomicU32::new(0x3F4C_CCCD); // 0.80f32
-static ACTIVE_MAG: AtomicU32 = AtomicU32::new(0x3F8F_5C29); // 1.12f32
+// matériau choisi. Par thread : le rendu UI vit sur un seul thread et les
+// tests headless parallèles ne se marchent pas dessus.
+thread_local! {
+    static ACTIVE: Cell<(u8, f32, f32, f32, f32)> =
+        const { Cell::new((MAT_LIQUID, 0.15, 0.70, 0.80, 1.12)) };
+}
 
 pub fn set_active(material: &str, params: GlassParams) {
-    ACTIVE_MAT.store(material_id(material), Ordering::Relaxed);
-    ACTIVE_BG.store(params.bg_opacity.to_bits(), Ordering::Relaxed);
-    ACTIVE_SPEC.store(params.specular.to_bits(), Ordering::Relaxed);
-    ACTIVE_REFR.store(params.refraction.to_bits(), Ordering::Relaxed);
-    ACTIVE_MAG.store(params.magnify.to_bits(), Ordering::Relaxed);
+    ACTIVE.with(|a| {
+        a.set((
+            material_id(material),
+            params.bg_opacity,
+            params.specular,
+            params.refraction,
+            params.magnify,
+        ))
+    });
 }
 
 pub fn active_material() -> u8 {
-    ACTIVE_MAT.load(Ordering::Relaxed)
+    ACTIVE.with(|a| a.get().0)
 }
 
 pub fn active_params() -> GlassParams {
-    GlassParams {
-        bg_opacity: f32::from_bits(ACTIVE_BG.load(Ordering::Relaxed)),
-        specular: f32::from_bits(ACTIVE_SPEC.load(Ordering::Relaxed)),
-        refraction: f32::from_bits(ACTIVE_REFR.load(Ordering::Relaxed)),
-        magnify: f32::from_bits(ACTIVE_MAG.load(Ordering::Relaxed)),
-    }
+    ACTIVE.with(|a| {
+        let (_, bg_opacity, specular, refraction, magnify) = a.get();
+        GlassParams {
+            bg_opacity,
+            specular,
+            refraction,
+            magnify,
+        }
+    })
 }
 
 fn with_alpha(c: Color32, a: f32) -> Color32 {

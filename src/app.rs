@@ -1502,14 +1502,10 @@ impl PalisadesApp {
                     );
                 }
                 let (bgc, endc, gradient_on) = android_panel_fill_colors(&c, None);
-                let p_mat = if !c.material.is_empty() {
-                    crate::core::glass::material_id(&c.material)
-                } else if c.android_backdrop_style == "Blur"
-                    && crate::core::glass::active_material() == crate::core::glass::MAT_SOLID
-                {
-                    crate::core::glass::MAT_LIQUID
-                } else {
+                let p_mat = if c.material.is_empty() {
                     crate::core::glass::active_material()
+                } else {
+                    crate::core::glass::material_id(&c.material)
                 };
                 let p_border = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
                 if p_mat != crate::core::glass::MAT_SOLID {
@@ -5694,14 +5690,10 @@ impl PalisadesApp {
                         // (alpha 230 × opacité tuile fermée), sans voile sombre.
                         let (tile_start, tile_end, tile_gradient) =
                             android_tile_fill_colors(&c, closed_alpha);
-                        let t_mat = if !c.material.is_empty() {
-                            crate::core::glass::material_id(&c.material)
-                        } else if c.android_backdrop_style == "Blur"
-                            && crate::core::glass::active_material() == crate::core::glass::MAT_SOLID
-                        {
-                            crate::core::glass::MAT_LIQUID
-                        } else {
+                        let t_mat = if c.material.is_empty() {
                             crate::core::glass::active_material()
+                        } else {
+                            crate::core::glass::material_id(&c.material)
                         };
                         if t_mat != crate::core::glass::MAT_SOLID {
                             crate::core::glass::paint_glass(
@@ -9106,6 +9098,11 @@ mod tests {
         assert_eq!(crate::core::theme::material_for("Acrylic"), Some("Acrylic"));
         assert_eq!(crate::core::theme::material_for("Dark"), None);
         assert!(crate::core::theme::presets().iter().any(|t| t.name == "Aurora Glass"));
+        // Par défaut tout reste en Solid : le verre est une option, pas appliqué d'office.
+        assert_eq!(
+            crate::core::config::Settings::default().ui_material,
+            "Solid"
+        );
         // Matériau global + override conteneur + rendu headless.
         let ctx = test_ctx();
         let mut cfg = rich_config();

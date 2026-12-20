@@ -234,3 +234,11 @@ Décision : la carte Android Folder Appearance reçoit ses propres combos Theme 
 Raison : l'utilisateur a demandé explicitement si l'Android Folder avait aussi les thèmes et le blur/verre.
 
 Conséquence : test headless étendu (Android Folder en Liquid Glass rendu dans Containers), 89 tests verts.
+
+## ADR-036 - Verre et thèmes verre : options ajoutées, jamais imposées (2026-12-20, accepté ; précise ADR-034/035)
+
+Décision : le matériau global ui_material par défaut est Solid ; l'îlot garde son propre défaut Liquid Glass (demandé pour la Dynamic Island). Les thèmes verre restent dans la liste des thèmes mais n'appliquent plus automatiquement de matériau (ni global ni par conteneur) ; le matériau se règle explicitement via Global Theme, le combo Material d'un conteneur ou d'Android Folder Appearance. Le style de backdrop Blur n'impose plus le verre. L'état actif partagé de core/glass.rs passe en thread_local pour éviter les courses entre tests headless.
+
+Raison : l'utilisateur voulait seulement que les options soient ajoutées, pas que le thème verre soit appliqué partout par défaut.
+
+Conséquence : apparence d'origine conservée tant que l'utilisateur ne choisit rien, test vérifiant le défaut Solid, 89 tests verts.

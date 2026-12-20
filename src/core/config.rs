@@ -116,7 +116,7 @@ pub struct Settings {
     #[serde(default = "d_island_spring_b")]
     pub island_spring_bounce: u32,
     // ---- Matériau / verre global (conteneurs, gadgets, dashboard, menus, barres) ----
-    #[serde(default = "d_island_material")]
+    #[serde(default = "d_ui_material")]
     pub ui_material: String,
     #[serde(default = "d_island_glass_bg")]
     pub ui_glass_bg_opacity: f32,
@@ -198,6 +198,7 @@ fn d_island_max_width() -> f32 { 460.0 }
 fn d_island_fade_ms() -> u64 { 240 }
 fn d_island_custom_left() -> f32 { 300.0 }
 fn d_island_custom_top() -> f32 { 8.0 }
+fn d_ui_material() -> String { "Solid".to_string() }
 fn d_island_material() -> String { "Liquid Glass".to_string() }
 fn d_island_glass_bg() -> f32 { 0.15 }
 fn d_island_glass_spec() -> f32 { 0.70 }
@@ -314,7 +315,7 @@ impl Default for Settings {
             island_blur_strength: d_island_blur(),
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
-            ui_material: d_island_material(),
+            ui_material: d_ui_material(),
             ui_glass_bg_opacity: d_island_glass_bg(),
             ui_glass_specular: d_island_glass_spec(),
             ui_glass_refraction: d_island_glass_refr(),

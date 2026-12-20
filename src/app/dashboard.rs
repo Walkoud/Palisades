@@ -2689,9 +2689,6 @@ impl PalisadesApp {
                                     c.android_panel_background_color = t.body.to_string();
                                     c.android_panel_gradient_end_color = Some(t.header.to_string());
                                     c.container_theme_name = t.name.to_string();
-                                    if let Some(m) = theme::material_for(t.name) {
-                                        c.material = m.to_string();
-                                    }
                                     changed = true;
                                 }
                             }
@@ -2954,9 +2951,6 @@ impl PalisadesApp {
                                 c.title_color = t.title.to_string();
                                 c.labels_color = t.labels.to_string();
                                 c.container_theme_name = t.name.to_string();
-                                if let Some(m) = theme::material_for(t.name) {
-                                    c.material = m.to_string();
-                                }
                                 changed = true;
                             }
                         }
@@ -3885,12 +3879,6 @@ impl PalisadesApp {
                     }
                 }
                 self.config.settings.theme_name = name.clone();
-                if let Some(m) = theme::material_for(&name) {
-                    self.config.settings.ui_material = m.to_string();
-                    for c in self.config.containers.iter_mut() {
-                        c.material = m.to_string();
-                    }
-                }
                 if let Some(t) = &custom {
                     apply_all_custom = Some(t.clone());
                 }
@@ -3974,19 +3962,12 @@ impl PalisadesApp {
             .stroke(Stroke::new(1.0, GUI_BORDER))
             .min_size(Vec2::new(btn_w, 30.0));
         if ui.add(apply_btn).clicked() {
-            let mat = theme::material_for(cur.name);
-            if let Some(m) = mat {
-                self.config.settings.ui_material = m.to_string();
-            }
             for c in self.config.containers.iter_mut() {
                 c.header_color = cur.header.to_string();
                 c.body_color = cur.body.to_string();
                 c.title_color = cur.title.to_string();
                 c.labels_color = cur.labels.to_string();
                 c.container_theme_name = cur.name.to_string();
-                if let Some(m) = mat {
-                    c.material = m.to_string();
-                }
             }
             *changed = true;
         }
@@ -4025,9 +4006,6 @@ impl PalisadesApp {
                     c.title_color = cur.title.to_string();
                     c.labels_color = cur.labels.to_string();
                     c.container_theme_name = cur.name.to_string();
-                    if let Some(m) = theme::material_for(cur.name) {
-                        c.material = m.to_string();
-                    }
                     *changed = true;
                 }
             }
@@ -4087,9 +4065,6 @@ impl PalisadesApp {
                 c.title_color = cur.title.to_string();
                 c.labels_color = cur.labels.to_string();
                 c.container_theme_name = cur.name.to_string();
-                if let Some(m) = theme::material_for(cur.name) {
-                    c.material = m.to_string();
-                }
                 *changed = true;
             }
         }

@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Verre et thèmes : options ajoutées, rien d'appliqué d'office (2026-12-20)
+- Le matériau global par défaut reste **Solid** : conteneurs, Android Folder, gadgets, dashboard, menus et barres gardent leur apparence d'origine tant que l'utilisateur ne choisit pas Acrylic ou Liquid Glass.
+- Les thèmes verre (Liquid Glass, Acrylic, Aurora Glass, Neon Glass, Frosted Blur) ne changent plus le matériau automatiquement : ils s'appliquent comme les autres thèmes (couleurs seulement), le matériau se choisit à part dans Global Theme ou par conteneur / Android Folder.
+- Le style Blur du backdrop Android n'impose plus le verre.
+- Tests : 89 verts.
+
 ### Android Folder : thèmes verre et matériau dédiés (2026-12-20)
 - **Dashboard > Containers > Android Folder Appearance** : combos **Theme** (applique aussi la couleur de fond et le dégradé du panneau/tuile) et **Material** (Inherit global / Solid / Acrylic / Liquid Glass).
 - La **tuile** et le **panneau ouvert** Android suivent ce matériau (verre, reflets, réfraction, dispersion, brillance au survol) ; le style de fond **Blur** force le rendu verre même si le matériau global est Solid.
