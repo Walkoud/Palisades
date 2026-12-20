@@ -2550,7 +2550,7 @@ impl PalisadesApp {
             // -------- Behavior --------
             arctic_card_if(ui, "Behavior", |ui| {
                 let c = &mut self.config.containers[i];
-                changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close when idle (or on mouse leave)");
+                changed |= arctic_switch(ui, &mut c.auto_hide, "Auto-close when idle (when mouse leaves)");
                 changed |= arctic_slider(ui, &mut c.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
                 changed |= arctic_switch(ui, &mut c.is_curtain_mode, "Curtain Mode");
                 changed |= arctic_switch(ui, &mut c.is_curtain_pinned, "Curtain pinned");
@@ -2859,7 +2859,7 @@ impl PalisadesApp {
         });
         arctic_card_if(ui, "Behavior", |ui| {
             let d = &mut self.config.defaults;
-            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (or on mouse leave)");
+            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (when mouse leaves)");
             changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
             changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
             changed |= arctic_switch(ui, &mut d.is_locked, "Lock");

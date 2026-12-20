@@ -183,3 +183,10 @@ Décision : la navigation de la recherche de page du dashboard s'appuie sur dash
 Raison : l'utilisateur trouvait que la surbrillance d'une sous-catégorie entière ne montrait pas l'endroit précis, et que le délai 0 mettait encore du temps à fermer un conteneur normal.
 
 Conséquence : le test headless vérifie que le libellé exact est retrouvé dans les shapes (dash_scroll_label consommé) et que le délai 0 ferme dès la frame sans activité ; aucune dépendance nouvelle.
+## ADR-029 - Auto-close des conteneurs classiques : maintien au survol, fermeture à la sortie (2026-12-20, accepté ; précise ADR-027/028)
+
+Décision : pour les conteneurs classiques avec uto_hide, le survol ouvre le conteneur et le garde ouvert tant que la souris est dans sa zone, sans minuterie d'inactivité pendant le survol ; quand la souris quitte la zone, le repli se déclenche après uto_hide_delay_ms (0 = immédiat). Le panneau Android Folder conserve sa fermeture par inactivité (activité = mouvement/clic/scroll/clavier, délai 0 = fermeture dès la frame sans activité). Le libellé dashboard devient « Auto-close when idle (when mouse leaves) ».
+
+Raison : la fermeture par inactivité pendant le survol repliait le conteneur « Médias » aussitôt ouvert alors que la souris était dessus.
+
+Conséquence : le test headless vérifie l'ouverture au survol, le maintien sans mouvement et le repli immédiat à la sortie avec délai 0.

@@ -4146,36 +4146,13 @@ impl PalisadesApp {
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
             let delay = Duration::from_secs_f32((delay_ms.max(0.0)) / 1000.0);
             if hovered {
+                // Conteneur classique : la souris dessus le garde ouvert (aucune
+                // fermeture par inactivité tant qu'elle est dessus) ; la fermeture
+                // se déclenche après le délai quand la souris quitte la zone.
+                self.auto_hide_leave.remove(&id);
                 if !expanded {
                     self.config.containers[idx].is_expanded = true;
                     changed = true;
-                }
-                // Idle time close : même logique que le panneau Android — toute
-                // activité (mouvement, clic, scroll, clavier) repousse la fermeture ;
-                // sans activité pendant le délai, le conteneur se replie et reste
-                // replié tant que la souris est encore dessus.
-                let active = ctx.input(|i| {
-                    i.pointer.delta() != Vec2::ZERO
-                        || i.pointer.any_pressed()
-                        || i.smooth_scroll_delta != Vec2::ZERO
-                        || !i.events.is_empty()
-                });
-                if active {
-                    self.auto_hide_leave.insert(id.clone(), now);
-                }
-                let last = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
-                let elapsed = now.saturating_duration_since(last);
-                let busy = ctx.input(|i| i.pointer.primary_down())
-                    || self.drag_origin.is_some()
-                    || self.resize_origin.is_some();
-                if elapsed >= delay && !busy && !(delay.is_zero() && active) {
-                    self.config.containers[idx].is_expanded = false;
-                    self.container_suppressed.insert(id.clone());
-                    self.auto_hide_leave.remove(&id);
-                    changed = true;
-                    ctx.request_repaint();
-                } else {
-                    ctx.request_repaint_after(delay.saturating_sub(elapsed));
                 }
             } else if expanded {
                 let since = *self.auto_hide_leave.entry(id.clone()).or_insert(now);
@@ -10623,20 +10600,23 @@ mod tests {
             c.y = 100.0;
             c.width = 300.0;
             c.height = 250.0;
-            c.is_expanded = true;
+            c.is_expanded = false;
             c.auto_hide = true;
             c.auto_hide_delay_ms = 0.0;
             c.is_android_folder = false;
         }
         let size = (1280.0, 720.0);
         let mut app = PalisadesApp::for_test(cfg);
-        // Curseur posé sur le conteneur (activité = mouvement) : reste ouvert.
-        let pos = Pos2::new(200.0, 200.0);
+        // Souris sur le conteneur : il s'ouvre et reste ouvert (aucune fermeture
+        // tant que la souris est dessus, même sans mouvement).
+        let pos = Pos2::new(200.0, 120.0);
         let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
-        assert!(app.config.containers[0].is_expanded, "activité garde le conteneur ouvert");
-        // Délai 0 : dès la frame sans activité, le conteneur se replie.
-        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
-        assert!(!app.config.containers[0].is_expanded, "conteneur classique replié immédiatement (délai 0)");
-        assert!(app.container_suppressed.contains("classic-idle"));
+        assert!(app.config.containers[0].is_expanded, "survol ouvre le conteneur");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.config.containers[0].is_expanded, "reste ouvert tant que la souris est dessus");
+        // Délai 0 : dès que la souris quitte la zone, le conteneur se replie.
+        let out = Pos2::new(1000.0, 600.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.config.containers[0].is_expanded, "conteneur classique replié dès que la souris sort (délai 0)");
     }
 }

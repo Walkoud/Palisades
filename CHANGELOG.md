@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Correctifs : un conteneur Auto-close reste ouvert tant que la souris est dessus (Médias) (2026-12-20)
+- **Conteneurs classiques Auto-close** : le repli après inactivité ne se déclenche plus quand la souris est encore sur le conteneur (le conteneur « Médias » s'ouvrait puis se refermait aussitôt). Tant que la souris est dessus, il reste ouvert ; dès qu'elle quitte la zone, la fermeture se déclenche après le délai (0 = immédiat). Le panneau Android Folder garde sa fermeture par inactivité.
+- Tests : 85 verts (`classic_auto_hide_closes_after_idle_headless` vérifie ouverture au survol, maintien tant que la souris est dessus, repli immédiat à la sortie avec délai 0).
+
 ### Correctifs : surbrillance du réglage exact dans la recherche dashboard, idle close 0 = fermeture immédiate (2026-12-20)
 - **Recherche dashboard > navigation** : le compteur **1/5, 2/5...** compte maintenant chaque réglage résultat (et non plus une carte/sous-catégorie). ◀ / ▶ défile directement sur le libellé exact du réglage et l'illumine précisément (cadre bleu pulsé autour du texte, ~2 s) au lieu de toute la carte. Si la cible est une carte conditionnelle (Android Folder Settings / Appearance, Configure SVG Buttons), le conteneur compatible est sélectionné automatiquement.
 - **Idle close à 0** : le délai 0 des conteneurs classiques et du panneau Android Folder ne retombe plus sur 1000 ms : la fermeture se déclenche dès la première frame sans activité (libellé « Idle close delay (ms, 0 = instant) »).
