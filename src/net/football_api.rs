@@ -30,10 +30,12 @@ pub fn spawn_worker(
     std::thread::spawn(move || {
         let mut cache: HashMap<String, Vec<u8>> = HashMap::new();
         let mut teams_cache: HashMap<String, Vec<TeamEntry>> = HashMap::new();
+        let mut month_cache: HashMap<String, (std::time::Instant, Vec<MatchInfo>)> =
+            HashMap::new();
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
                 FootballCmd::Refresh { leagues } => {
-                    let res = fetch_leagues(&leagues, &mut cache);
+                    let res = fetch_leagues(&leagues, &mut cache, &mut month_cache);
                     let _ = ev_tx.send(FootballEvent::Matches(res));
                 }
                 FootballCmd::FetchTeams { leagues } => {
@@ -131,9 +133,21 @@ fn fetch_league_teams(slug: &str) -> Vec<TeamEntry> {
     out
 }
 
+/// Cache des scoreboards mensuels (site.web.api, 12 h comme le .NET).
+const MONTH_CACHE_TTL: Duration = Duration::from_secs(12 * 3600);
+
+/// "YYYYMM" du mois local décalé de `delta` mois.
+fn ym_offset(y: i64, mo: i64, delta: i64) -> String {
+    let total = y * 12 + (mo - 1) + delta;
+    let yy = total.div_euclid(12);
+    let mm = total.rem_euclid(12) + 1;
+    format!("{:04}{:02}", yy, mm)
+}
+
 pub fn fetch_leagues(
     leagues: &[String],
     cache: &mut HashMap<String, Vec<u8>>,
+    month_cache: &mut HashMap<String, (std::time::Instant, Vec<MatchInfo>)>,
 ) -> Result<Vec<MatchInfo>, String> {
     let mut list: Vec<String> = leagues
         .iter()
@@ -147,6 +161,52 @@ pub fn fetch_leagues(
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         list.retain(|l| seen.insert(l.clone()));
     }
+    // Le scoreboard CDN ne couvre qu'une fenêtre étroite (souvent la journée) :
+    // on complète avec les mois web.api (mois précédent pour les matchs finis
+    // récents, mois courant, +2 mois pour les matchs futurs), comme le .NET.
+    let (y, mo, _, _, _, _, _) = crate::gadgets::clock::now_parts();
+    let months: Vec<String> = [-1i64, 0, 1, 2]
+        .iter()
+        .map(|&d| ym_offset(y as i64, mo as i64, d))
+        .collect();
+    let mut month_data: HashMap<(String, String), Vec<MatchInfo>> = HashMap::new();
+    let mut missing: Vec<(String, String)> = Vec::new();
+    for slug in &list {
+        for ym in &months {
+            let key = format!("{}/{}", slug, ym);
+            if let Some((at, ms)) = month_cache.get(&key) {
+                if at.elapsed() < MONTH_CACHE_TTL {
+                    month_data.insert((slug.clone(), ym.clone()), ms.clone());
+                    continue;
+                }
+            }
+            missing.push((slug.clone(), ym.clone()));
+        }
+    }
+    if !missing.is_empty() {
+        let fetched: Vec<((String, String), Vec<MatchInfo>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = missing
+                .iter()
+                .map(|(slug, ym)| {
+                    let slug = slug.clone();
+                    let ym = ym.clone();
+                    scope.spawn(move || fetch_month(&slug, &ym).map(|ms| ((slug, ym), ms)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok().flatten())
+                .collect()
+        });
+        for (key, ms) in fetched {
+            let cache_key = format!("{}/{}", key.0, key.1);
+            if month_cache.len() > 120 {
+                month_cache.clear();
+            }
+            month_cache.insert(cache_key, (std::time::Instant::now(), ms.clone()));
+            month_data.insert(key, ms);
+        }
+    }
     let mut all: Vec<MatchInfo> = Vec::new();
     let mut last_err: Option<String> = None;
     // Une ligue morte ne casse pas le widget : comme LoadLeagueAsync du .NET.
@@ -155,13 +215,30 @@ pub fn fetch_leagues(
             .iter()
             .map(|slug| {
                 let slug = slug.clone();
-                scope.spawn(move || fetch_league(&slug))
+                let months = months.clone();
+                let month_data = &month_data;
+                scope.spawn(move || {
+                    let (mut ms, err) = match fetch_league(&slug) {
+                        Ok(ms) => (ms, None),
+                        Err(e) => (Vec::new(), Some(e)),
+                    };
+                    for ym in &months {
+                        if let Some(extra) = month_data.get(&(slug.clone(), ym.clone())) {
+                            ms.extend(extra.iter().cloned());
+                        }
+                    }
+                    (ms, err)
+                })
             })
             .collect();
         for h in handles {
             match h.join() {
-                Ok(Ok(mut ms)) => all.append(&mut ms),
-                Ok(Err(e)) => last_err = Some(e),
+                Ok((mut ms, err)) => {
+                    if let Some(e) = err {
+                        last_err = Some(e);
+                    }
+                    all.append(&mut ms);
+                }
                 Err(_) => last_err = Some("Football fetch panicked".to_string()),
             }
         }
@@ -264,6 +341,59 @@ fn fetch_league(slug: &str) -> Result<Vec<MatchInfo>, String> {
         }
     }
     Ok(out)
+}
+
+/// Scoreboard d'un mois via site.web.api (`?dates=YYYYMM`, non bloqué par
+/// Akamai, contrairement à site.api). Renvoie None en cas d'échec pour ne pas
+/// casser la base CDN ; les scores factices "0" des matchs à venir sont effacés.
+fn fetch_month(slug: &str, yyyymm: &str) -> Option<Vec<MatchInfo>> {
+    let url = format!(
+        "https://site.web.api.espn.com/apis/site/v2/sports/soccer/{}/scoreboard?dates={}",
+        slug, yyyymm
+    );
+    let body = ureq::get(&url)
+        .set("User-Agent", "Mozilla/5.0 PalisadesRust/0.1")
+        .timeout(Duration::from_secs(15))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    parse_month_scoreboard(&body, slug)
+}
+
+/// Parse le JSON scoreboard mensuel web.api (events à la racine, `leagues[]`).
+fn parse_month_scoreboard(body: &str, slug: &str) -> Option<Vec<MatchInfo>> {
+    let root: Value = serde_json::from_str(body).ok()?;
+    let league_obj = root
+        .get("leagues")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first());
+    let league_name = league_obj
+        .and_then(|l| l.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(slug)
+        .to_string();
+    let league_logo = league_obj
+        .and_then(|l| l.get("logos"))
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|l| l.get("href"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut out = Vec::new();
+    if let Some(events) = root.get("events").and_then(|v| v.as_array()) {
+        for event in events {
+            if let Some(mut m) = parse_event(event, slug, &league_name, &league_logo) {
+                if m.state.eq_ignore_ascii_case("pre") {
+                    m.home_score = None;
+                    m.away_score = None;
+                }
+                out.push(m);
+            }
+        }
+    }
+    Some(out)
 }
 
 fn download_image(url: &str) -> Vec<u8> {
@@ -481,4 +611,61 @@ fn parse_event(
         home_logo_bytes: Vec::new(),
         away_logo_bytes: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn month_scoreboard_parses_past_and_future_and_clears_pre_scores() {
+        let body = r#"{
+            "leagues": [{"name": "English Premier League", "logos": [{"href": "https://x/l.png"}]}],
+            "events": [
+                {
+                    "id": "1",
+                    "date": "2026-12-18T20:00Z",
+                    "competitions": [{
+                        "date": "2026-12-18T20:00Z",
+                        "status": {"type": {"state": "post", "shortDetail": "FT"}, "displayClock": "90'"},
+                        "competitors": [
+                            {"homeAway": "home", "score": "2", "team": {"id": "10", "displayName": "Home FC", "abbreviation": "HOM", "logo": "https://x/h.png"}},
+                            {"homeAway": "away", "score": "1", "team": {"id": "11", "displayName": "Away FC", "abbreviation": "AWY", "logo": "https://x/a.png"}}
+                        ]
+                    }]
+                },
+                {
+                    "id": "2",
+                    "date": "2026-12-28T20:00Z",
+                    "competitions": [{
+                        "date": "2026-12-28T20:00Z",
+                        "status": {"type": {"state": "pre", "shortDetail": "Scheduled"}, "displayClock": "0'"},
+                        "competitors": [
+                            {"homeAway": "home", "score": "0", "team": {"id": "12", "displayName": "Next FC", "abbreviation": "NXT"}},
+                            {"homeAway": "away", "score": "0", "team": {"id": "13", "displayName": "Future FC", "abbreviation": "FUT"}}
+                        ]
+                    }]
+                }
+            ]
+        }"#;
+        let ms = parse_month_scoreboard(body, "eng.1").expect("payload valide");
+        assert_eq!(ms.len(), 2);
+        assert_eq!(ms[0].state, "post");
+        assert_eq!(ms[0].home, "Home FC");
+        assert_eq!(ms[0].home_score.as_deref(), Some("2"));
+        assert_eq!(ms[0].league, "English Premier League");
+        assert_eq!(ms[0].league_logo, "https://x/l.png");
+        assert!(ms[0].utc_secs.is_some());
+        assert_eq!(ms[1].state, "pre");
+        assert_eq!(ms[1].home_score, None);
+        assert_eq!(ms[1].away_score, None);
+        assert_eq!(ms[1].home, "Next FC");
+    }
+
+    #[test]
+    fn ym_offset_handles_year_boundaries() {
+        assert_eq!(ym_offset(2026, 1, -1), "202512");
+        assert_eq!(ym_offset(2026, 12, 2), "202702");
+        assert_eq!(ym_offset(2026, 12, 0), "202612");
+    }
 }

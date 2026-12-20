@@ -2,6 +2,15 @@
 
 ## Non publié
 
+### Correctifs et réglages : single-click par cible, lignes des raccourcis Android, taille des logos et matchs futurs/passés Football, spinner Refresh (2026-12-20)
+- **Ouverture 1 clic par cible** : dans Settings > Desk Settings, deux interrupteurs indépendants « Single-click: desktop icons (overlay) » et « Single-click: containers (shortcuts, Android Folder panel) » (les deux désactivés par défaut = double-clic). On peut donc activer uniquement les containers, uniquement l'overlay, les deux ou aucun. Le réglage containers surcharge l'option « Single-click to open » de chaque container ; il s'applique aux raccourcis des containers classiques/curtains et du panneau Android Folder.
+- **Android Folder > raccourcis** : le réglage 1/2/3 lignes s'applique désormais aux noms des raccourcis dans le panneau ouvert (et plus au titre) : « Shortcut names max lines » dans la carte Grid, retour à la ligne + ellipsis au-delà, hauteur des cellules adaptée ; le titre garde son option « Two-line title » (1 ou 2 lignes) comme le .NET.
+- **Football > taille des logos** : nouveau curseur « Logo size (0 = auto) » (custom `LogoSize`, 0..64 px, multiplié par Card Size) appliqué aux écussons des thèmes classic et dark ; la hauteur des lignes/cartes s'adapte aux grands logos.
+- **Football > matchs finis et futurs** : le scoreboard CDN d'ESPN ne renvoie qu'une fenêtre étroite (souvent la journée en cours). Le worker fusionne maintenant les scoreboards mensuels `site.web.api` (mois précédent, courant, +2 mois, cache 12 h), comme le .NET : les matchs terminés des dernières 48 h (selon Finished hours) et les matchs à venir réapparaissent ; les scores factices « 0 » des matchs à venir sont effacés.
+- **Football > réglages** : listes alignées sur le .NET : Finished hours (Off, 1/2/6/12/24/48 h, 3/7/14 jours), Max matches (4..50), Refresh (1/2/3/5/10/15 min).
+- **Football > bouton actualiser** : le glyphe ⟳ tourne en boucle (repaint continu) pendant toute la requête ESPN et s'arrête dès la réponse ; un clic pendant le chargement est ignoré.
+- Tests : 65 verts (dont `month_scoreboard_parses_past_and_future_and_clears_pre_scores`, `ym_offset_handles_year_boundaries`, `android_shortcut_and_title_max_lines_resolution`, parsing `LogoSize`).
+
 ### Lot de 11 correctifs : bureau, pause plein écran, Android Folder, snapshots, Football, z-order (2026-12-20)
 - **Icônes du bureau** : une icône déjà placée garde sa case même si un container la recouvre (seules les nouvelles icônes évitent les containers et gadgets).
 - **Pause plein écran** : nouvelle option `Settings > App Settings > Performance > Pause Palisades when a fullscreen app is focused` (défaut désactivé). Un watcher vérifie toutes les 2 s même quand Palisades est suspendu et reprend automatiquement à la sortie du plein écran (indépendant de la pause manuelle du tray).

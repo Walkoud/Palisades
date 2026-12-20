@@ -888,6 +888,8 @@ impl PalisadesApp {
         } else {
             0.0
         };
+        let android_single_click =
+            self.config.settings.containers_single_click || !c.open_on_double_click;
         let icons = &mut self.icons;
         egui::Area::new(Id::new("android_panel"))
             .fixed_pos(final_rect.min)
@@ -1009,8 +1011,13 @@ impl PalisadesApp {
                                 .show(ui, |ui| {
                                     let icon_sz = c.android_icon_size.clamp(32.0, 120.0);
                                     let gap = c.android_icon_gap.clamp(0.0, 40.0);
-                                    let two_line = c.two_line_shortcuts;
-                                    let label_h = if two_line { 34.0 } else { 18.0 };
+                                    let max_lines = c.android_shortcut_max_lines();
+                                    let single_click = android_single_click;
+                                    let label_h = if max_lines <= 1 {
+                                        18.0
+                                    } else {
+                                        13.0 * 1.2 * max_lines as f32 + 4.0
+                                    };
                                     let item_w = icon_sz + 20.0 + 2.0 * gap;
                                     let item_h = icon_sz + 16.0 + 6.0 + label_h + 2.0 * gap;
                                     ui.horizontal_wrapped(|ui| {
@@ -1061,29 +1068,26 @@ impl PalisadesApp {
                                                 );
                                             }
                                             let label_y = tile.bottom() + 6.0;
-                                            let galley = if two_line {
-                                                ui.painter().layout(
-                                                    item.display_name(),
-                                                    FontId::proportional(13.0),
-                                                    Color32::WHITE,
-                                                    icon_sz.max(40.0),
-                                                )
-                                            } else {
-                                                ui.painter().layout_no_wrap(
-                                                    truncate_name(&item.display_name(), 12),
-                                                    FontId::proportional(13.0),
-                                                    Color32::WHITE,
-                                                )
-                                            };
+                                            let mut job = egui::text::LayoutJob::simple(
+                                                item.display_name(),
+                                                FontId::proportional(13.0),
+                                                Color32::WHITE,
+                                                icon_sz.max(40.0),
+                                            );
+                                            job.wrap.max_rows = max_lines;
+                                            job.wrap.break_anywhere = max_lines == 1;
+                                            job.wrap.overflow_character = Some('…');
+                                            job.halign = egui::Align::Center;
+                                            let galley = ui.painter().layout_job(job);
+                                            // halign = Center : glyphes centrés autour de x = 0.
                                             ui.painter().galley(
-                                                Pos2::new(
-                                                    border.center().x - galley.size().x * 0.5,
-                                                    label_y,
-                                                ),
+                                                Pos2::new(border.center().x, label_y),
                                                 galley,
                                                 Color32::WHITE,
                                             );
-                                            if resp.clicked() && !closing {
+                                            let launch_it = resp.double_clicked()
+                                                || (resp.clicked() && single_click);
+                                            if launch_it && !closing {
                                                 launch_item = Some(item.clone());
                                             }
                                             if resp.clicked_by(egui::PointerButton::Secondary) {
@@ -1235,6 +1239,7 @@ impl PalisadesApp {
                 .iter()
                 .any(|w| w.eq_ignore_ascii_case("Football"));
         if runtime && want_football {
+            football.loading = true;
             football.status = "Loading...".to_string();
             let _ = foot_cmd.send(football_api::FootballCmd::Refresh {
                 leagues: football.cfg.leagues.clone(),
@@ -3210,10 +3215,12 @@ impl PalisadesApp {
                     Ok(list) => {
                         self.football.matches = list;
                         self.football.loaded = true;
+                        self.football.loading = false;
                         self.football.status.clear();
                     }
                     Err(_e) => {
                         self.football.loaded = true;
+                        self.football.loading = false;
                         self.football.status = "Offline - cannot reach ESPN.".to_string();
                     }
                 },
@@ -3333,6 +3340,7 @@ impl PalisadesApp {
         }
         let fb_minutes = self.football.cfg.refresh_minutes.max(1);
         if self.last_football_refresh.elapsed() >= Duration::from_secs(fb_minutes as u64 * 60) {
+            self.football.loading = true;
             let _ = self.foot_cmd.send(football_api::FootballCmd::Refresh {
                 leagues: self.football.cfg.leagues.clone(),
             });
@@ -3997,6 +4005,8 @@ impl PalisadesApp {
                 continue;
             }
             let curtain_open = self.open_curtains.contains(&c.id);
+            let single_click_cont =
+                self.config.settings.containers_single_click || !c.open_on_double_click;
             let curtain_side = if c.is_curtain_mode {
                 overlay::curtain_side(&c.curtain_direction)
             } else {
@@ -4872,7 +4882,7 @@ impl PalisadesApp {
                                                 if resp.hovered() {
                                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                                 }
-                                                if resp.double_clicked() || (resp.clicked() && !c.open_on_double_click) {
+                                                if resp.double_clicked() || (resp.clicked() && single_click_cont) {
                                                     item_action = Some((ItemAction::Launch, di));
                                                 } else if resp.clicked() {
                                                     item_action = Some((ItemAction::Select, di));
@@ -4896,7 +4906,7 @@ impl PalisadesApp {
                                                         let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
                                                         let act = draw_item_cell(
                                                             ui, item, icons, icon_sz,
-                                                            c.two_line_shortcuts, c.open_on_double_click,
+                                                            c.two_line_shortcuts, !single_click_cont,
                                                             labels_c, self.selected_item == Some((idx, orig)),
                                                             c.show_shortcut_arrow,
                                                         );
@@ -8354,19 +8364,21 @@ mod tests {
     }
 
     #[test]
-    fn android_title_max_lines_resolution() {
+    fn android_shortcut_and_title_max_lines_resolution() {
         let mut c = Container::default();
-        // Défaut : two-line activé -> 2 lignes.
+        // Défaut : two_line_shortcuts = false -> 1 ligne de raccourci ;
+        // android_title_two_line = true -> 2 lignes de titre.
+        assert_eq!(c.android_shortcut_max_lines(), 1);
         assert_eq!(c.android_title_max_lines(), 2);
-        c.android_title_two_line = false;
-        assert_eq!(c.android_title_max_lines(), 1);
-        c.android_title_two_line = true;
-        assert_eq!(c.android_title_max_lines(), 2);
-        c.android_title_lines = 3;
-        assert_eq!(c.android_title_max_lines(), 3);
-        c.android_title_lines = 99;
-        assert_eq!(c.android_title_max_lines(), 3);
-        c.android_title_lines = 0;
+        c.two_line_shortcuts = true;
+        assert_eq!(c.android_shortcut_max_lines(), 2);
+        c.android_shortcut_lines = 3;
+        assert_eq!(c.android_shortcut_max_lines(), 3);
+        c.android_shortcut_lines = 99;
+        assert_eq!(c.android_shortcut_max_lines(), 3);
+        c.android_shortcut_lines = 0;
+        c.two_line_shortcuts = false;
+        assert_eq!(c.android_shortcut_max_lines(), 1);
         c.android_title_two_line = false;
         assert_eq!(c.android_title_max_lines(), 1);
     }
@@ -8375,6 +8387,7 @@ mod tests {
     fn football_custom_text_fields_parse() {
         let custom = serde_json::json!({
             "TeamNameFormat": "abbr",
+            "LogoSize": 42.0,
             "TodayColor": "#FF0000",
             "TodayFontSize": 18.0,
             "TeamColor": "#00FF00",
@@ -8388,6 +8401,7 @@ mod tests {
         });
         let cfg = football_g::config_from_custom(&custom, "Default", true, 10);
         assert_eq!(cfg.team_name_format, "abbr");
+        assert_eq!(cfg.logo_size, 42.0);
         assert_eq!(cfg.today_color, "#FF0000");
         assert_eq!(cfg.team_color, "#00FF00");
         assert_eq!(cfg.score_color, "#0000FF");
@@ -8401,6 +8415,7 @@ mod tests {
         // Format inconnu -> full ; valeurs par défaut sinon.
         let cfg2 = football_g::config_from_custom(&serde_json::json!({ "TeamNameFormat": "nope" }), "Default", true, 10);
         assert_eq!(cfg2.team_name_format, "full");
+        assert_eq!(cfg2.logo_size, 0.0);
         assert_eq!(cfg2.team_font_size, 0.0);
         assert!(cfg2.team_color.is_empty());
     }

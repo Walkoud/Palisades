@@ -53,6 +53,8 @@ pub struct FootballConfig {
     pub refresh_minutes: u32,
     pub max_matches: usize,
     pub show_crests: bool,
+    /// Taille des écussons en px (0 = auto : 18 en classic, 28 en dark).
+    pub logo_size: f32,
     pub finished_hours: i64,
     pub finished_position: String,
     pub finished_text_color: String,
@@ -91,6 +93,7 @@ impl Default for FootballConfig {
             refresh_minutes: 10,
             max_matches: 8,
             show_crests: true,
+            logo_size: 0.0,
             finished_hours: 24,
             finished_position: "top".to_string(),
             finished_text_color: "#808080".to_string(),
@@ -218,6 +221,9 @@ pub fn config_from_custom(
     } else {
         cfg.show_crests = legacy_crests;
     }
+    if let Some(v) = ci_f64(&obj, &["LogoSize", "logo_size"]) {
+        cfg.logo_size = v.clamp(0.0, 64.0) as f32;
+    }
     if let Some(v) = ci_f64(&obj, &["FinishedHours", "finished_hours"]) {
         cfg.finished_hours = v.clamp(0.0, 720.0) as i64;
     }
@@ -317,6 +323,8 @@ pub struct FootballState {
     pub matches: Vec<MatchInfo>,
     pub status: String,
     pub loaded: bool,
+    /// Requête ESPN en cours (anime le bouton actualiser).
+    pub loading: bool,
     /// Équipes favorites (noms d'affichage ESPN), persistées dans Settings.
     pub favorites: Vec<String>,
     /// Fenêtre « Favorites… » ouverte (menu clic droit du widget).
@@ -397,6 +405,7 @@ impl Default for FootballState {
             matches: Vec::new(),
             status: String::new(),
             loaded: false,
+            loading: false,
             favorites: Vec::new(),
             show_favorites: false,
             favorite_leagues: Vec::new(),
@@ -738,6 +747,7 @@ struct FbActions {
 
 impl FootballState {
     pub fn refresh(&mut self, cmd: &Sender<FootballCmd>) {
+        self.loading = true;
         self.status = "Loading...".to_string();
         let _ = cmd.send(FootballCmd::Refresh {
             leagues: self.cfg.leagues.clone(),
@@ -997,14 +1007,31 @@ impl FootballState {
                 Vec2::new(26.0, 26.0),
             );
             let r_ref = ui.interact(refresh_rect, ui.id().with("fb_refresh_btn"), Sense::click());
-            p.text(
-                refresh_rect.center(),
-                Align2::CENTER_CENTER,
-                "⟳",
-                FontId::proportional(12.0),
-                if r_ref.hovered() { TEXT } else { dim },
-            );
-            if r_ref.clicked() {
+            let refresh_col = if r_ref.hovered() { TEXT } else { dim };
+            if self.loading {
+                // Rotation continue du glyphe tant que la requête ESPN tourne.
+                ui.ctx().request_repaint();
+                let angle = (ui.input(|i| i.time) as f32 * 6.0) % std::f32::consts::TAU;
+                let gal = p.layout_no_wrap(
+                    "⟳".to_string(),
+                    FontId::proportional(12.0),
+                    refresh_col,
+                );
+                let rv = egui::emath::Rot2::from_angle(angle) * gal.rect.center().to_vec2();
+                let pos = refresh_rect.center() - rv;
+                p.add(egui::Shape::Text(
+                    egui::epaint::TextShape::new(pos, gal, refresh_col).with_angle(angle),
+                ));
+            } else {
+                p.text(
+                    refresh_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "⟳",
+                    FontId::proportional(12.0),
+                    refresh_col,
+                );
+            }
+            if r_ref.clicked() && !self.loading {
                 actions.refresh = true;
             }
             if r_ref.hovered() {
@@ -1724,8 +1751,17 @@ fn draw_classic_row(
     live_c: Color32,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0 * s), Sense::hover());
-    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0 * s));
+    let crest_sz = if cfg.logo_size > 0.0 {
+        cfg.logo_size.clamp(6.0, 96.0) * s
+    } else {
+        18.0 * s
+    };
+    let extra = (crest_sz - 18.0 * s).max(0.0);
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 54.0 * s + extra),
+        Sense::hover(),
+    );
+    let row = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 46.0 * s + extra));
     let p = ui.painter().clone();
     let text_c = Color32::from_rgb(0xF0, 0xF0, 0xF0);
     let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
@@ -1886,7 +1922,7 @@ fn draw_classic_row(
         egui::FontFamily::Name("semibold".into()),
     );
     let score_w = font_w(ui, &score_txt, score_font.clone());
-    let mid_y = row.top() + 30.0 * s;
+    let mid_y = row.top() + 30.0 * s + extra * 0.5;
     let score_rect = Rect::from_center_size(
         Pos2::new(row.center().x, mid_y),
         Vec2::new(score_w + 16.0 * s, 22.0 * s),
@@ -1942,14 +1978,13 @@ fn draw_classic_row(
         let star_f = FontId::proportional(11.0 * s);
         let sw = font_w(ui, star_txt, star_f.clone());
         let nw = font_w(ui, &name_short, name_f.clone());
-        let crest_w = 8.0 + 14.0 + 4.0; // glyphe étoile ~ sw incluse dans sw
-        let _ = crest_w;
-        let total = sw + 18.0 * s + 4.0 * s + nw;
+        let crest_w = crest_sz;
+        let total = sw + crest_w + 4.0 * s + nw;
         let (start_x, cream_x) = if align_right {
             ((row.center().x - mid_gap - total).max(row.left()),
-             row.center().x - mid_gap - nw - 4.0 * s - 9.0 * s)
+             row.center().x - mid_gap - nw - 4.0 * s - crest_w * 0.5)
         } else {
-            (row.center().x + mid_gap, row.center().x + mid_gap + sw + 9.0 * s)
+            (row.center().x + mid_gap, row.center().x + mid_gap + sw + crest_w * 0.5)
         };
         let block_rect = Rect::from_min_size(
             Pos2::new(start_x, mid_y - 11.0 * s),
@@ -1974,7 +2009,7 @@ fn draw_classic_row(
             draw_crest(
                 ui,
                 crest_cache,
-                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(18.0 * s)),
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(crest_sz)),
                 logo,
                 bytes,
                 abbr,
@@ -1998,14 +2033,14 @@ fn draw_classic_row(
             draw_crest(
                 ui,
                 crest_cache,
-                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(18.0 * s)),
+                Rect::from_center_size(Pos2::new(cream_x, mid_y), Vec2::splat(crest_sz)),
                 logo,
                 bytes,
                 abbr,
                 cfg.show_crests,
             );
             p.text(
-                Pos2::new(start_x + sw + 18.0 * s + 4.0 * s, mid_y),
+                Pos2::new(start_x + sw + crest_sz + 4.0 * s, mid_y),
                 Align2::LEFT_CENTER,
                 &name_short,
                 name_f,
@@ -2084,9 +2119,15 @@ fn draw_dark_card(
     today: &str,
 ) {
     let s = cfg.card_scale.clamp(0.5, 1.5);
-    let h = 96.0 * s + 6.0;
+    let crest_sz = if cfg.logo_size > 0.0 {
+        cfg.logo_size.clamp(6.0, 96.0) * s
+    } else {
+        28.0 * s
+    };
+    let extra = (crest_sz - 28.0 * s).max(0.0);
+    let h = 96.0 * s + extra + 6.0;
     let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), 96.0 * s));
+    let card = Rect::from_min_size(outer.min, Vec2::new(outer.width(), 96.0 * s + extra));
     let p = ui.painter().clone();
     let dark_card = Color32::from_rgb(0x18, 0x19, 0x1C);
     let dark_date = Color32::from_rgb(0x8A, 0x8E, 0x96);
@@ -2106,7 +2147,6 @@ fn draw_dark_card(
     p.rect_filled(card, CornerRadius::same(8), dark_card);
     let pad_x = 10.0 * s;
     let pad_top = 8.0 * s;
-    let crest_sz = 28.0 * s;
     let center_w = 64.0 * s + 20.0 * s;
     let col_w = ((card.width() - pad_x * 2.0 - center_w) * 0.5).max(40.0);
     let home_cx = card.left() + pad_x + col_w * 0.5;
@@ -2197,13 +2237,13 @@ fn draw_dark_card(
         }
     };
 
-    let main_cy = card.top() + pad_top + 30.0 * s;
+    let main_cy = card.top() + pad_top + 30.0 * s + extra * 0.5;
     let home_fav = is_fav(favorites, &m.home, &m.home_id);
     let away_fav = is_fav(favorites, &m.away, &m.away_id);
     // Bloc centre.
     let center_rect = Rect::from_min_size(
         Pos2::new(cx - center_w * 0.5, card.top() + pad_top),
-        Vec2::new(center_w, 80.0 * s),
+        Vec2::new(center_w, 80.0 * s + extra),
     );
     let r_center = ui.interact(
         center_rect,

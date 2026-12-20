@@ -1661,39 +1661,46 @@ impl PalisadesApp {
                     section_label(ui, "Grid");
                     changed |= arctic_slider(ui, &mut c.android_icon_size, 32.0, 120.0, "Icon size");
                     changed |= arctic_slider(ui, &mut c.android_icon_gap, 0.0, 40.0, "Icon spacing");
-                    changed |= arctic_switch(ui, &mut c.two_line_shortcuts, "Two-line shortcut names");
+                    let mut slines = c.android_shortcut_max_lines() as u32;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("Shortcut names max lines").size(10.0).color(MUTED));
+                        egui::ComboBox::from_id_salt("android_shortcut_lines")
+                            .width(90.0)
+                            .selected_text(format!("{} line{}", slines, if slines > 1 { "s" } else { "" }))
+                            .show_ui(ui, |ui| {
+                                for n in 1..=3u32 {
+                                    if ui
+                                        .selectable_label(slines == n, format!("{} line{}", n, if n > 1 { "s" } else { "" }))
+                                        .clicked()
+                                    {
+                                        slines = n;
+                                    }
+                                }
+                            });
+                    });
+                    if slines != c.android_shortcut_max_lines() as u32 {
+                        // 1/2 lignes restent portées par two_line_shortcuts (compat .NET) ;
+                        // 3 lignes est un réglage explicite.
+                        if slines == 3 {
+                            c.android_shortcut_lines = 3;
+                            c.two_line_shortcuts = true;
+                        } else {
+                            c.android_shortcut_lines = 0;
+                            c.two_line_shortcuts = slines > 1;
+                        }
+                        changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new("Shortcut names in the open panel wrap up to this limit and end with an ellipsis beyond it.")
+                            .size(10.0)
+                            .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+                    );
                     ui.add_space(4.0);
                     section_label(ui, "Title & Label");
                     changed |= arctic_switch(ui, &mut c.android_show_header, "Show panel title");
                     if c.android_show_header {
                         changed |= arctic_slider(ui, &mut c.android_header_font_size, 14.0, 40.0, "Title size");
-                        let mut lines = c.android_title_max_lines() as u32;
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("Title max lines").size(10.0).color(MUTED));
-                            egui::ComboBox::from_id_salt("android_title_lines")
-                                .width(90.0)
-                                .selected_text(format!("{} line{}", lines, if lines > 1 { "s" } else { "" }))
-                                .show_ui(ui, |ui| {
-                                    for n in 1..=3u32 {
-                                        if ui
-                                            .selectable_label(lines == n, format!("{} line{}", n, if n > 1 { "s" } else { "" }))
-                                            .clicked()
-                                        {
-                                            lines = n;
-                                        }
-                                    }
-                                });
-                        });
-                        if lines != c.android_title_max_lines() as u32 {
-                            c.android_title_lines = lines;
-                            c.android_title_two_line = lines > 1;
-                            changed = true;
-                        }
-                        ui.label(
-                            egui::RichText::new("The title is cut with an ellipsis beyond this limit.")
-                                .size(10.0)
-                                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
-                        );
+                        changed |= arctic_switch(ui, &mut c.android_title_two_line, "Two-line title");
                     }
                     changed |= arctic_switch(ui, &mut c.android_show_label, "Show name under the tile");
                     if c.android_show_label {
@@ -2243,10 +2250,15 @@ impl PalisadesApp {
             changed |= arctic_switch(
                 ui,
                 &mut self.config.settings.desktop_single_click,
-                "Open desktop icons with a single click",
+                "Single-click: desktop icons (overlay)",
+            );
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.containers_single_click,
+                "Single-click: containers (shortcuts, Android Folder panel)",
             );
             ui.label(
-                egui::RichText::new("Off = double-click (default). Each container also has its own Single-click to open option.")
+                egui::RichText::new("Choose either, both, or none. Off = double-click. The containers switch overrides each container's own Single-click to open option.")
                     .size(10.0)
                     .color(Color32::from_rgb(0x52, 0x64, 0x75)),
             );
@@ -3956,7 +3968,7 @@ impl PalisadesApp {
                             .width(110.0)
                             .selected_text(format!("{} min", refresh_m))
                             .show_ui(ui, |ui| {
-                                for m in [5u32, 10, 15, 30, 60] {
+                                for m in [1u32, 2, 3, 5, 10, 15] {
                                     if ui.selectable_label(refresh_m == m, format!("{} min", m)).clicked() {
                                         refresh_m = m;
                                     }
@@ -3974,7 +3986,7 @@ impl PalisadesApp {
                             .width(110.0)
                             .selected_text(format!("{}", max_m))
                             .show_ui(ui, |ui| {
-                                for m in [4usize, 6, 8, 10, 15, 20] {
+                                for m in [4usize, 6, 8, 12, 16, 24, 32, 50] {
                                     if ui.selectable_label(max_m == m, format!("{}", m)).clicked() {
                                         max_m = m;
                                     }
@@ -3990,15 +4002,37 @@ impl PalisadesApp {
                         custom_set(g, "ShowCrests", serde_json::json!(show_crests));
                         changed = true;
                     }
+                    let mut logo_sz = fget_u(g, "LogoSize", 0.0) as f32;
+                    if arctic_slider(ui, &mut logo_sz, 0.0, 64.0, "Logo size (0 = auto)") {
+                        custom_set(g, "LogoSize", serde_json::json!(logo_sz));
+                        changed = true;
+                    }
                     let mut fin_h = fget_u(g, "FinishedHours", 24.0) as i64;
                     ui.horizontal_wrapped(|ui| {
                         field_label(ui, "Finished (hours)");
                         egui::ComboBox::from_id_salt("fb_finished_hours")
                             .width(110.0)
-                            .selected_text(format!("{} h", fin_h))
+                            .selected_text(match fin_h {
+                                0 => "Off".to_string(),
+                                72 => "3 days".to_string(),
+                                168 => "7 days".to_string(),
+                                336 => "14 days".to_string(),
+                                v => format!("{} h", v),
+                            })
                             .show_ui(ui, |ui| {
-                                for h in [0i64, 6, 12, 24, 48, 168] {
-                                    if ui.selectable_label(fin_h == h, format!("{} h", h)).clicked() {
+                                for (h, label) in [
+                                    (0i64, "Off"),
+                                    (1, "1 h"),
+                                    (2, "2 h"),
+                                    (6, "6 h"),
+                                    (12, "12 h"),
+                                    (24, "24 h"),
+                                    (48, "48 h"),
+                                    (72, "3 days"),
+                                    (168, "7 days"),
+                                    (336, "14 days"),
+                                ] {
+                                    if ui.selectable_label(fin_h == h, label).clicked() {
                                         fin_h = h;
                                     }
                                 }

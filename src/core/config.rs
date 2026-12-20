@@ -44,6 +44,11 @@ pub struct Settings {
     /// Overlay : ouvrir les icônes du bureau en un seul clic (défaut double-clic).
     #[serde(default)]
     pub desktop_single_click: bool,
+    /// Containers : lancer les raccourcis en un seul clic (conteneurs classiques,
+    /// curtains et panneau Android Folder ; défaut double-clic, surcharge le
+    /// réglage par container).
+    #[serde(default)]
+    pub containers_single_click: bool,
     #[serde(default = "d300u32")]
     pub private_box_auto_lock_seconds: u32,
     #[serde(default = "dtrue2")]
@@ -180,6 +185,7 @@ impl Default for Settings {
             show_desktop_resize_handle: true,
             pause_when_fullscreen: false,
             desktop_single_click: false,
+            containers_single_click: false,
             private_box_auto_lock_seconds: 300,
             auto_snapshot_enabled: true,
             max_snapshots: 10,
