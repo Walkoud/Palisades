@@ -419,6 +419,10 @@ pub struct AppConfig {
     pub settings: Settings,
     #[serde(default)]
     pub defaults: Container,
+    /// Defauts par type de conteneur (`android`, `svg`, `portal`). Le type
+    /// standard reste dans `defaults` pour rester compatible avec l'ancien format.
+    #[serde(default)]
+    pub type_defaults: HashMap<String, Container>,
     /// Positions des icônes du bureau non assignées (chemin -> [x, y]).
     #[serde(default)]
     pub desktop_icon_positions: HashMap<String, [f32; 2]>,
@@ -436,6 +440,7 @@ impl Default for AppConfig {
             discord: DiscordSettings::default(),
             settings: Settings::default(),
             defaults: Container::default(),
+            type_defaults: HashMap::new(),
             desktop_icon_positions: HashMap::new(),
         }
     }
@@ -466,6 +471,76 @@ impl AppConfig {
             ],
             ..Default::default()
         }
+    }
+
+    fn apply_default_type_flags(c: &mut Container, kind: &str) {
+        match kind {
+            "android" => {
+                c.is_android_folder = true;
+                c.is_svg_button_container = false;
+            }
+            "svg" => {
+                c.is_android_folder = false;
+                c.is_svg_button_container = true;
+            }
+            _ => {
+                c.is_android_folder = false;
+                c.is_svg_button_container = false;
+            }
+        }
+    }
+
+    /// Conteneur de defaut pour le type donne (`container`, `android`, `svg`,
+    /// `portal`). Sans defaut enregistre pour ce type, derive du defaut standard.
+    pub fn default_for_type(&self, kind: &str) -> Container {
+        if kind != "container" {
+            if let Some(c) = self.type_defaults.get(kind) {
+                let mut c = c.clone();
+                Self::apply_default_type_flags(&mut c, kind);
+                return c;
+            }
+        }
+        let mut c = self.defaults.clone();
+        Self::apply_default_type_flags(&mut c, kind);
+        if kind != "container" {
+            let default_name = match kind {
+                "android" => Some("Android Folder"),
+                "svg" => Some("SVG Buttons"),
+                "portal" => Some("Folder Portal"),
+                _ => None,
+            };
+            if let Some(n) = default_name {
+                c.name = n.to_string();
+            }
+        }
+        if kind == "android" {
+            c.width = 96.0;
+            c.height = 96.0;
+            c.corner_radius = 24.0;
+        }
+        c
+    }
+
+    /// Acces mutable au defaut du type, cree a la demande depuis le defaut standard.
+    pub fn default_for_type_mut(&mut self, kind: &str) -> &mut Container {
+        if kind == "container" {
+            return &mut self.defaults;
+        }
+        if !self.type_defaults.contains_key(kind) {
+            let seed = self.default_for_type(kind);
+            self.type_defaults.insert(kind.to_string(), seed);
+        }
+        let c = self.type_defaults.get_mut(kind).expect("type default entry");
+        Self::apply_default_type_flags(c, kind);
+        c
+    }
+
+    /// Enregistre `src` comme defaut de son propre type (equivalent Set as default).
+    pub fn set_default_for_container(&mut self, src: &Container) {
+        let kind = src.default_type_key();
+        let mut c = src.clone();
+        Self::apply_default_type_flags(&mut c, kind);
+        *self.default_for_type_mut(kind) = c;
     }
 
     pub fn config_path() -> PathBuf {

@@ -110,6 +110,9 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Containers, "Backup & Administration", "Backup & Administration", "export import backup restore"),
     // --- Defaults ---
     (DashPage::Defaults, "Default Options", "Default Options", "defaults"),
+    (DashPage::Defaults, "Default Options", "Default type", "android svg folder portal container type"),
+    (DashPage::Defaults, "Default Options", "Use existing container", "template copy existing container defaults"),
+    (DashPage::Defaults, "Preview", "Preview", "appearance preview defaults"),
     (DashPage::Defaults, "Colors", "Opacity (inactive)", "idle"),
     (DashPage::Defaults, "Colors", "Opacity (active)", "hover"),
     (DashPage::Defaults, "Colors", "Opacity", "transparency"),
@@ -728,6 +731,317 @@ fn shortcut_lines_combo(ui: &mut Ui, id_salt: &str, c: &mut Container) -> bool {
     } else {
         false
     }
+}
+
+fn container_type_label(c: &Container) -> &'static str {
+    match c.default_type_key() {
+        "android" => "Android Folder",
+        "svg" => "SVG Button",
+        "portal" => "Folder Portal",
+        _ => "Container",
+    }
+}
+
+/// Apercu schematique du conteneur par defaut du type selectionne dans la
+/// page Defaults (memes couleurs, coins, en-tete, icones et tuile Android).
+fn paint_default_preview(ui: &mut Ui, c: &Container) {
+    let avail_w = ui.available_width();
+    let area_w = avail_w.clamp(180.0, 380.0);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(avail_w, 220.0), Sense::hover());
+    let p = ui.painter().clone();
+    let frame = Rect::from_center_size(area.center(), Vec2::new(area_w, 205.0));
+    p.rect_filled(frame, CornerRadius::same(10), Color32::from_rgb(0x0D, 0x12, 0x17));
+    p.rect_stroke(
+        frame,
+        CornerRadius::same(10),
+        Stroke::new(1.0, GUI_BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let op = (c.opacity.clamp(0.0, 100.0) / 100.0).clamp(0.0, 1.0);
+    let text_op = op.max(0.30);
+    let title_color = theme::parse_color(&c.title_color, text_op);
+    let labels_color = theme::parse_color(&c.labels_color, text_op);
+    let header_color = theme::parse_color(&c.header_color, op);
+    let body_color = theme::parse_color(&c.body_color, op);
+    let grad_end = c
+        .gradient_end_color
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| theme::parse_color(s, op));
+
+    if c.is_android_folder {
+        let tile_size = 96.0f32;
+        let label_h = if c.android_show_label { 18.0 } else { 0.0 };
+        let tile = Rect::from_center_size(
+            Pos2::new(frame.center().x, frame.center().y - label_h * 0.5),
+            Vec2::splat(tile_size),
+        );
+        let rr = CornerRadius::same(c.android_tile_corner_radius.clamp(0.0, 43.0) as u8);
+        let (start, end, grad) = super::android_tile_fill_colors(c, op);
+        if grad {
+            super::gradient_rounded_rect(&p, tile, rr, start, end, c.android_panel_gradient_angle);
+        } else {
+            p.rect_filled(tile, rr, start);
+        }
+        if c.android_tile_show_border {
+            p.rect_stroke(
+                tile,
+                rr,
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x40)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let gap = c.android_icon_gap.clamp(0.0, 20.0);
+        let icon = c.android_icon_size.clamp(12.0, 30.0);
+        let grid = icon * 3.0 + gap * 2.0;
+        let origin = Pos2::new(tile.center().x - grid * 0.5, tile.center().y - grid * 0.5);
+        for k in 0..9usize {
+            let col = (k % 3) as f32;
+            let row = (k / 3) as f32;
+            let cell = Rect::from_min_size(
+                Pos2::new(origin.x + col * (icon + gap), origin.y + row * (icon + gap)),
+                Vec2::splat(icon),
+            );
+            let cell_rr = CornerRadius::same((icon * 0.28).clamp(2.0, 8.0) as u8);
+            p.rect_filled(
+                cell,
+                cell_rr,
+                Color32::from_rgba_unmultiplied(
+                    labels_color.r(),
+                    labels_color.g(),
+                    labels_color.b(),
+                    (labels_color.a() as f32 * 0.22) as u8,
+                ),
+            );
+            p.rect_stroke(
+                cell,
+                cell_rr,
+                Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(
+                        labels_color.r(),
+                        labels_color.g(),
+                        labels_color.b(),
+                        (labels_color.a() as f32 * 0.35) as u8,
+                    ),
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if c.android_show_label {
+            let lbl_text = if c.name.trim().is_empty() {
+                "Android Folder".to_string()
+            } else {
+                truncate_name(c.name.trim(), 18)
+            };
+            let gal = p.layout_no_wrap(lbl_text, egui::FontId::proportional(10.0), Color32::WHITE);
+            let pill = Rect::from_center_size(
+                Pos2::new(tile.center().x, tile.bottom() + 12.0),
+                Vec2::new(gal.size().x + 14.0, gal.size().y + 6.0),
+            );
+            p.rect_filled(
+                pill,
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 0xA6),
+            );
+            p.galley(
+                Pos2::new(
+                    pill.center().x - gal.size().x * 0.5,
+                    pill.center().y - gal.size().y * 0.5,
+                ),
+                gal,
+                Color32::WHITE,
+            );
+        }
+        p.text(
+            Pos2::new(frame.left() + 10.0, frame.bottom() - 11.0),
+            Align2::LEFT_CENTER,
+            "Android Folder",
+            egui::FontId::proportional(10.0),
+            MUTED,
+        );
+        return;
+    }
+
+    let card_w = (area_w - 48.0).clamp(160.0, 320.0);
+    let card = Rect::from_center_size(Pos2::new(frame.center().x, frame.center().y), Vec2::new(card_w, 150.0));
+    let radius = c.corner_radius.clamp(0.0, 30.0).round() as u8;
+    let rr = CornerRadius::same(radius);
+    if c.body_gradient_enabled {
+        if let Some(ec) = grad_end {
+            super::gradient_rounded_rect(&p, card, rr, body_color, ec, c.gradient_angle);
+        } else {
+            p.rect_filled(card, rr, body_color);
+        }
+    } else {
+        p.rect_filled(card, rr, body_color);
+    }
+    let hdr_h = (c.collapsed_height * 0.55).clamp(20.0, 38.0);
+    let hdr = Rect::from_min_size(card.min, Vec2::new(card.width(), hdr_h));
+    let hdr_rr = CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 };
+    if c.header_gradient_enabled {
+        if let Some(ec) = grad_end {
+            super::gradient_rounded_rect(&p, hdr, hdr_rr, header_color, ec, c.gradient_angle);
+        } else {
+            p.rect_filled(hdr, hdr_rr, header_color);
+        }
+    } else {
+        p.rect_filled(hdr, hdr_rr, header_color);
+    }
+    let mut left_inset = 8.0;
+    let mut right_inset = 8.0;
+    if c.show_hamburger {
+        for k in 0..3 {
+            let y = hdr.center().y - 4.0 + k as f32 * 4.0;
+            p.line_segment(
+                [
+                    Pos2::new(hdr.left() + left_inset, y),
+                    Pos2::new(hdr.left() + left_inset + 9.0, y),
+                ],
+                Stroke::new(1.2, title_color),
+            );
+        }
+        left_inset += 16.0;
+    }
+    if c.show_collapse_button {
+        let cx = hdr.right() - right_inset - 6.0;
+        let cy = hdr.center().y;
+        p.line_segment(
+            [Pos2::new(cx - 3.0, cy - 2.0), Pos2::new(cx, cy + 2.0)],
+            Stroke::new(1.2, title_color),
+        );
+        p.line_segment(
+            [Pos2::new(cx, cy + 2.0), Pos2::new(cx + 3.0, cy - 2.0)],
+            Stroke::new(1.2, title_color),
+        );
+        right_inset += 14.0;
+    }
+    if c.show_search {
+        let cx = hdr.right() - right_inset - 6.0;
+        let cy = hdr.center().y;
+        let r = 3.5;
+        p.circle_stroke(Pos2::new(cx, cy), r, Stroke::new(1.1, title_color));
+        p.line_segment(
+            [
+                Pos2::new(cx + r * 0.7, cy + r * 0.7),
+                Pos2::new(cx + r * 1.6, cy + r * 1.6),
+            ],
+            Stroke::new(1.1, title_color),
+        );
+        right_inset += 14.0;
+    }
+    if c.show_title {
+        let title_text = if c.name.trim().is_empty() {
+            "Container".to_string()
+        } else {
+            truncate_name(c.name.trim(), 24)
+        };
+        let font = egui::FontId::new(
+            (c.title_font_size.clamp(8.0, 20.0) + 2.0).min(18.0),
+            egui::FontFamily::Proportional,
+        );
+        let (pos, align) = match c.title_alignment.as_str() {
+            "Left" => (
+                Pos2::new(hdr.left() + left_inset, hdr.center().y),
+                Align2::LEFT_CENTER,
+            ),
+            "Right" => (
+                Pos2::new(hdr.right() - right_inset, hdr.center().y),
+                Align2::RIGHT_CENTER,
+            ),
+            _ => (hdr.center(), Align2::CENTER_CENTER),
+        };
+        p.text(pos, align, title_text, font, title_color);
+    }
+    let inner = Rect::from_min_max(
+        Pos2::new(card.left() + 10.0, hdr.bottom() + 8.0),
+        Pos2::new(card.right() - 10.0, card.bottom() - 8.0),
+    );
+    if c.view_mode == "Details" || c.view_mode == "DetailsDate" {
+        let row_h = 16.0;
+        for r in 0..3 {
+            let top = inner.top() + r as f32 * (row_h + 4.0);
+            if top + row_h > inner.bottom() {
+                break;
+            }
+            let dot = Rect::from_min_size(Pos2::new(inner.left(), top + 2.0), Vec2::splat(11.0));
+            p.rect_filled(
+                dot,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(
+                    labels_color.r(),
+                    labels_color.g(),
+                    labels_color.b(),
+                    (labels_color.a() as f32 * 0.5) as u8,
+                ),
+            );
+            let line = Rect::from_min_size(
+                Pos2::new(dot.right() + 6.0, top + 4.0),
+                Vec2::new((inner.width() * 0.55).max(20.0), 6.0),
+            );
+            p.rect_filled(
+                line,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(
+                    labels_color.r(),
+                    labels_color.g(),
+                    labels_color.b(),
+                    (labels_color.a() as f32 * 0.35) as u8,
+                ),
+            );
+        }
+    } else {
+        let icon_s = c.shortcut_icon_size.clamp(18.0, 48.0) * 0.55;
+        let cell = icon_s + 16.0;
+        let cols = ((inner.width() / cell).floor() as usize).clamp(1, 4);
+        let rows = ((inner.height() / (cell + 4.0)).floor() as usize).clamp(1, 2);
+        for r in 0..rows {
+            for col in 0..cols {
+                if r * cols + col >= 8 {
+                    break;
+                }
+                let x = inner.left() + col as f32 * cell;
+                let y = inner.top() + r as f32 * (cell + 4.0);
+                let ib = Rect::from_min_size(Pos2::new(x, y), Vec2::new(icon_s, icon_s));
+                let ib_rr = CornerRadius::same((icon_s * 0.2).clamp(2.0, 8.0) as u8);
+                p.rect_filled(
+                    ib,
+                    ib_rr,
+                    Color32::from_rgba_unmultiplied(
+                        labels_color.r(),
+                        labels_color.g(),
+                        labels_color.b(),
+                        (labels_color.a() as f32 * 0.18) as u8,
+                    ),
+                );
+                let label = Rect::from_min_size(
+                    Pos2::new(x, ib.bottom() + 3.0),
+                    Vec2::new(icon_s, 4.0),
+                );
+                p.rect_filled(
+                    label,
+                    CornerRadius::same(2),
+                    Color32::from_rgba_unmultiplied(
+                        labels_color.r(),
+                        labels_color.g(),
+                        labels_color.b(),
+                        (labels_color.a() as f32 * 0.45) as u8,
+                    ),
+                );
+            }
+        }
+    }
+    if c.show_border {
+        let bcol = theme::parse_color(&c.border_color, 1.0);
+        p.rect_stroke(card, rr, Stroke::new(1.0, bcol), egui::StrokeKind::Inside);
+    }
+    p.text(
+        Pos2::new(frame.left() + 10.0, frame.bottom() - 11.0),
+        Align2::LEFT_CENTER,
+        container_type_label(c),
+        egui::FontId::proportional(10.0),
+        MUTED,
+    );
 }
 
 fn arctic_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, label: &str) -> bool {
@@ -1627,7 +1941,13 @@ impl PalisadesApp {
             if let Some(id) = clicked {
                 self.new_menu = None;
                 let n = self.config.containers.len() as f32;
-                let mut base = self.config.defaults.clone();
+                let kind = match id.as_str() {
+                    "svg" => "svg",
+                    "android" => "android",
+                    "portal" => "portal",
+                    _ => "container",
+                };
+                let mut base = self.config.default_for_type(kind);
                 base.id = crate::core::container::new_id();
                 base.x = 60.0 + (n * 36.0) % 600.0;
                 base.y = 60.0 + (n * 44.0) % 500.0;
@@ -1636,6 +1956,8 @@ impl PalisadesApp {
                 }
                 match id.as_str() {
                     "std" => {
+                        base.is_android_folder = false;
+                        base.is_svg_button_container = false;
                         self.config.containers.push(base);
                         self.selected_container = Some(self.config.containers.len() - 1);
                         self.selected_gadget = None;
@@ -1643,24 +1965,26 @@ impl PalisadesApp {
                     }
                     "svg" => {
                         base.is_svg_button_container = true;
-                        base.name = "SVG Buttons".to_string();
+                        base.is_android_folder = false;
                         self.config.containers.push(base);
                         self.mark_dirty();
                     }
                     "android" => {
                         base.is_android_folder = true;
-                        base.name = "Android Folder".to_string();
+                        base.is_svg_button_container = false;
                         base.width = 96.0;
                         base.height = 96.0;
-                        base.corner_radius = 24.0;
                         self.config.containers.push(base);
                         self.selected_container = Some(self.config.containers.len() - 1);
                         self.selected_gadget = None;
                         self.mark_dirty();
                     }
                     "portal" => {
-                        base.folder_portal_path = "C:\\".to_string();
-                        base.name = "Folder Portal".to_string();
+                        if base.folder_portal_path.is_empty() {
+                            base.folder_portal_path = "C:\\".to_string();
+                        }
+                        base.is_android_folder = false;
+                        base.is_svg_button_container = false;
                         self.config.containers.push(base);
                         self.mark_dirty();
                     }
@@ -2408,17 +2732,22 @@ impl PalisadesApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Reset to Defaults").clicked() {
+                        let kind = self.config.containers[i].default_type_key();
                         let id = self.config.containers[i].id.clone();
-                        let mut d = self.config.defaults.clone();
+                        let mut d = self.config.default_for_type(kind);
                         d.id = id;
                         d.x = self.config.containers[i].x;
                         d.y = self.config.containers[i].y;
                         d.shortcuts = self.config.containers[i].shortcuts.clone();
+                        if kind == "portal" {
+                            d.folder_portal_path = self.config.containers[i].folder_portal_path.clone();
+                        }
                         self.config.containers[i] = d;
                         changed = true;
                     }
                     if ui.button("Save Defaults").clicked() {
-                        self.config.defaults = self.config.containers[i].clone();
+                        let c = self.config.containers[i].clone();
+                        self.config.set_default_for_container(&c);
                         changed = true;
                     }
                     if ui.button("Duplicate").clicked() {
@@ -3195,19 +3524,132 @@ impl PalisadesApp {
         ui.label(egui::RichText::new("Defaults").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
         let mut changed = false;
+        const DEFAULT_TYPES: [(&str, &str); 4] = [
+            ("container", "Standard Container"),
+            ("android", "Android Folder"),
+            ("svg", "SVG Button Container"),
+            ("portal", "Folder Portal"),
+        ];
+        let cur_type = if DEFAULT_TYPES.iter().any(|(k, _)| *k == self.dash_default_type) {
+            self.dash_default_type.clone()
+        } else {
+            "container".to_string()
+        };
+        self.dash_default_type = cur_type.clone();
+        let type_label = DEFAULT_TYPES
+            .iter()
+            .find(|(k, _)| *k == cur_type)
+            .map(|(_, l)| *l)
+            .unwrap_or("Standard Container");
+
         arctic_card_if(ui, "Default Options", |ui| {
-            ui.label("These settings apply to new containers.");
+            ui.label("These settings apply to new containers of the selected type.");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Default type");
+                egui::ComboBox::from_id_salt("def_target_type")
+                    .width(190.0)
+                    .selected_text(type_label)
+                    .show_ui(ui, |ui| {
+                        for (k, l) in DEFAULT_TYPES {
+                            if ui
+                                .selectable_label(self.dash_default_type == k, l)
+                                .clicked()
+                            {
+                                self.dash_default_type = k.to_string();
+                            }
+                        }
+                    });
+            });
+            ui.label(
+                egui::RichText::new(match cur_type.as_str() {
+                    "android" => "Tile, panel and shortcut settings for new Android Folders.",
+                    "svg" => "Style and behavior for new SVG Button Containers.",
+                    "portal" => "Style and behavior for new Folder Portals.",
+                    _ => "Style and behavior for new standard containers.",
+                })
+                .size(10.0)
+                .color(SMALL),
+            );
+            ui.label(
+                egui::RichText::new("Widgets and gadgets keep their own settings (Plugins and Dynamic Island pages).")
+                    .size(10.0)
+                    .color(SMALL),
+            );
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Use existing container");
+                let sel = self
+                    .default_source_container
+                    .filter(|i| *i < self.config.containers.len());
+                let sel_name = sel.map(|i| {
+                    let c = &self.config.containers[i];
+                    format!("{} ({})", c.name, container_type_label(c))
+                });
+                egui::ComboBox::from_id_salt("def_existing_container")
+                    .width((ui.available_width() - 130.0).clamp(120.0, 220.0))
+                    .selected_text(sel_name.unwrap_or_else(|| "Choose container...".to_string()))
+                    .show_ui(ui, |ui| {
+                        for i in 0..self.config.containers.len() {
+                            let label = {
+                                let c = &self.config.containers[i];
+                                format!("{} ({})", c.name, container_type_label(c))
+                            };
+                            if ui
+                                .selectable_label(self.default_source_container == Some(i), label)
+                                .clicked()
+                            {
+                                self.default_source_container = Some(i);
+                            }
+                        }
+                    });
+                let has_src = self
+                    .default_source_container
+                    .map(|i| i < self.config.containers.len())
+                    .unwrap_or(false);
+                if ui
+                    .add_enabled(has_src, egui::Button::new("Use as default"))
+                    .on_hover_text("Copy this container's appearance and behavior into the selected default type (keeps the default name and ignores shortcuts/position)")
+                    .clicked()
+                {
+                    if let Some(src_i) = self
+                        .default_source_container
+                        .filter(|i| *i < self.config.containers.len())
+                    {
+                        let src = self.config.containers[src_i].clone();
+                        let kind = self.dash_default_type.clone();
+                        let target = self.config.default_for_type_mut(&kind);
+                        target.copy_settings_from(&src);
+                        changed = true;
+                    }
+                }
+            });
+            if self.config.containers.is_empty() {
+                ui.label(
+                    egui::RichText::new("No existing containers to copy from yet.")
+                        .size(10.0)
+                        .color(SMALL),
+                );
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Default name");
-                let mut nm = self.config.defaults.name.clone();
+                let mut nm = self.config.default_for_type(&cur_type).name;
                 if arctic_text_edit(ui, &mut nm, (ui.available_width() - 8.0).clamp(120.0, 240.0), "") {
-                    self.config.defaults.name = nm;
+                    self.config.default_for_type_mut(&cur_type).name = nm;
                     changed = true;
                 }
             });
         });
+        let preview_c = self.config.default_for_type(&cur_type);
+        arctic_card_if(ui, "Preview", |ui| {
+            ui.label(
+                egui::RichText::new(format!("Preview: {} defaults", type_label))
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            paint_default_preview(ui, &preview_c);
+        });
         arctic_card_if(ui, "Colors", |ui| {
-            let d = &mut self.config.defaults;
+            let d = self.config.default_for_type_mut(&cur_type);
             changed |= arctic_slider(ui, &mut d.idle_opacity, 0.0, 100.0, "Opacity (inactive)");
             changed |= arctic_slider(ui, &mut d.active_opacity, 0.0, 100.0, "Opacity (active)");
             changed |= arctic_slider(ui, &mut d.opacity, 0.0, 100.0, "Opacity");
@@ -3217,7 +3659,7 @@ impl PalisadesApp {
                 egui::ComboBox::from_id_salt("def_view_mode")
                     .selected_text(if d.view_mode.is_empty() { "Icons".to_string() } else { d.view_mode.clone() })
                     .show_ui(ui, |ui| {
-                        for v in ["Icons", "Details"] {
+                        for v in ["Icons", "Details", "DetailsDate"] {
                             changed |= ui.selectable_value(&mut d.view_mode, v.to_string(), v).changed();
                         }
                     });
@@ -3227,7 +3669,7 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut d.corner_radius, 0.0, 30.0, "Corner radius");
         });
         arctic_card_if(ui, "Header", |ui| {
-            let d = &mut self.config.defaults;
+            let d = self.config.default_for_type_mut(&cur_type);
             changed |= arctic_switch(ui, &mut d.show_title, "Show title");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Font");
@@ -3254,33 +3696,36 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.title_hover_effect, "Highlight on hover");
         });
         arctic_card_if(ui, "Behavior", |ui| {
-            let d = &mut self.config.defaults;
-            changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (when mouse leaves)");
-            changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
-            changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
-            changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
-            let mut single = !d.open_on_double_click;
-            if arctic_switch(ui, &mut single, "Open with single click") {
-                d.open_on_double_click = !single;
-                changed = true;
+            {
+                let d = self.config.default_for_type_mut(&cur_type);
+                changed |= arctic_switch(ui, &mut d.auto_hide, "Auto-close when idle (when mouse leaves)");
+                changed |= arctic_slider(ui, &mut d.auto_hide_delay_ms, 0.0, 10000.0, "Idle close delay (ms, 0 = instant)");
+                changed |= arctic_slider(ui, &mut d.collapsed_height, 20.0, 200.0, "Collapsed height (px)");
+                changed |= arctic_switch(ui, &mut d.is_locked, "Lock");
+                let mut single = !d.open_on_double_click;
+                if arctic_switch(ui, &mut single, "Open with single click") {
+                    d.open_on_double_click = !single;
+                    changed = true;
+                }
+                changed |= shortcut_lines_combo(ui, "default_shortcut_lines", d);
+                changed |= arctic_switch(ui, &mut d.rounded_corners, "Rounded Corners");
+                changed |= arctic_switch(ui, &mut d.show_border, "Show Border");
+                if d.border_color.is_empty() {
+                    d.border_color = "#25FFFFFF".to_string();
+                }
+                changed |= hex_field(ui, "Border Color", &mut d.border_color);
+                changed |= arctic_switch(ui, &mut d.show_counter, "Show Item Counter");
+                changed |= arctic_switch(ui, &mut d.show_shortcut_arrow, "Show shortcut arrow");
+                changed |= arctic_switch(ui, &mut d.show_resize_handle, "Show resize handle");
+                changed |= arctic_switch(ui, &mut d.only_shell_context_menu, "Only native shell menu on right-click");
+                changed |= arctic_switch(ui, &mut d.use_shell_context_menu, "Use shell context menu");
             }
-            changed |= shortcut_lines_combo(ui, "default_shortcut_lines", d);
-            changed |= arctic_switch(ui, &mut d.rounded_corners, "Rounded Corners");
-            changed |= arctic_switch(ui, &mut d.show_border, "Show Border");
-            if d.border_color.is_empty() {
-                d.border_color = "#25FFFFFF".to_string();
-            }
-            changed |= hex_field(ui, "Border Color", &mut d.border_color);
-            changed |= arctic_switch(ui, &mut d.show_counter, "Show Item Counter");
-            changed |= arctic_switch(ui, &mut d.show_shortcut_arrow, "Show shortcut arrow");
-            changed |= arctic_switch(ui, &mut d.show_resize_handle, "Show resize handle");
-            changed |= arctic_switch(ui, &mut d.show_recycle_bin, "Show Recycle Bin");
-            changed |= arctic_switch(ui, &mut d.only_shell_context_menu, "Only native shell menu on right-click");
-            changed |= arctic_switch(ui, &mut d.use_shell_context_menu, "Use shell context menu");
-            changed |= arctic_switch(ui, &mut d.is_auto_sort_enabled, "Auto-sort new desktop shortcuts");
+            // Global desktop options stay on the standard defaults entry.
+            changed |= arctic_switch(ui, &mut self.config.defaults.show_recycle_bin, "Show Recycle Bin");
+            changed |= arctic_switch(ui, &mut self.config.defaults.is_auto_sort_enabled, "Auto-sort new desktop shortcuts");
         });
         arctic_card_if(ui, "Default Colors", |ui| {
-            let d = &mut self.config.defaults;
+            let d = self.config.default_for_type_mut(&cur_type);
             field_label(ui, "Header Background");
             changed |= color_swatches(ui, &mut d.header_color);
             hex_field(ui, "Custom", &mut d.header_color);

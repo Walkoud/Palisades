@@ -388,6 +388,19 @@ impl Container {
     /// Copie les réglages d'apparence et de comportement de `src` sans
     /// prendre ses raccourcis, son identité, sa géométrie, son portail dossier
     /// ni ses champs privés (équivalent .NET CopyContainerModelProperties).
+    /// Cle de defaut par type : `android`, `svg`, `portal` ou `container`.
+    pub fn default_type_key(&self) -> &'static str {
+        if self.is_android_folder {
+            "android"
+        } else if self.is_svg_button_container {
+            "svg"
+        } else if !self.folder_portal_path.is_empty() {
+            "portal"
+        } else {
+            "container"
+        }
+    }
+    /// Copy appearance and behavior settings from src without shortcuts/identity/geometry.
     pub fn copy_settings_from(&mut self, src: &Container) {
         let keep_id = self.id.clone();
         let keep_name = self.name.clone();

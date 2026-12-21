@@ -386,3 +386,11 @@ Décision : Discord RPC retire/ignore le champ `name` (vérifié par sonde IPC :
 Raison : demande utilisateur : « ça met tjr "Écoute Palisades" faut pas qu'on voit Palisades mais le nom de la musique + artiste ».
 
 Conséquence : aucune dépendance nouvelle ; 117 tests verts (payload actif sans Palisades, `details` Titre • Artiste, `status_display_type = 2`, pause, privé, idle), version 0.3.7.
+
+## ADR-055 - Defaults par type de conteneur, aperçu et reprise d'un conteneur existant (2026-12-21, accepté, non buildé/testé)
+
+Décision : `AppConfig` ajoute `type_defaults: HashMap<String, Container>` (`#[serde(default)]`, rétrocompatible) pour les types `android`, `svg` et `portal` ; le type standard reste dans `defaults`. `AppConfig::default_for_type(kind)` dérive un défaut du standard si le type n'a pas encore de défaut enregistré (nom et géométrie 96×96 / rayon 24 pour Android, nom « SVG Buttons » / « Folder Portal »), et `default_for_type_mut` matérialise l'entrée à la première édition. `Container::default_type_key()` identifie le type d'un conteneur (Android prioritaire, puis SVG, puis Folder Portal si un chemin est défini). La création (menu New +, clic droit / rectangle sur le bureau, création depuis une sélection d'icônes), Reset to Defaults, Save Defaults et Set as default (menu contextuel, menu hamburger, dashboard) passent par ces défauts par type ; les options globales du bureau (Show Recycle Bin, Auto-sort new desktop shortcuts) restent stockées dans `defaults`. La page Defaults ajoute un sélecteur « Default type » (Standard Container, Android Folder, SVG Button Container, Folder Portal), un choix « Use existing container » + bouton « Use as default » (copie apparence/comportement via `Container::copy_settings_from` sans raccourcis, nom ni position) et une carte « Preview » peinte par `paint_default_preview` (rendu schématique du conteneur ou de la tuile Android avec couleurs, coins, en-tête, icônes et mode de vue). La vue par défaut propose aussi Details + Date.
+
+Raison : demande utilisateur : choisir dans Defaults le type de conteneur concerné (Android, conteneur, SVG…), voir un aperçu, et pouvoir prendre un conteneur existant comme défaut.
+
+Conséquence : aucune dépendance nouvelle ; build et cargo test non lancés à la demande explicite de l'utilisateur (version portée à 0.3.8).

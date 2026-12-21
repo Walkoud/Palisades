@@ -334,6 +334,8 @@ struct PalisadesApp {
     dash_page_search: String,
     /// Mode strict de la recherche de page : toutes les mots doivent correspondre.
     dash_page_strict: bool,
+    /// Type de conteneur cible de la page Defaults (`container`, `android`, `svg`, `portal`).
+    dash_default_type: String,
     /// Requête/page associée à `dash_match_index` (reset quand elle change).
     dash_match_key: String,
     /// Index du résultat courant (affiché « 1/5 », « 2/5 »...).
@@ -450,6 +452,8 @@ struct PalisadesApp {
     overlay_ctx: Option<egui::Context>,
     /// Container source sélectionné pour « copier les réglages ».
     copy_source_container: Option<usize>,
+    /// Container existant choisi comme base des defaults dans la page Defaults.
+    default_source_container: Option<usize>,
     /// Textures du dashboard (logo Palisades + icônes de navigation + aperçus).
     dash_logo: HashMap<String, egui::TextureHandle>,
     /// Capture une image du bureau à chaque snapshot (désactivé en tests).
@@ -2659,7 +2663,8 @@ impl PalisadesApp {
                         self.android_rename = Some(c.name.clone());
                     }
                     "setdefault" => {
-                        self.config.defaults = self.config.containers[idx].clone();
+                        let c = self.config.containers[idx].clone();
+                        self.config.set_default_for_container(&c);
                         self.mark_dirty();
                     }
                     "delete" => {
@@ -3060,6 +3065,7 @@ impl PalisadesApp {
             dash_search: String::new(),
             dash_page_search: String::new(),
             dash_page_strict: false,
+            dash_default_type: "container".to_string(),
             dash_match_key: String::new(),
             dash_match_index: 0,
             dash_highlight_label: None,
@@ -3129,6 +3135,7 @@ impl PalisadesApp {
             island_menu: None,
             overlay_ctx: None,
             copy_source_container: None,
+            default_source_container: None,
             dash_logo: HashMap::new(),
             screenshots_enabled: runtime,
             menu_outside_since: None,
@@ -3362,7 +3369,7 @@ impl PalisadesApp {
     }
     /// Crée un container autour d'une sélection d'icônes du bureau (menu multi-sélection).
     fn create_container_with_paths(&mut self, paths: &[String], origin: Pos2) {
-        let mut base = self.config.defaults.clone();
+        let mut base = self.config.default_for_type("container");
         base.id = crate::core::container::new_id();
         if base.name.is_empty() || base.name == "New Container" {
             base.name = "New Container".to_string();
@@ -4846,7 +4853,13 @@ impl PalisadesApp {
             self.mark_dirty();
             return;
         }
-        let mut base = self.config.defaults.clone();
+        let kind = match id {
+            "svg" => "svg",
+            "android" => "android",
+            "portal" => "portal",
+            _ => "container",
+        };
+        let mut base = self.config.default_for_type(kind);
         base.id = crate::core::container::new_id();
         if base.name.is_empty() || base.name == "New Container" {
             base.name = "New Container".to_string();
@@ -4868,7 +4881,7 @@ impl PalisadesApp {
         match id {
             "svg" => {
                 base.is_svg_button_container = true;
-                base.name = "SVG Buttons".to_string();
+                base.is_android_folder = false;
             }
             "android" => {
                 // .NET : la tuile Android fait toujours 96x96, centrée sur le
@@ -4876,22 +4889,27 @@ impl PalisadesApp {
                 const TILE: f32 = 96.0;
                 let (rw, rh) = rect.map(|r| (r.width(), r.height())).unwrap_or((0.0, 0.0));
                 base.is_android_folder = true;
-                base.name = "Android Folder".to_string();
+                base.is_svg_button_container = false;
                 base.width = TILE;
                 base.height = TILE;
                 base.x = (ox + ((rw - TILE) * 0.5).max(0.0)).clamp(0.0, (sw - TILE).max(0.0));
                 base.y = (oy + ((rh - TILE) * 0.5).max(0.0)).clamp(0.0, (sh - TILE).max(0.0));
-                base.corner_radius = 24.0;
             }
             "portal" => {
-                base.folder_portal_path = Self::desktop_dirs()
-                    .into_iter()
-                    .next()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "C:\\".to_string());
-                base.name = "Folder Portal".to_string();
+                if base.folder_portal_path.is_empty() {
+                    base.folder_portal_path = Self::desktop_dirs()
+                        .into_iter()
+                        .next()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "C:\\".to_string());
+                }
+                base.is_android_folder = false;
+                base.is_svg_button_container = false;
             }
-            _ => {}
+            _ => {
+                base.is_android_folder = false;
+                base.is_svg_button_container = false;
+            }
         }
         self.config.containers.push(base);
         let idx = self.config.containers.len() - 1;
@@ -8038,7 +8056,8 @@ impl PalisadesApp {
                 self.dashboard_focus = 3;
                         }
                         HamburgerAction::SetAsDefault => {
-                            self.config.defaults = self.config.containers[idx].clone();
+                            let c = self.config.containers[idx].clone();
+                            self.config.set_default_for_container(&c);
                         }
                         HamburgerAction::Delete => {
                             let removed_id = self.config.containers[idx].id.clone();
