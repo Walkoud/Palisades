@@ -53,6 +53,10 @@ pub struct Settings {
     pub private_box_auto_lock_seconds: u32,
     #[serde(default = "dtrue2")]
     pub auto_snapshot_enabled: bool,
+    /// Migration unique : ajoute le bouton GitHub par défaut au Rich Presence
+    /// Discord des configs existantes qui n'avaient aucun bouton.
+    #[serde(default)]
+    pub discord_default_button_seeded: bool,
     #[serde(default = "d10")]
     pub max_snapshots: usize,
     #[serde(default = "d08")]
@@ -266,6 +270,7 @@ impl Default for Settings {
             containers_single_click: false,
             private_box_auto_lock_seconds: 300,
             auto_snapshot_enabled: true,
+            discord_default_button_seeded: false,
             max_snapshots: 10,
             radio_volume: 0.8,
             island_placement: d_topcenter(),
@@ -361,9 +366,9 @@ impl Default for DiscordSettings {
             private_mode: false,
             show_when_idle: false,
             show_when_paused: true,
-            buttons_enabled: false,
-            button1_label: String::new(),
-            button1_url: String::new(),
+            buttons_enabled: true,
+            button1_label: "GitHub".to_string(),
+            button1_url: "https://github.com/Walkoud/Palisades".to_string(),
             button2_label: String::new(),
             button2_url: String::new(),
             show_elapsed: true,
@@ -789,5 +794,13 @@ mod tests {
             Some("C:\\tmp\\snap-test-1.png")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discord_default_has_github_button() {
+        let d = DiscordSettings::default();
+        assert!(d.buttons_enabled);
+        assert_eq!(d.button1_label, "GitHub");
+        assert_eq!(d.button1_url, "https://github.com/Walkoud/Palisades");
     }
 }

@@ -402,3 +402,11 @@ Décision : (1) `ThemeStyle` (dashboard) unifie les thèmes prédéfinis (`theme
 Raison : demandes utilisateur : aperçu Themes Manager identique à celui de Defaults, pouvoir choisir un thème dans Defaults et appliquer un thème en cochant des conteneurs (tout cocher / tout décocher).
 
 Conséquence : aucune dépendance nouvelle ; `theme_apply_idx` supprimé, `theme_checked` ajouté ; version 0.3.9.
+
+## ADR-057 - Search all avec surbrillance, dégradés des thèmes XAML et bouton GitHub Discord (2026-12-21, accepté)
+
+Décision : (1) `nav_label` mémorise le libellé du résultat « Search all » cliqué dans la sidebar ; la navigation réutilise le mécanisme de la recherche de page (`dash_scroll_label` + `dash_highlight_label` + `dash_ensure_section`) pour scroller et surligner le réglage exact. (2) `theme::XamlTheme` et `ThemeStyle` portent le dégradé (`ContainerGradientEndBrush`, `ContainerGradientAngle`, `ContainerHeaderGradientEnabled`, `ContainerBodyGradientEnabled`) ; `create_xaml_theme_with_gradient` l'écrit, l'aperçu et `apply_to` l'appliquent (un thème sans dégradé désactive le dégradé du conteneur pour que l'appliqué corresponde à l'aperçu). (3) `DiscordSettings::default` active le bouton 1 « GitHub » vers https://github.com/Walkoud/Palisades ; la migration unique `discord_default_button_seeded` l'ajoute aux configs existantes sans aucun bouton.
+
+Raison : demandes utilisateur : surbrillance du réglage après clic dans « Search all », aperçu Themes Manager noir alors que le conteneur est bleu (dégradé non capturé dans le XAML), bouton GitHub par défaut dans Discord Rich Presence.
+
+Conséquence : aucune dépendance nouvelle ; 120 tests verts ; version 0.3.10.

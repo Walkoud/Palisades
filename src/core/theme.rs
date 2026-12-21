@@ -98,6 +98,11 @@ pub struct XamlTheme {
     pub labels: String,
     pub border: String,
     pub corner: f32,
+    /// Couleur de fin du dégradé (None = pas de dégradé).
+    pub gradient_end: Option<String>,
+    pub gradient_angle: f32,
+    pub header_gradient: bool,
+    pub body_gradient: bool,
 }
 
 fn xaml_value_after<'a>(line: &'a str, needle: &str) -> Option<&'a str> {
@@ -118,7 +123,20 @@ fn parse_xaml_theme(text: &str, stem: &str) -> Option<XamlTheme> {
         labels: String::new(),
         border: "#25FFFFFF".to_string(),
         corner: 12.0,
+        gradient_end: None,
+        gradient_angle: 0.0,
+        header_gradient: false,
+        body_gradient: false,
     };
+    fn xaml_inner_text(line: &str) -> Option<&str> {
+        let a = line.find('>')?;
+        let b = line.rfind('<')?;
+        if b > a + 1 {
+            Some(line[a + 1..b].trim())
+        } else {
+            None
+        }
+    }
     let mut found = false;
     for line in text.lines() {
         if line.contains("x:Key=\"ThemeName\"") {
@@ -161,6 +179,22 @@ fn parse_xaml_theme(text: &str, stem: &str) -> Option<XamlTheme> {
                     }
                 }
             }
+        } else if line.contains("x:Key=\"ContainerGradientEndBrush\"") {
+            if let Some(c) = xaml_value_after(line, "Color=") {
+                t.gradient_end = Some(c.to_string());
+            }
+        } else if line.contains("x:Key=\"ContainerGradientAngle\"") {
+            if let Some(v) = xaml_inner_text(line).and_then(|s| s.parse::<f32>().ok()) {
+                t.gradient_angle = v;
+            }
+        } else if line.contains("x:Key=\"ContainerHeaderGradientEnabled\"") {
+            if let Some(v) = xaml_inner_text(line) {
+                t.header_gradient = v.eq_ignore_ascii_case("true") || v == "1";
+            }
+        } else if line.contains("x:Key=\"ContainerBodyGradientEnabled\"") {
+            if let Some(v) = xaml_inner_text(line) {
+                t.body_gradient = v.eq_ignore_ascii_case("true") || v == "1";
+            }
         }
     }
     if !found {
@@ -190,14 +224,23 @@ pub fn themes_dir() -> std::path::PathBuf {
     dir
 }
 
-/// Crée un fichier `.xaml` de thème à partir des couleurs d'un container.
-pub fn create_xaml_theme(
+/// Crée un fichier `.xaml` de thème à partir des couleurs d'un container
+/// (dégradé inclus pour que le thème rende comme le conteneur source).
+pub fn create_xaml_theme(name: &str, header: &str, body: &str, title: &str, labels: &str, corner: f32) -> Result<std::path::PathBuf, String> {
+    create_xaml_theme_with_gradient(name, header, body, title, labels, corner, None, 0.0, false, false)
+}
+
+pub fn create_xaml_theme_with_gradient(
     name: &str,
     header: &str,
     body: &str,
     title: &str,
     labels: &str,
     corner: f32,
+    gradient_end: Option<&str>,
+    gradient_angle: f32,
+    header_gradient: bool,
+    body_gradient: bool,
 ) -> Result<std::path::PathBuf, String> {
     let clean: String = name
         .trim()
@@ -214,14 +257,27 @@ pub fn create_xaml_theme(
             .unwrap_or(0);
         path = dir.join(format!("{}_{}.xaml", clean, stamp));
     }
+    let mut extra = String::new();
+    if let Some(end) = gradient_end.filter(|s| !s.trim().is_empty()) {
+        extra.push_str(&format!(
+            "  <SolidColorBrush x:Key=\"ContainerGradientEndBrush\" Color=\"{}\"/>\n  <sys:Double x:Key=\"ContainerGradientAngle\">{}</sys:Double>\n",
+            end.trim(),
+            gradient_angle
+        ));
+    }
+    extra.push_str(&format!(
+        "  <sys:Boolean x:Key=\"ContainerHeaderGradientEnabled\">{}</sys:Boolean>\n  <sys:Boolean x:Key=\"ContainerBodyGradientEnabled\">{}</sys:Boolean>\n",
+        header_gradient, body_gradient
+    ));
     let xml = format!(
-        "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:sys=\"clr-namespace:System;assembly=mscorlib\">\n  <sys:String x:Key=\"ThemeName\">{}</sys:String>\n  <SolidColorBrush x:Key=\"ContainerHeaderBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBackgroundBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerTitleForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerLabelsForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBorderBrush\" Color=\"#25FFFFFF\"/>\n  <sys:Double x:Key=\"ContainerCornerRadius\">{}</sys:Double>\n</ResourceDictionary>\n",
+        "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:sys=\"clr-namespace:System;assembly=mscorlib\">\n  <sys:String x:Key=\"ThemeName\">{}</sys:String>\n  <SolidColorBrush x:Key=\"ContainerHeaderBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBackgroundBrush\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerTitleForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerLabelsForeground\" Color=\"{}\"/>\n  <SolidColorBrush x:Key=\"ContainerBorderBrush\" Color=\"#25FFFFFF\"/>\n  <sys:Double x:Key=\"ContainerCornerRadius\">{}</sys:Double>\n{}</ResourceDictionary>\n",
         name.trim(),
         header,
         body,
         title,
         labels,
-        corner
+        corner,
+        extra
     );
     std::fs::write(&path, xml).map_err(|e| e.to_string())?;
     Ok(path)
@@ -289,4 +345,43 @@ pub fn custom_themes() -> Vec<XamlTheme> {
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_gradient_fields_from_xaml_theme() {
+        let xml = r##"<ResourceDictionary>
+  <sys:String x:Key="ThemeName">Normal Blue</sys:String>
+  <SolidColorBrush x:Key="ContainerHeaderBrush" Color="#FF000000"/>
+  <SolidColorBrush x:Key="ContainerBackgroundBrush" Color="#FF000000"/>
+  <SolidColorBrush x:Key="ContainerTitleForeground" Color="#FFFFFFFF"/>
+  <SolidColorBrush x:Key="ContainerLabelsForeground" Color="#FFFFFFFF"/>
+  <SolidColorBrush x:Key="ContainerGradientEndBrush" Color="#FF1A1A2E"/>
+  <sys:Double x:Key="ContainerGradientAngle">248</sys:Double>
+  <sys:Boolean x:Key="ContainerHeaderGradientEnabled">true</sys:Boolean>
+  <sys:Boolean x:Key="ContainerBodyGradientEnabled">True</sys:Boolean>
+  <sys:Double x:Key="ContainerCornerRadius">12</sys:Double>
+</ResourceDictionary>"##;
+        let t = parse_xaml_theme(xml, "normal_bleu").expect("theme");
+        assert_eq!(t.name, "Normal Blue");
+        assert_eq!(t.gradient_end.as_deref(), Some("#FF1A1A2E"));
+        assert!((t.gradient_angle - 248.0).abs() < 0.001);
+        assert!(t.header_gradient);
+        assert!(t.body_gradient);
+    }
+
+    #[test]
+    fn old_xaml_without_gradient_defaults_to_no_gradient() {
+        let xml = r##"<ResourceDictionary>
+  <SolidColorBrush x:Key="ContainerHeaderBrush" Color="#FF000000"/>
+  <SolidColorBrush x:Key="ContainerBackgroundBrush" Color="#FF000000"/>
+</ResourceDictionary>"##;
+        let t = parse_xaml_theme(xml, "old").expect("theme");
+        assert!(t.gradient_end.is_none());
+        assert!(!t.header_gradient);
+        assert!(!t.body_gradient);
+    }
 }

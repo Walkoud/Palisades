@@ -748,6 +748,10 @@ struct ThemeStyle {
     labels: String,
     border: String,
     corner: Option<f32>,
+    gradient_end: Option<String>,
+    gradient_angle: f32,
+    header_gradient: bool,
+    body_gradient: bool,
 }
 
 impl ThemeStyle {
@@ -760,6 +764,10 @@ impl ThemeStyle {
             labels: t.labels.to_string(),
             border: t.border.to_string(),
             corner: None,
+            gradient_end: None,
+            gradient_angle: 0.0,
+            header_gradient: false,
+            body_gradient: false,
         }
     }
 
@@ -772,6 +780,10 @@ impl ThemeStyle {
             labels: t.labels.clone(),
             border: t.border.clone(),
             corner: Some(t.corner),
+            gradient_end: t.gradient_end.clone(),
+            gradient_angle: t.gradient_angle,
+            header_gradient: t.header_gradient,
+            body_gradient: t.body_gradient,
         }
     }
 
@@ -783,6 +795,10 @@ impl ThemeStyle {
         c.title_color = self.title.clone();
         c.labels_color = self.labels.clone();
         c.border_color = self.border.clone();
+        c.gradient_end_color = self.gradient_end.clone();
+        c.gradient_angle = self.gradient_angle;
+        c.header_gradient_enabled = self.header_gradient;
+        c.body_gradient_enabled = self.body_gradient;
         c.show_border = true;
         c.container_theme_name = self.name.clone();
         if let Some(cr) = self.corner {
@@ -797,6 +813,10 @@ impl ThemeStyle {
         c.title_color = self.title.clone();
         c.labels_color = self.labels.clone();
         c.border_color = self.border.clone();
+        c.gradient_end_color = self.gradient_end.clone();
+        c.gradient_angle = self.gradient_angle;
+        c.header_gradient_enabled = self.header_gradient;
+        c.body_gradient_enabled = self.body_gradient;
         if let Some(cr) = self.corner {
             c.corner_radius = cr;
         }
@@ -1601,6 +1621,7 @@ impl PalisadesApp {
         let logo_tex = self.dash_logo_tex(ui.ctx());
         let mut nav_pick: Option<DashPage> = None;
         let mut nav_section: Option<&'static str> = None;
+        let mut nav_label: Option<&'static str> = None;
         let mut do_reboot = false;
         egui::Panel::left("dash_nav")
             .exact_size(220.0)
@@ -1663,6 +1684,7 @@ impl PalisadesApp {
                                 if search_result_row(ui, dash_page_title(*page), label) {
                                     nav_pick = Some(*page);
                                     nav_section = Some(section);
+                                    nav_label = Some(label);
                                 }
                             }
                             if results.is_empty() {
@@ -1715,9 +1737,19 @@ impl PalisadesApp {
             self.dash_highlight_label = None;
             self.dash_scroll_label = None;
             if let Some(sec) = nav_section {
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
-                });
+                if let Some(lbl) = nav_label {
+                    // Résultat "Search all" : même ciblage que la recherche de
+                    // page (scroll + surbrillance animée du réglage exact).
+                    self.dash_ensure_section(sec);
+                    let key = (sec.to_lowercase(), lbl.to_lowercase());
+                    self.dash_scroll_label = Some(key.clone());
+                    self.dash_highlight_label = Some((key.0, key.1, Instant::now()));
+                    ui.ctx().request_repaint();
+                } else {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
+                    });
+                }
             }
         }
         if do_reboot {
@@ -4684,7 +4716,18 @@ impl PalisadesApp {
                 } else {
                     self.new_theme_name.trim().to_string()
                 };
-                match theme::create_xaml_theme(&name, &c.header_color, &c.body_color, &c.title_color, &c.labels_color, c.corner_radius) {
+                match theme::create_xaml_theme_with_gradient(
+                    &name,
+                    &c.header_color,
+                    &c.body_color,
+                    &c.title_color,
+                    &c.labels_color,
+                    c.corner_radius,
+                    c.gradient_end_color.as_deref(),
+                    c.gradient_angle,
+                    c.header_gradient_enabled,
+                    c.body_gradient_enabled,
+                ) {
                     Ok(path) => {
                         self.theme_status = format!("Theme '{}' saved to {}", name, path.display());
                         self.new_theme_name.clear();

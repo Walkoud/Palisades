@@ -1,5 +1,11 @@
 # Changelog
 
+### Search all avec surbrillance, dégradés des thèmes XAML et bouton GitHub Discord (2026-12-21, 0.3.10)
+- **Search all (sidebar)** : cliquer sur un résultat navigue vers la page et met le réglage exact en surbrillance avec scroll animé, comme la recherche de la page courante.
+- **Themes Manager** : l'aperçu et l'application des thèmes XAML prennent en compte le dégradé (couleur de fin, angle, activation en-tête/corps). « Create theme from container » enregistre désormais le dégradé dans le fichier XAML ; un ancien thème sans dégradé s'affiche et s'applique sans dégradé.
+- **Discord Rich Presence** : bouton « GitHub » vers https://github.com/Walkoud/Palisades activé par défaut ; les configs existantes sans bouton reçoivent ce bouton une seule fois.
+- Version 0.3.10 ; 120 tests verts, release buildée et relancée.
+
 ### Themes Manager : aperçu Defaults, thème dans Defaults et application par conteneurs cochés (2026-12-21, 0.3.9)
 - **Themes Manager** : l'aperçu utilise le même rendu que la page Defaults (carte conteneur avec en-tête, couleurs, coins, icônes) ; un thème XAML personnalisé n'est plus appliqué automatiquement à tous les conteneurs au clic.
 - **Application sélective** : liste de conteneurs à cocher avec boutons « Check all » / « Uncheck all » et bouton « Apply to Checked Containers (N) » pour appliquer le thème sélectionné aux seuls conteneurs cochés.

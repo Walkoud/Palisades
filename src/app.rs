@@ -2890,6 +2890,21 @@ impl PalisadesApp {
                 autostart_synced = true;
             }
         }
+        let mut discord_button_seeded = false;
+        if !config.settings.discord_default_button_seeded {
+            let d = &mut config.discord;
+            if d.button1_label.trim().is_empty()
+                && d.button1_url.trim().is_empty()
+                && d.button2_label.trim().is_empty()
+                && d.button2_url.trim().is_empty()
+            {
+                d.button1_label = "GitHub".to_string();
+                d.button1_url = "https://github.com/Walkoud/Palisades".to_string();
+                d.buttons_enabled = true;
+            }
+            config.settings.discord_default_button_seeded = true;
+            discord_button_seeded = true;
+        }
         let mut football_leagues_cleaned = false;
         if !config.settings.football_type_leagues_cleaned
             && migrate_football_leagues(&mut config)
@@ -2897,7 +2912,7 @@ impl PalisadesApp {
         {
             football_leagues_cleaned = true;
         }
-        if android_fixed || autostart_synced || football_leagues_cleaned {
+        if android_fixed || autostart_synced || football_leagues_cleaned || discord_button_seeded {
             let _ = config.save(&path);
         }
         let mut football = football_g::FootballState::default();
