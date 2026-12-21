@@ -354,3 +354,11 @@ Décision : retirer complètement l'installation du hook `WH_KEYBOARD_LL` (`dwm:
 Raison : le hook avalait les événements D-down/D-up et Win-up selon un état interne qui pouvait rester bloqué, laissant les touches (W+D) enfoncées dans Windows et les jeux ; l'utilisateur a signalé que W+D restait enfoncé.
 
 Conséquence : plus aucun hook clavier global dans l'application ; 109 tests verts, version 0.3.3.
+
+## ADR-051 - Sous-menus imbriqués persistants et conteneurs auto-hide maintenus ouverts pendant un menu (2026-12-21, accepté)
+
+Décision : (1) Dans `menu::show`, l'état `open` (index du sous-menu ouvert) n'est plus remis à `None` quand le pointeur sort du panneau parent et du sous-menu précédent : il ne change que lorsqu'un autre item du menu est survolé (sous-menu → nouveau sous-menu, item simple → fermeture), et le menu global se ferme par le clic extérieur ou l'auto-fermeture de l'overlay. Le rectangle retourné reste l'union récursive du panneau et du sous-menu ouvert à chaque niveau. (2) `update_auto_hide` considère `menu_for == idx` / `ctx_menu_for == idx` comme activité/hover pour les conteneurs classiques et les dossiers Android : un conteneur avec auto-hide ne se replie plus et le panneau Android ne se ferme plus tant que son menu est ouvert. (3) Dans `draw_android_panel`, un clic dans `self.menu_rect` (sous-menus compris) n'est plus traité comme un clic hors panneau.
+
+Raison : l'utilisateur signalait que dans hamburger > Display > Filter et les sous-menus imbriqués, le menu se fermait dès que la souris s'éloignait du menu de base pour atteindre un sous-menu ; les conteneurs auto-hide (ex. All Apps, délai 100 ms) se repliaient aussi pendant la navigation dans le menu.
+
+Conséquence : aucune dépendance nouvelle ; 111 tests verts (sous-menus sur 3 niveaux + conteneur auto-hide qui reste ouvert après 450 ms de navigation dans le 3e niveau), version 0.3.4.

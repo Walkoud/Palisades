@@ -2596,7 +2596,8 @@ impl PalisadesApp {
             let ppos = ctx.input(|i| i.pointer.interact_pos());
             if let Some(pp) = ppos {
                 let inside = final_rect.contains(pp);
-                if !inside {
+                let in_menu = self.menu_rect.is_some_and(|r| r.contains(pp));
+                if !inside && !in_menu {
                     close_req = true;
                 }
             }
@@ -4841,6 +4842,8 @@ impl PalisadesApp {
                     c.auto_hide_delay_ms,
                 )
             };
+            let menu_open_this =
+                self.menu_for == Some(idx) || self.ctx_menu_for.map(|(i, _)| i) == Some(idx);
             if !visible || curtain {
                 self.auto_hide_leave.remove(&id);
                 self.container_suppressed.remove(&id);
@@ -4853,12 +4856,13 @@ impl PalisadesApp {
                 let open_this =
                     self.open_android.as_deref() == Some(id.as_str()) && !self.android_closing;
                 if open_this && auto {
-                    let active = ctx.input(|i| {
-                        i.pointer.delta() != Vec2::ZERO
-                            || i.pointer.any_pressed()
-                            || i.smooth_scroll_delta != Vec2::ZERO
-                            || !i.events.is_empty()
-                    });
+                    let active = menu_open_this
+                        || ctx.input(|i| {
+                            i.pointer.delta() != Vec2::ZERO
+                                || i.pointer.any_pressed()
+                                || i.smooth_scroll_delta != Vec2::ZERO
+                                || !i.events.is_empty()
+                        });
                     if active {
                         self.auto_hide_leave.insert(id.clone(), now);
                     }
@@ -4919,7 +4923,8 @@ impl PalisadesApp {
                 continue;
             }
             let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0, 1.0);
-            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect)
+            let hovered = menu_open_this
+                || overlay::point_in_rect(pointer.x, pointer.y, rect)
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
             let delay = Duration::from_secs_f32((delay_ms.max(0.0)) / 1000.0);
             if hovered {
@@ -12099,5 +12104,130 @@ mod tests {
             assert!(!out.shapes.is_empty(), "editeur {}", key);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn menu_nested_submenus_stay_open_when_pointer_moves_to_children() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let ctx = test_ctx();
+        let entries = vec![
+            menu::Entry::item("create", "Create shortcut"),
+            menu::Entry::sep(),
+            menu::Entry::sub(
+                "Display",
+                vec![
+                    menu::Entry::sub(
+                        "Filter",
+                        vec![
+                            menu::Entry::item("filter:All", "All"),
+                            menu::Entry::item("filter:Applications", "Programs"),
+                        ],
+                    ),
+                    menu::Entry::sep(),
+                    menu::Entry::sub(
+                        "View mode",
+                        vec![
+                            menu::Entry::item("view:Icons", "Icons"),
+                            menu::Entry::item("view:Details", "Details"),
+                        ],
+                    ),
+                ],
+            ),
+            menu::Entry::sub("Options", vec![menu::Entry::item("opt", "Opt")]),
+        ];
+        let size = (1280.0, 720.0);
+        let pos = Pos2::new(100.0, 100.0);
+        let id = Id::new("test_nested_menu");
+        let rect_cell = Rc::new(RefCell::new(Rect::NOTHING));
+        let run = |events: Vec<egui::Event>, rect_cell: &Rc<RefCell<Rect>>| {
+            let rc = rect_cell.clone();
+            let _ = test_frame_events(&ctx, size, events, |ui| {
+                let (r, _) = menu::show(ui.ctx(), id, pos, &entries, 218.0);
+                *rc.borrow_mut() = r;
+            });
+        };
+        // Survol de "Display" (2e item : 6 + 30 + 11 + 15).
+        let display = Pos2::new(pos.x + 40.0, pos.y + 62.0);
+        run(vec![ev_move(display)], &rect_cell);
+        run(vec![ev_move(display)], &rect_cell);
+        run(vec![ev_move(display)], &rect_cell);
+        let r1 = *rect_cell.borrow();
+        // Aller dans le sous-menu Display sur "Filter" (2e item du sous-menu).
+        let filter = Pos2::new(r1.right() - 40.0, display.y);
+        run(vec![ev_move(filter)], &rect_cell);
+        run(vec![ev_move(filter)], &rect_cell);
+        run(vec![ev_move(filter)], &rect_cell);
+        let r2 = *rect_cell.borrow();
+        // Aller dans le sous-menu Filter (3e niveau) sur "Programs".
+        let leaf = Pos2::new(r2.right() - 40.0, filter.y + 36.0);
+        run(vec![ev_move(leaf)], &rect_cell);
+        run(vec![ev_move(leaf)], &rect_cell);
+        run(vec![ev_move(leaf)], &rect_cell);
+        let r3 = *rect_cell.borrow();
+        let state3: (Option<usize>, Rect) = ctx
+            .data(|d| d.get_temp::<(Option<usize>, Rect)>(id))
+            .unwrap_or((None, Rect::NOTHING));
+        assert!(r3.width() > 400.0, "le rect total doit couvrir les sous-menus : {:?}", r3);
+        assert!(state3.0.is_some(), "le menu de base doit rester ouvert dans le 3e niveau: {:?}", state3);
+    }
+
+    #[test]
+    fn overlay_autohide_container_keeps_nested_hamburger_menu_open() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "menu-c".into();
+        c.name = "C".into();
+        c.x = 100.0;
+        c.y = 100.0;
+        c.width = 420.0;
+        c.height = 320.0;
+        c.shortcuts = vec![Item {
+            name: "A".into(),
+            ..Default::default()
+        }];
+        c.auto_hide = true;
+        c.auto_hide_delay_ms = 100.0;
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.menu_for = Some(0);
+        let step = |app: &mut PalisadesApp, p: Pos2| {
+            for _ in 0..3 {
+                let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| {
+                    app.overlay_frame(ui.ctx())
+                });
+            }
+        };
+        step(&mut app, Pos2::new(150.0, 201.0));
+        assert!(
+            app.menu_rect.map(|r| r.width() > 230.0).unwrap_or(false),
+            "Display submenu ouvert"
+        );
+        let r1 = app.menu_rect.unwrap();
+        step(&mut app, Pos2::new(r1.right() - 30.0, 202.0));
+        let r2 = app.menu_rect.unwrap();
+        assert!(r2.width() > 420.0, "Filter submenu ouvert: {:?}", r2);
+        step(&mut app, Pos2::new(r2.right() - 30.0, 233.0));
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        let _ = test_frame_events(
+            &ctx,
+            size,
+            vec![ev_move(Pos2::new(r2.right() - 30.0, 233.0))],
+            |ui| app.overlay_frame(ui.ctx()),
+        );
+        assert_eq!(app.menu_for, Some(0), "menu toujours ouvert au 3e niveau");
+        assert!(
+            app.config.containers[0].is_expanded,
+            "le conteneur auto-hide reste ouvert tant que le menu l'est"
+        );
+        assert!(
+            app.menu_rect.map(|r| r.width() > 600.0).unwrap_or(false),
+            "rect couvre le 3e niveau: {:?}",
+            app.menu_rect
+        );
     }
 }

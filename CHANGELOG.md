@@ -1,5 +1,10 @@
 # Changelog
 
+### Correctif menus : sous-menus imbriqués et conteneurs auto-hide (2026-12-21, 0.3.4)
+- **Sous-menus imbriqués** : un sous-menu ouvert ne se referme plus quand le curseur quitte le panneau parent pour atteindre un sous-menu plus profond (ex. hamburger > Display > Filter > Programs) ; il ne change/ferme que lorsqu'un autre item du menu est survolé, et le rectangle total du menu couvre tous les niveaux ouverts.
+- **Auto-hide** : un conteneur (ou dossier Android) dont le menu hamburger est ouvert reste déployé et ne déclenche plus son auto-hide tant que le menu est affiché ; un clic dans les sous-menus du panneau Android ne referme plus le panneau.
+- Version 0.3.4 ; 111 tests verts.
+
 ### Correctif clavier : fin des touches bloquées W+D (2026-12-21, 0.3.3)
 - **Hook clavier global supprimé** : le `WH_KEYBOARD_LL` qui interceptait Win+D est retiré (il avalait des événements de touche et laissait D/W enfoncés). Win+D redevient natif ; l'overlay reste protégé de la minimisation par son sous-classement WndProc.
 - Version 0.3.3 ; 109 tests verts.

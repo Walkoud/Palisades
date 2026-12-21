@@ -340,7 +340,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     let font = FontId::proportional(FONT_SIZE);
 
     // État persistant par niveau : (index du sous-menu ouvert, rect du sous-menu au frame précédent)
-    let (mut open, prev_sub_rect): (Option<usize>, Rect) =
+    let (mut open, _prev_sub_rect): (Option<usize>, Rect) =
         ctx.data(|d| d.get_temp::<(Option<usize>, Rect)>(id)).unwrap_or((None, Rect::NOTHING));
 
     let mut clicked: Option<String> = None;
@@ -485,24 +485,13 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         });
 
     let panel_rect = area.response.rect;
-    let ptr = ctx.pointer_hover_pos();
 
     if let Some(hi) = hovered_any {
         let has_children = matches!(entries.get(hi), Some(Entry::Item(it)) if !it.children.is_empty());
         open = if has_children { Some(hi) } else { None };
-    } else if let Some(o) = open {
-        let in_prev_sub = ptr.map(|p| prev_sub_rect.contains(p)).unwrap_or(false);
-        let in_parent = ptr
-            .map(|p| item_rects.get(o).map(|r| r.contains(p)).unwrap_or(false))
-            .unwrap_or(false);
-        // Rester ouvert tant que la souris est encore dans le panneau parent
-        // (marge/padding droit de 7 px avant le sous-menu) : sinon le sous-menu
-        // se refermait dès qu'on quittait la ligne pour aller vers la droite.
-        let in_panel = ptr.map(|p| panel_rect.contains(p)).unwrap_or(false);
-        if ptr.is_some() && !in_prev_sub && !in_parent && !in_panel {
-            open = None;
-        }
     }
+    // Un sous-menu ouvert reste ouvert tant qu'un autre item n'est pas survolé :
+    // traverser la marge vers les sous-menus imbriqués ne doit jamais le refermer.
 
     let mut sub_rect = Rect::NOTHING;
     let mut sub_clicked: Option<String> = None;
