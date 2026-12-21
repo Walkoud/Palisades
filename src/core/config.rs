@@ -367,6 +367,9 @@ impl Default for DiscordSettings {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Identifiant stable (nom du PNG de capture dans snapshots/).
+    #[serde(default = "crate::core::container::new_id")]
+    pub id: String,
     pub name: String,
     #[serde(default)]
     pub created_at: String,
@@ -380,11 +383,14 @@ pub struct Snapshot {
     /// 0.0 = ancien snapshot sans opacité globale enregistrée.
     #[serde(default)]
     pub global_opacity: f32,
-    /// Dimensions de l'écran au moment du snapshot (pour l'aperçu miniature).
+    /// Dimensions de l'écran au moment du snapshot (pour l'aperçu).
     #[serde(default = "d_snap_w")]
     pub screen_w: f32,
     #[serde(default = "d_snap_h")]
     pub screen_h: f32,
+    /// Capture du bureau au moment du snapshot (PNG), si disponible.
+    #[serde(default)]
+    pub screenshot_path: Option<String>,
 }
 fn d_snap_w() -> f32 { 1920.0 }
 fn d_snap_h() -> f32 { 1080.0 }
@@ -424,6 +430,17 @@ impl Default for AppConfig {
             defaults: Container::default(),
             desktop_icon_positions: HashMap::new(),
         }
+    }
+}
+
+fn config_version_warning(version: u32) -> Option<String> {
+    if version > 1 {
+        Some(format!(
+            "Warning: this config was created by a newer version (v{}, app supports v1). Unsupported settings may be ignored.",
+            version
+        ))
+    } else {
+        None
     }
 }
 
@@ -535,23 +552,159 @@ impl AppConfig {
         Ok(copied)
     }
 
-    /// Exporte la config au format Rust (JSON indenté) vers un fichier choisi.
+    /// Exporte la config au format JSON de l'ancien Palisades .NET
+    /// (AppVersion/Containers/Defaults/Notes/Plugins/Gadgets/Snapshots), avec
+    /// la config Rust native complète dans `RustConfig` pour l'aller-retour.
     pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
-        self.save(path)
+        let text = crate::core::import_legacy::export_legacy_json(self)?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        std::fs::write(path, text).map_err(|e| e.to_string())
     }
 
-    /// Importe une config Rust exportée. Retourne un avertissement si la version
-    /// du fichier est plus récente que celle du binaire.
+    /// Importe un export (format .NET récent ou ancienne config Rust native).
     pub fn import_from(path: &std::path::Path) -> Result<(Self, Option<String>), String> {
-        let cfg = Self::load(path)?;
-        let warn = if cfg.version > 1 {
-            Some(format!(
-                "Warning: this config was created by a newer version (v{}, app supports v1). Unsupported settings may be ignored.",
-                cfg.version
-            ))
-        } else {
-            None
-        };
-        Ok((cfg, warn))
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if let Some(native) = value.get("RustConfig") {
+            let cfg: Self = serde_json::from_value(native.clone()).map_err(|e| e.to_string())?;
+            let warn = config_version_warning(cfg.version);
+            return Ok((cfg, warn));
+        }
+        if value.get("version").is_some() && value.get("containers").is_some() {
+            let cfg: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            let warn = config_version_warning(cfg.version);
+            return Ok((cfg, warn));
+        }
+        let cfg = crate::core::import_legacy::import_text(&text).expect("import du format .NET");
+        Ok((cfg, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::container::{GadgetInstance, GadgetKind};
+
+    #[test]
+    fn export_matches_dotnet_format_and_roundtrips() {
+        let mut cfg = AppConfig::default_config();
+        cfg.settings.pause_when_fullscreen = true;
+        cfg.settings.max_snapshots = 7;
+        cfg.containers[0].name = "Bureau".to_string();
+        cfg.containers[0].x = 42.0;
+        cfg.containers[0].border_color = "#112233".to_string();
+        let mut gadget = GadgetInstance::new(GadgetKind::Football, "Football", 500.0, 120.0);
+        gadget.opacity = 50.0;
+        gadget.custom = serde_json::json!({"RefreshMinutes": 15, "Teams": []});
+        cfg.gadgets.push(gadget);
+        cfg.snapshots.push(Snapshot {
+            id: "snap-test-1".to_string(),
+            name: "Manual 1".to_string(),
+            created_at: "2026-12-21 10:30".to_string(),
+            containers: cfg.containers.clone(),
+            gadgets: cfg.gadgets.clone(),
+            kind: "Manual".to_string(),
+            theme_name: "AMOLED".to_string(),
+            global_opacity: 90.0,
+            screen_w: 2560.0,
+            screen_h: 1440.0,
+            screenshot_path: Some("C:\\tmp\\snap-test-1.png".to_string()),
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_export_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Palisades_config_test.json");
+        cfg.export_to(&path).expect("export");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(v.get("AppVersion").is_some());
+        for key in [
+            "Containers",
+            "Defaults",
+            "Notes",
+            "Plugins",
+            "Gadgets",
+            "Snapshots",
+            "RustConfig",
+        ] {
+            assert!(v.get(key).is_some(), "clé racine {key} manquante");
+        }
+        assert_eq!(v["Containers"][0]["Name"], "Bureau");
+        assert_eq!(v["Containers"][0]["X"].as_f64().unwrap(), 42.0);
+        assert_eq!(v["Containers"][0]["BorderColor"], "#112233");
+        assert_eq!(v["Plugins"]["com.palisades.plugin.football"], true);
+        let g = v["Gadgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["PluginId"] == "com.palisades.plugin.football")
+            .expect("gadget football exporté");
+        assert!(g["CustomData"]
+            .as_str()
+            .unwrap()
+            .contains("RefreshMinutes"));
+        assert!((g["Opacity"].as_f64().unwrap() - 0.5).abs() < 0.001);
+        assert_eq!(
+            g["Id"].as_str().unwrap().len(),
+            36,
+            "Id gadget en GUID pour .NET"
+        );
+        let s = &v["Snapshots"][0];
+        assert_eq!(s["Identifier"], "snap-test-1");
+        assert_eq!(s["Type"], "Manual");
+        assert_eq!(s["ScreenshotPath"], "C:\\tmp\\snap-test-1.png");
+        assert_eq!(s["CreatedAt"], "2026-12-21T10:30:00");
+        assert_eq!(s["Containers"][0]["Name"], "Bureau");
+
+        // Aller-retour Rust : config native complète via RustConfig.
+        let (back, warn) = AppConfig::import_from(&path).expect("import");
+        assert!(warn.is_none());
+        assert!(back.settings.pause_when_fullscreen);
+        assert_eq!(back.settings.max_snapshots, 7);
+        assert_eq!(back.containers[0].border_color, "#112233");
+        let back_fb = back
+            .gadgets
+            .iter()
+            .find(|g| g.kind == GadgetKind::Football)
+            .unwrap();
+        assert_eq!(back_fb.opacity, 50.0);
+        assert_eq!(back_fb.custom["RefreshMinutes"], 15);
+        assert_eq!(back.snapshots[0].id, "snap-test-1");
+        assert_eq!(
+            back.snapshots[0].screenshot_path.as_deref(),
+            Some("C:\\tmp\\snap-test-1.png")
+        );
+
+        // Format .NET seul (sans RustConfig) : lisible par l'import legacy.
+        let mut legacy_v = v.clone();
+        legacy_v.as_object_mut().unwrap().remove("RustConfig");
+        let lp = dir.join("legacy_only.json");
+        std::fs::write(&lp, serde_json::to_string(&legacy_v).unwrap()).unwrap();
+        let (old, _) = AppConfig::import_from(&lp).expect("import legacy .NET");
+        assert_eq!(old.containers[0].name, "Bureau");
+        assert_eq!(old.containers[0].x, 42.0);
+        assert_eq!(old.containers[0].border_color, "#112233");
+        let old_fb = old
+            .gadgets
+            .iter()
+            .find(|g| g.kind == GadgetKind::Football)
+            .unwrap();
+        assert_eq!(old_fb.opacity, 50.0);
+        assert_eq!(old_fb.custom["RefreshMinutes"], 15);
+        assert_eq!(old.snapshots[0].id, "snap-test-1");
+        assert_eq!(old.snapshots[0].kind, "Manual");
+        assert_eq!(old.snapshots[0].theme_name, "AMOLED");
+        assert_eq!(
+            old.snapshots[0].screenshot_path.as_deref(),
+            Some("C:\\tmp\\snap-test-1.png")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

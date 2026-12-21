@@ -1,7 +1,7 @@
 use crate::core::config::{AppConfig, DiscordSettings, Settings, Snapshot};
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -64,7 +64,7 @@ struct LegacyContainer {
     show_shortcut_arrow: bool,
     show_resize_handle: bool,
     show_recycle_bin: bool,
-    container_theme_name: String,
+    container_theme_name: Option<String>,
     animation_speed_ms: Option<f32>,
     is_curtain_mode: bool,
     curtain_header_mode: String,
@@ -88,6 +88,70 @@ struct LegacyContainer {
     discord_presence_enabled: bool,
     discord_client_id: String,
     shortcuts: Vec<LegacyShortcut>,
+    #[serde(default)]
+    border_color: Option<String>,
+    #[serde(default)]
+    shortcut_lines: Option<u32>,
+    #[serde(default)]
+    show_hamburger: Option<bool>,
+    #[serde(default)]
+    show_search: Option<bool>,
+    #[serde(default)]
+    show_collapse_button: Option<bool>,
+    #[serde(default)]
+    use_shell_context_menu: Option<bool>,
+    #[serde(default)]
+    only_shell_context_menu: Option<bool>,
+    #[serde(default)]
+    title_hover_effect: Option<bool>,
+    #[serde(default)]
+    is_svg_button_container: Option<bool>,
+    #[serde(default)]
+    android_open_at_click: Option<bool>,
+    #[serde(default)]
+    android_icon_gap: Option<f32>,
+    #[serde(default)]
+    android_show_header: Option<bool>,
+    #[serde(default)]
+    android_header_font_size: Option<f32>,
+    #[serde(default)]
+    android_label_gap: Option<f32>,
+    #[serde(default)]
+    android_panel_gradient_enabled: Option<bool>,
+    #[serde(default)]
+    android_panel_gradient_angle: Option<f32>,
+    #[serde(default)]
+    android_panel_gradient_end_color: Value,
+    #[serde(default)]
+    android_panel_background_opacity: Option<f32>,
+    #[serde(default)]
+    android_panel_show_border: Option<bool>,
+    #[serde(default)]
+    android_title_two_line: Option<bool>,
+    #[serde(default)]
+    android_tile_show_border: Option<bool>,
+    #[serde(default)]
+    android_tile_corner_radius: Option<f32>,
+    #[serde(default)]
+    android_animation_duration_ms: Option<f32>,
+    #[serde(default)]
+    android_backdrop_style: Option<String>,
+    #[serde(default)]
+    android_backdrop_color: Option<String>,
+    #[serde(default)]
+    android_backdrop_dim: Option<f32>,
+    #[serde(default)]
+    android_open_animation: Option<String>,
+    #[serde(default)]
+    android_backdrop_mode: Option<String>,
+    #[serde(default)]
+    android_shortcut_lines: Option<u32>,
+    #[serde(default)]
+    auto_sort_categories: Vec<String>,
+    #[serde(default)]
+    is_auto_sort_enabled: Option<bool>,
+    #[serde(default)]
+    auto_sort_target_identifier: Value,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -127,12 +191,17 @@ struct LegacyGadget {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 struct LegacySnapshot {
+    identifier: String,
     name: String,
     created_at: String,
     #[serde(rename = "Type")]
     kind: String,
     containers: Vec<LegacyContainer>,
     gadgets: Vec<LegacyGadget>,
+    is_dark_mode: Option<bool>,
+    selected_theme: Option<String>,
+    global_opacity: Option<f32>,
+    screenshot_path: Option<String>,
 }
 
 fn pick_f32(a: Option<f32>, b: Option<f32>, d: f32) -> f32 {
@@ -198,21 +267,38 @@ fn apply_legacy_notes(cfg: &mut AppConfig, notes: &[Value]) {
 
 fn legacy_snapshot(s: &LegacySnapshot, defaults: &LegacyContainer) -> Snapshot {
     Snapshot {
+        id: if s.identifier.is_empty() {
+            crate::core::container::new_id()
+        } else {
+            s.identifier.clone()
+        },
         name: s.name.clone(),
         created_at: s.created_at.clone(),
         containers: s.containers.iter().map(|c| map_container(c, defaults)).collect(),
         gadgets: s.gadgets.iter().map(map_gadget).collect(),
         kind: if s.kind.is_empty() { "Manual".to_string() } else { s.kind.clone() },
-        theme_name: String::new(),
-        global_opacity: 0.0,
+        theme_name: s
+            .selected_theme
+            .clone()
+            .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("Default"))
+            .unwrap_or_default(),
+        global_opacity: s.global_opacity.unwrap_or(0.0),
         screen_w: 1920.0,
         screen_h: 1080.0,
+        screenshot_path: s
+            .screenshot_path
+            .clone()
+            .filter(|p| !p.is_empty()),
     }
 }
 
 pub fn import_file(path: &Path) -> Result<AppConfig, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let root: LegacyRoot = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    import_text(&text)
+}
+
+pub fn import_text(text: &str) -> Result<AppConfig, String> {
+    let root: LegacyRoot = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let defaults = root.defaults.unwrap_or_default();
     let mut cfg = AppConfig::default();
     cfg.containers = root
@@ -247,6 +333,362 @@ pub fn import_file(path: &Path) -> Result<AppConfig, String> {
     }
     cfg.settings = Settings::default();
     Ok(cfg)
+}
+
+/// Format UUID attendu par l'ancien .NET pour `PluginGadgetItem.Id` (Guid).
+fn legacy_guid(id: &str) -> String {
+    let bytes = id.as_bytes();
+    let valid = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if valid {
+        return id.to_string();
+    }
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.bytes() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut h2: u64 = h1 ^ 0x9e37_79b9_7f4a_7c15;
+    for b in id.bytes().rev() {
+        h2 ^= b as u64;
+        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut g = [0u8; 16];
+    g[..8].copy_from_slice(&h1.to_be_bytes());
+    g[8..].copy_from_slice(&h2.to_be_bytes());
+    g[6] = (g[6] & 0x0f) | 0x40;
+    g[8] = (g[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]
+    )
+}
+
+fn legacy_datetime(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() {
+        return "2000-01-01T00:00:00".to_string();
+    }
+    if t.contains('T') {
+        return t.to_string();
+    }
+    if t.len() == 16 && t.as_bytes()[10] == b' ' {
+        format!("{}:00", t.replacen(' ', "T", 1))
+    } else if t.len() == 10 {
+        format!("{t}T00:00:00")
+    } else {
+        t.to_string()
+    }
+}
+
+fn opt_legacy_str(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::String(s.to_string())
+    }
+}
+
+fn legacy_plugin_id(kind: GadgetKind) -> (&'static str, &'static str) {
+    match kind {
+        GadgetKind::Clock => ("com.palisades.plugin.clock", "Clock"),
+        GadgetKind::Sysmon => ("com.palisades.plugin.sysmon", "SystemMonitor"),
+        GadgetKind::PostIt => ("com.palisades.plugin.postit", "PostIt"),
+        GadgetKind::NowPlaying => ("com.palisades.plugin.nowplaying", "NowPlaying"),
+        GadgetKind::Radio => ("com.palisades.plugin.radio", "Radio"),
+        GadgetKind::Football => ("com.palisades.plugin.football", "Football"),
+    }
+}
+
+/// Sérialise un container Rust au format PascalCase de l'ancien .NET
+/// (ContainerModel), avec quelques clés Rust supplémentaires ignorées par .NET.
+pub fn legacy_container_value(c: &Container, cfg: &AppConfig) -> Value {
+    let mut positions = Map::new();
+    for (k, p) in &c.resolution_positions {
+        positions.insert(
+            k.clone(),
+            json!({
+                "X": p[0], "Y": p[1], "Width": p[2], "Height": p[3], "FullHeight": p[3]
+            }),
+        );
+    }
+    let shortcuts: Vec<Value> = c
+        .shortcuts
+        .iter()
+        .map(|it| {
+            json!({
+                "Name": &it.name,
+                "TargetPath": &it.target_path,
+                "Arguments": &it.arguments,
+                "IconPath": &it.icon_path,
+                "ShortcutPath": &it.shortcut_path,
+                "IconIndex": it.icon_index,
+                "WorkingDirectory": &it.working_directory,
+                "IsUrl": it.is_url,
+                "UrlTarget": &it.url_target,
+                "SvgContent": &it.svg_content,
+                "Hotkey": opt_legacy_str(&it.hotkey),
+            })
+        })
+        .collect();
+    let s = &cfg.settings;
+    let d = &cfg.discord;
+    json!({
+        "Identifier": &c.id,
+        "Name": &c.name,
+        "X": c.x, "Y": c.y, "Width": c.width, "Height": c.height,
+        "Opacity": c.opacity,
+        "IdleOpacity": c.idle_opacity,
+        "ActiveOpacity": c.active_opacity,
+        "AutoHide": c.auto_hide,
+        "AutoHideDelayMs": c.auto_hide_delay_ms,
+        "IsLocked": c.is_locked,
+        "ShowTitle": c.show_title,
+        "FilterPattern": &c.filter_pattern,
+        "FilterEnabled": c.filter_enabled,
+        "FilterType": &c.filter_type,
+        "FolderPortalPath": opt_legacy_str(&c.folder_portal_path),
+        "HeaderColor": &c.header_color,
+        "BodyColor": &c.body_color,
+        "TitleColor": &c.title_color,
+        "LabelsColor": &c.labels_color,
+        "GradientEndColor": &c.gradient_end_color,
+        "GradientAngle": c.gradient_angle,
+        "HeaderGradientEnabled": c.header_gradient_enabled,
+        "BodyGradientEnabled": c.body_gradient_enabled,
+        "CornerRadius": c.corner_radius,
+        "BodyOpacity": c.body_opacity,
+        "IsExpanded": c.is_expanded,
+        "CollapsedHeight": c.collapsed_height,
+        "SortOrder": c.sort_order,
+        "IsVisible": c.is_visible,
+        "OpenOnDoubleClick": c.open_on_double_click,
+        "FullHeight": c.height,
+        "TitleFontFamily": if c.title_font_family.is_empty() { "Segoe UI" } else { c.title_font_family.as_str() },
+        "TitleFontSize": c.title_font_size,
+        "TitleAlignment": if c.title_alignment.is_empty() { "Center" } else { c.title_alignment.as_str() },
+        "ShowBorder": c.show_border,
+        "BorderColor": &c.border_color,
+        "RoundedCorners": c.rounded_corners,
+        "AutoHideOnEdge": false,
+        "UseShellContextMenu": c.use_shell_context_menu,
+        "OnlyShellContextMenu": c.only_shell_context_menu,
+        "TitleHoverEffect": c.title_hover_effect,
+        "IsSvgButtonContainer": c.is_svg_button_container,
+        "HideAddSvgButton": false,
+        "SvgImageSize": 48,
+        "SvgButtonSize": 72,
+        "SvgButtonShowBg": true,
+        "IsAndroidFolderContainer": c.is_android_folder,
+        "AndroidOpenAtClick": c.android_open_at_click,
+        "AndroidPanelWidth": c.android_panel_width,
+        "AndroidPanelHeight": c.android_panel_height,
+        "AndroidIconSize": c.android_icon_size,
+        "AndroidShowHeader": c.android_show_header,
+        "AndroidHeaderFontSize": c.android_header_font_size,
+        "AndroidShowLabel": c.android_show_label,
+        "AndroidIconGap": c.android_icon_gap,
+        "AndroidLabelGap": c.android_label_gap,
+        "AndroidPanelBackgroundColor": &c.android_panel_background_color,
+        "AndroidPanelGradientEnabled": c.android_panel_gradient_enabled,
+        "AndroidPanelGradientEndColor": &c.android_panel_gradient_end_color,
+        "AndroidPanelGradientAngle": c.android_panel_gradient_angle,
+        "AndroidPanelBackgroundOpacity": c.android_panel_background_opacity,
+        "AndroidOpenOpacity": c.android_open_opacity,
+        "AndroidClosedOpacity": c.android_closed_opacity,
+        "AndroidPanelCornerRadius": c.android_panel_corner_radius,
+        "AndroidPanelShowBorder": c.android_panel_show_border,
+        "AndroidTitleTwoLine": c.android_title_two_line,
+        "AndroidOpenAnimation": &c.android_open_animation,
+        "AndroidAnimationDurationMs": c.android_animation_duration_ms,
+        "AndroidBackdropMode": &c.android_backdrop_mode,
+        "AndroidBackdropStyle": &c.android_backdrop_style,
+        "AndroidBackdropColor": &c.android_backdrop_color,
+        "AndroidBackdropDim": (c.android_backdrop_dim * 100.0).round(),
+        "AndroidTileShowBorder": c.android_tile_show_border,
+        "AndroidTileCornerRadius": c.android_tile_corner_radius,
+        "ResolutionPositions": positions,
+        "AutoSortCategories": &c.auto_sort_categories,
+        "ShowCounter": c.show_counter,
+        "KeepOriginalsAfterSort": false,
+        "IsAutoSortManaged": false,
+        "IsAutoSortEnabled": c.is_auto_sort_enabled,
+        "AutoSortTargetIdentifier": opt_legacy_str(&c.auto_sort_target_identifier),
+        "AutoSnapshotEnabled": s.auto_snapshot_enabled,
+        "MaxSnapshots": s.max_snapshots,
+        "ShowShortcutArrow": c.show_shortcut_arrow,
+        "ShowResizeHandle": c.show_resize_handle,
+        "ShowRecycleBin": c.show_recycle_bin,
+        "SnapEnabled": s.snap_enabled,
+        "PauseWhenFullscreen": s.pause_when_fullscreen,
+        "DiscordPresenceEnabled": d.enabled,
+        "DiscordClientId": &d.client_id,
+        "DiscordSourcePriority": Vec::<String>::new(),
+        "DiscordShowWhenIdle": d.show_when_idle,
+        "DiscordShowWhenPaused": d.show_when_paused,
+        "DiscordShowTitle": true,
+        "DiscordShowArtist": true,
+        "DiscordShowApp": d.show_app,
+        "DiscordShowElapsed": d.show_elapsed,
+        "DiscordShowCover": true,
+        "DiscordLargeImage": "palisades",
+        "DiscordSmallImage": "",
+        "DiscordPrivateMode": d.private_mode,
+        "DiscordButtonsEnabled": d.buttons_enabled,
+        "DiscordButton1Label": &d.button1_label,
+        "DiscordButton1Url": &d.button1_url,
+        "DiscordButton2Label": &d.button2_label,
+        "DiscordButton2Url": &d.button2_url,
+        "DiscordStateUrl": "",
+        "DiscordDetailsUrl": "",
+        "DiscordLargeUrl": "",
+        "HeaderIconSize": c.header_icon_size,
+        "ShortcutIconSize": c.shortcut_icon_size,
+        "ShortcutLines": c.shortcut_lines,
+        "TwoLineShortcuts": c.two_line_shortcuts,
+        "ShowHamburger": c.show_hamburger,
+        "ShowSearch": c.show_search,
+        "ShowCollapseButton": c.show_collapse_button,
+        "ContainerThemeName": opt_legacy_str(&c.container_theme_name),
+        "AnimationSpeedMs": c.animation_speed_ms,
+        "IsCurtainMode": c.is_curtain_mode,
+        "CurtainHeaderMode": if c.curtain_header_mode.is_empty() { "Vertical" } else { c.curtain_header_mode.as_str() },
+        "CurtainOpenWidth": c.curtain_open_width,
+        "CurtainOpenHeight": c.curtain_open_height,
+        "CurtainShortcutIconSize": c.curtain_shortcut_icon_size,
+        "CurtainDirection": &c.curtain_direction,
+        "IsCurtainPinned": c.is_curtain_pinned,
+        "PasswordHash": &c.password_hash,
+        "EncryptedShortcuts": &c.encrypted_shortcuts,
+        "IsPasswordLocked": c.is_password_locked,
+        "PrivateBoxAutoLockSeconds": s.private_box_auto_lock_seconds,
+        "ViewMode": if c.view_mode.is_empty() { "Icons" } else { c.view_mode.as_str() },
+        "AndroidShortcutLines": c.android_shortcut_lines,
+        "Shortcuts": shortcuts,
+    })
+}
+
+/// Sérialise un gadget Rust au format `PluginGadgetItem` de l'ancien .NET.
+pub fn legacy_gadget_value(g: &GadgetInstance) -> Value {
+    let (plugin_id, gadget_type) = legacy_plugin_id(g.kind);
+    let custom = match &g.custom {
+        Value::Null => json!({}),
+        other => other.clone(),
+    };
+    let custom_data = serde_json::to_string(&custom).unwrap_or_else(|_| "{}".to_string());
+    let cstr = |key: &str| {
+        custom
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    };
+    let cnum = |key: &str| custom.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let cbool = |key: &str| {
+        custom
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    let opacity = g.opacity.clamp(0.0, 100.0) / 100.0;
+    json!({
+        "IsLocked": g.locked,
+        "DockToTaskbar": false,
+        "BarLeft": "NaN",
+        "BarTop": "NaN",
+        "BarShowResizeHandle": false,
+        "BarFullWidth": true,
+        "BarHideFullscreen": true,
+        "Id": legacy_guid(&g.id),
+        "PluginId": plugin_id,
+        "GadgetType": gadget_type,
+        "Title": &g.title,
+        "X": g.x, "Y": g.y, "Width": g.width, "Height": g.height,
+        "CustomData": custom_data,
+        "HideHeader": cbool("hide_header"),
+        "Opacity": opacity,
+        "MarginLeft": cnum("margin_left"),
+        "MarginTop": cnum("margin_top"),
+        "MarginRight": cnum("margin_right"),
+        "MarginBottom": cnum("margin_bottom"),
+        "PaddingLeft": cnum("padding_left"),
+        "PaddingTop": cnum("padding_top"),
+        "PaddingRight": cnum("padding_right"),
+        "PaddingBottom": cnum("padding_bottom"),
+        "BgColor": cstr("bg_color").unwrap_or_else(|| "#15000000".to_string()),
+        "BgOpacity": 0.15,
+        "BorderColor": cstr("border_color").unwrap_or_else(|| "#35FFFFFF".to_string()),
+        "BorderThicknessValue": custom.get("border_width").and_then(|v| v.as_f64()).unwrap_or(1.5),
+        "CornerRadiusValue": custom.get("radius").and_then(|v| v.as_f64()).unwrap_or(8.0),
+        "HeaderBgColor": "#25101520",
+        "HeaderBorderColor": "#20FFFFFF",
+        "TitleColor": cstr("title_color").unwrap_or_else(|| "#7DD3FC".to_string()),
+        "TitleFontSize": 11.0,
+    })
+}
+
+/// Sérialise un snapshot Rust au format `SnapshotModel` de l'ancien .NET.
+pub fn legacy_snapshot_value(s: &Snapshot, cfg: &AppConfig) -> Value {
+    let containers: Vec<Value> = s
+        .containers
+        .iter()
+        .map(|c| legacy_container_value(c, cfg))
+        .collect();
+    let gadgets: Vec<Value> = s.gadgets.iter().map(legacy_gadget_value).collect();
+    json!({
+        "Identifier": &s.id,
+        "Name": &s.name,
+        "CreatedAt": legacy_datetime(&s.created_at),
+        "Type": if s.kind.is_empty() { "Manual" } else { s.kind.as_str() },
+        "Containers": containers,
+        "Notes": Vec::<Value>::new(),
+        "Gadgets": gadgets,
+        "IsDarkMode": true,
+        "SelectedTheme": if s.theme_name.is_empty() { "Dark" } else { s.theme_name.as_str() },
+        "GlobalOpacity": s.global_opacity,
+        "ScreenshotPath": &s.screenshot_path,
+    })
+}
+
+/// Exporte la config au format de l'ancien Palisades .NET (PascalCase :
+/// AppVersion, Containers, Defaults, Notes, Plugins, Gadgets, Snapshots) tout
+/// en ajoutant `RustConfig` (config native complète) pour un aller-retour
+/// fidèle côté Rust ; l'ancien .NET ignore cette clé inconnue.
+pub fn export_legacy_json(cfg: &AppConfig) -> Result<String, String> {
+    let plugin_state = |key: &str| cfg.settings.plugins_enabled.get(key).copied().unwrap_or(true);
+    let plugins = json!({
+        "com.palisades.plugin.clock": plugin_state("Clock"),
+        "com.palisades.plugin.sysmon": plugin_state("Sysmon"),
+        "com.palisades.plugin.postit": plugin_state("PostIt"),
+        "com.palisades.plugin.nowplaying": plugin_state("NowPlaying"),
+        "com.palisades.plugin.football": plugin_state("Football"),
+        "com.palisades.plugin.radio": plugin_state("Radio"),
+    });
+    let containers: Vec<Value> = cfg
+        .containers
+        .iter()
+        .map(|c| legacy_container_value(c, cfg))
+        .collect();
+    let gadgets: Vec<Value> = cfg.gadgets.iter().map(legacy_gadget_value).collect();
+    let snapshots: Vec<Value> = cfg
+        .snapshots
+        .iter()
+        .map(|s| legacy_snapshot_value(s, cfg))
+        .collect();
+    let rust_config = serde_json::to_value(cfg).map_err(|e| e.to_string())?;
+    let root = json!({
+        "AppVersion": env!("CARGO_PKG_VERSION"),
+        "Containers": containers,
+        "Defaults": legacy_container_value(&cfg.defaults, cfg),
+        "Notes": Vec::<Value>::new(),
+        "Plugins": plugins,
+        "Gadgets": gadgets,
+        "Snapshots": snapshots,
+        "RustConfig": rust_config,
+    });
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
 fn map_container(l: &LegacyContainer, d: &LegacyContainer) -> Container {
@@ -298,7 +740,77 @@ fn map_container(l: &LegacyContainer, d: &LegacyContainer) -> Container {
     c.show_shortcut_arrow = l.show_shortcut_arrow || d.show_shortcut_arrow;
     c.show_resize_handle = l.show_resize_handle || d.show_resize_handle;
     c.show_recycle_bin = l.show_recycle_bin || d.show_recycle_bin;
-    c.container_theme_name = l.container_theme_name.clone();
+    let dflt = Container::default();
+    c.border_color = l.border_color.clone().unwrap_or(dflt.border_color);
+    c.shortcut_lines = l.shortcut_lines.or(d.shortcut_lines).unwrap_or(0);
+    c.show_hamburger = l.show_hamburger.or(d.show_hamburger).unwrap_or(true);
+    c.show_search = l.show_search.or(d.show_search).unwrap_or(true);
+    c.show_collapse_button = l
+        .show_collapse_button
+        .or(d.show_collapse_button)
+        .unwrap_or(true);
+    c.use_shell_context_menu = l
+        .use_shell_context_menu
+        .or(d.use_shell_context_menu)
+        .unwrap_or(false);
+    c.only_shell_context_menu = l
+        .only_shell_context_menu
+        .or(d.only_shell_context_menu)
+        .unwrap_or(false);
+    c.title_hover_effect = l.title_hover_effect.or(d.title_hover_effect).unwrap_or(true);
+    c.is_svg_button_container = l
+        .is_svg_button_container
+        .or(d.is_svg_button_container)
+        .unwrap_or(false);
+    c.android_open_at_click = l.android_open_at_click.or(d.android_open_at_click).unwrap_or(true);
+    c.android_icon_gap = pick_f32(l.android_icon_gap, d.android_icon_gap, 8.0);
+    c.android_show_header = l.android_show_header.or(d.android_show_header).unwrap_or(true);
+    c.android_header_font_size = pick_f32(l.android_header_font_size, d.android_header_font_size, 18.0);
+    c.android_label_gap = pick_f32(l.android_label_gap, d.android_label_gap, 4.0);
+    c.android_panel_gradient_enabled = l
+        .android_panel_gradient_enabled
+        .or(d.android_panel_gradient_enabled)
+        .unwrap_or(false);
+    c.android_panel_gradient_angle =
+        pick_f32(l.android_panel_gradient_angle, d.android_panel_gradient_angle, 0.0);
+    let ag_end = value_str(&l.android_panel_gradient_end_color);
+    c.android_panel_gradient_end_color =
+        if ag_end.is_empty() || ag_end == "null" { None } else { Some(ag_end) };
+    c.android_panel_background_opacity =
+        pick_f32(l.android_panel_background_opacity, d.android_panel_background_opacity, 95.0);
+    c.android_panel_show_border = l
+        .android_panel_show_border
+        .or(d.android_panel_show_border)
+        .unwrap_or(false);
+    c.android_title_two_line = l.android_title_two_line.or(d.android_title_two_line).unwrap_or(true);
+    c.android_tile_show_border = l
+        .android_tile_show_border
+        .or(d.android_tile_show_border)
+        .unwrap_or(false);
+    c.android_tile_corner_radius = pick_f32(l.android_tile_corner_radius, d.android_tile_corner_radius, 12.0);
+    c.android_animation_duration_ms =
+        pick_f32(l.android_animation_duration_ms, d.android_animation_duration_ms, 320.0);
+    c.android_backdrop_style = pick_str(&l.android_backdrop_style, &d.android_backdrop_style, "Color");
+    c.android_backdrop_color =
+        pick_str(&l.android_backdrop_color, &d.android_backdrop_color, "#CC000000");
+    c.android_backdrop_dim = pick_f32(l.android_backdrop_dim, d.android_backdrop_dim, 0.70);
+    c.android_open_animation = pick_str(&l.android_open_animation, &d.android_open_animation, "Scale");
+    c.android_backdrop_mode = pick_str(&l.android_backdrop_mode, &d.android_backdrop_mode, "Panel");
+    c.android_shortcut_lines = l
+        .android_shortcut_lines
+        .or(d.android_shortcut_lines)
+        .unwrap_or(0);
+    if !l.auto_sort_categories.is_empty() {
+        c.auto_sort_categories = l.auto_sort_categories.clone();
+    } else {
+        c.auto_sort_categories = d.auto_sort_categories.clone();
+    }
+    c.is_auto_sort_enabled = l
+        .is_auto_sort_enabled
+        .or(d.is_auto_sort_enabled)
+        .unwrap_or(true);
+    c.auto_sort_target_identifier = value_str(&l.auto_sort_target_identifier);
+    c.container_theme_name = l.container_theme_name.clone().unwrap_or_default();
     c.animation_speed_ms = pick_f32(l.animation_speed_ms, d.animation_speed_ms, 400.0);
     c.is_curtain_mode = l.is_curtain_mode;
     c.curtain_header_mode = l.curtain_header_mode.clone();
@@ -372,7 +884,9 @@ fn map_gadget(l: &LegacyGadget) -> GadgetInstance {
     }
     g.width = l.width.unwrap_or(240.0);
     g.height = l.height.unwrap_or(90.0);
-    g.opacity = l.opacity.unwrap_or(100.0);
+    // Le .NET stocke Opacity en 0..1 (1.0 = opaque), Rust en 0..100.
+    let op = l.opacity.unwrap_or(100.0);
+    g.opacity = if op > 0.0 && op <= 1.0 { op * 100.0 } else { op };
     g.locked = l.is_locked;
     g.custom = normalize_custom_data(&l.custom_data);
     g

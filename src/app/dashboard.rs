@@ -1596,7 +1596,8 @@ impl PalisadesApp {
         }
         if let Some(i) = remove_s.get() {
             if i < self.config.snapshots.len() {
-                self.config.snapshots.remove(i);
+                let s = self.config.snapshots.remove(i);
+                crate::platform::screenshot::remove_snapshot_file(s.screenshot_path.as_deref());
                 self.mark_dirty();
             }
         }
@@ -3393,9 +3394,46 @@ impl PalisadesApp {
 
     /// Aperçu miniature d'un snapshot (écran + containers + gadgets) sans
     /// capture d'écran système : rendu schématique fidèle à la disposition.
-    fn paint_snapshot_preview(p: &egui::Painter, rect: Rect, s: &crate::core::config::Snapshot) {
+    fn snapshot_texture(
+        ctx: &egui::Context,
+        snap: &crate::core::config::Snapshot,
+        cache: &mut HashMap<String, egui::TextureHandle>,
+    ) -> Option<egui::TextureHandle> {
+        let path = snap.screenshot_path.as_deref()?;
+        if path.is_empty() {
+            return None;
+        }
+        let key = format!("snap|{}", path);
+        if let Some(t) = cache.get(&key) {
+            return Some(t.clone());
+        }
+        let bytes = std::fs::read(path).ok()?;
+        crate::icons::cache::texture_from_bytes_capped(ctx, &key, &bytes, cache, 1600)
+    }
+
+    fn paint_snapshot_preview(
+        p: &egui::Painter,
+        rect: Rect,
+        s: &crate::core::config::Snapshot,
+        tex: Option<&egui::TextureHandle>,
+    ) {
         let clip = p.with_clip_rect(rect);
         clip.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(0x14, 0x1B, 0x26));
+        if let Some(t) = tex {
+            clip.image(
+                t.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0, GUI_BORDER),
+                egui::StrokeKind::Inside,
+            );
+            return;
+        }
         let sw = if s.screen_w > 10.0 { s.screen_w } else { 1920.0 };
         let sh = if s.screen_h > 10.0 { s.screen_h } else { 1080.0 };
         let sx = rect.width() / sw;
@@ -3544,7 +3582,10 @@ impl PalisadesApp {
                         };
                         let (scr_w, scr_h) = crate::platform::dwm::screen_size();
                         let ppp = ui.ctx().pixels_per_point().max(0.01);
+                        let id = crate::core::container::new_id();
+                        let screenshot_path = self.take_snapshot_screenshot(&id);
                         self.config.snapshots.push(crate::core::config::Snapshot {
+                            id,
                             name,
                             created_at: stamp,
                             containers: self.config.containers.clone(),
@@ -3554,10 +3595,14 @@ impl PalisadesApp {
                             global_opacity: self.config.settings.global_opacity,
                             screen_w: scr_w as f32 / ppp,
                             screen_h: scr_h as f32 / ppp,
+                            screenshot_path,
                         });
                         let max = self.config.settings.max_snapshots.max(1);
                         while self.config.snapshots.len() > max {
-                            self.config.snapshots.remove(0);
+                            let old = self.config.snapshots.remove(0);
+                            crate::platform::screenshot::remove_snapshot_file(
+                                old.screenshot_path.as_deref(),
+                            );
                         }
                         self.snap_name.clear();
                         changed = true;
@@ -3576,6 +3621,7 @@ impl PalisadesApp {
             let n = self.config.snapshots.len();
             for i in (0..n).rev() {
                 let s = self.config.snapshots[i].clone();
+                let snap_tex = Self::snapshot_texture(ui.ctx(), &s, &mut self.dash_logo);
                 Frame::new()
                     .fill(GUI_BG)
                     .stroke(Stroke::new(1.0, GUI_BORDER))
@@ -3599,7 +3645,7 @@ impl PalisadesApp {
                             ui.horizontal(|ui| {
                                 // Aperçu écran 110x66 (cliquable pour agrandir).
                                 let (prev_rect, prev_resp) = ui.allocate_exact_size(Vec2::new(110.0, 66.0), Sense::click());
-                                Self::paint_snapshot_preview(ui.painter(), prev_rect, &s);
+                                Self::paint_snapshot_preview(ui.painter(), prev_rect, &s, snap_tex.as_ref());
                                 if prev_resp.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     ui.painter().rect_stroke(
@@ -3667,6 +3713,9 @@ impl PalisadesApp {
             self.snap_rename = Some((i, buf));
         }
         if clear_all {
+            for s in &self.config.snapshots {
+                crate::platform::screenshot::remove_snapshot_file(s.screenshot_path.as_deref());
+            }
             self.config.snapshots.clear();
             changed = true;
             self.snap_preview = None;
@@ -3696,7 +3745,8 @@ impl PalisadesApp {
                     egui::FontId::proportional(18.0),
                     GUI_TEXT,
                 );
-                Self::paint_snapshot_preview(&painter, rect, &snap);
+                let tex = Self::snapshot_texture(ui.ctx(), &snap, &mut self.dash_logo);
+                Self::paint_snapshot_preview(&painter, rect, &snap, tex.as_ref());
                 painter.text(
                     Pos2::new(rect.center().x, rect.bottom() + 20.0),
                     Align2::CENTER_CENTER,
@@ -4821,6 +4871,25 @@ impl PalisadesApp {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
             }
         });
+        arctic_card_if(ui, "Performance", |ui| {
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.pause_when_fullscreen,
+                "Pause Palisades when a fullscreen app is focused",
+            );
+            ui.label(
+                egui::RichText::new("Suspends the overlay and widgets while a game or fullscreen video is active, then resumes automatically.")
+                    .size(10.0)
+                    .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
+            ui.add_space(4.0);
+            ui.label(format!("System CPU: {:.0} %", self.sysmon.cpu_percent));
+            ui.label(format!(
+                "System RAM: {:.1} / {:.1} GB ({:.0} %)",
+                self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent
+            ));
+            ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
+        });
         arctic_card_if(ui, "Updates", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Current version:").size(13.0).color(GUI_TEXT));
@@ -4896,25 +4965,6 @@ impl PalisadesApp {
                     }
                 }
             });
-        });
-        arctic_card_if(ui, "Performance", |ui| {
-            changed |= arctic_switch(
-                ui,
-                &mut self.config.settings.pause_when_fullscreen,
-                "Pause Palisades when a fullscreen app is focused",
-            );
-            ui.label(
-                egui::RichText::new("Suspends the overlay and widgets while a game or fullscreen video is active, then resumes automatically.")
-                    .size(10.0)
-                    .color(Color32::from_rgb(0x52, 0x64, 0x75)),
-            );
-            ui.add_space(4.0);
-            ui.label(format!("System CPU: {:.0} %", self.sysmon.cpu_percent));
-            ui.label(format!(
-                "System RAM: {:.1} / {:.1} GB ({:.0} %)",
-                self.sysmon.mem_used_gb, self.sysmon.mem_total_gb, self.sysmon.mem_percent
-            ));
-            ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
         });
         arctic_card_if(ui, "Palisades", |ui| {
             ui.horizontal(|ui| {
@@ -5375,7 +5425,7 @@ impl PalisadesApp {
                         Self::custom_set_val(custom, "CardTheme", serde_json::json!(card_theme));
                         changed = true;
                     }
-                    let mut date_fmt = fget_s(custom, "DateFormat", "text").to_lowercase();
+                    let mut date_fmt = fget_s(custom, "DateFormat", "daynumeric").to_lowercase();
                     ui.horizontal_wrapped(|ui| {
                         field_label(ui, "Date Format");
                         let fmt_lbl = match date_fmt.as_str() {
@@ -5394,7 +5444,7 @@ impl PalisadesApp {
                                 }
                             });
                     });
-                    if date_fmt != fget_s(custom, "DateFormat", "text").to_lowercase() {
+                    if date_fmt != fget_s(custom, "DateFormat", "daynumeric").to_lowercase() {
                         Self::custom_set_val(custom, "DateFormat", serde_json::json!(date_fmt));
                         changed = true;
                     }

@@ -2,6 +2,7 @@
 // Déclare les modules et lance app::run(). Aucune logique ici.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "1024"]
 
 mod app;
 mod core;

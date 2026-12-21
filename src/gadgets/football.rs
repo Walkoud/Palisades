@@ -112,7 +112,9 @@ impl Default for FootballConfig {
             match_click_action: "details".to_string(),
             show_live_on_discord: true,
             card_scale: 1.0,
-            date_format: "text".to_string(),
+            // Defaut .NET (FootballSettings.DateFormat = "daynumeric") pour les
+            // nouveaux utilisateurs sans favoris.
+            date_format: "daynumeric".to_string(),
             team_name_format: "full".to_string(),
             today_color: String::new(),
             today_font_size: 0.0,
@@ -2502,5 +2504,34 @@ mod tests {
         assert!(fr_alias_match("Türkiye", "turquie"));
         assert!(!fr_alias_match("Arsenal", "espagne"));
         assert!(CURATED_LEAGUES.iter().any(|(s, _)| *s == "eng.1"));
+    }
+
+    #[test]
+    fn new_user_football_defaults_match_dotnet() {
+        let cfg = FootballConfig::default();
+        assert_eq!(
+            cfg.leagues,
+            vec!["eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "tur.1"]
+        );
+        assert_eq!(cfg.refresh_minutes, 10);
+        assert_eq!(cfg.max_matches, 8);
+        assert!(cfg.show_crests);
+        assert_eq!(cfg.finished_hours, 24);
+        assert_eq!(cfg.finished_position, "top");
+        assert_eq!(cfg.finished_text_color, "#808080");
+        assert!(cfg.show_finished_header);
+        assert!(cfg.show_finished_dates);
+        assert_eq!(cfg.card_theme, "classic");
+        assert_eq!(cfg.match_click_action, "details");
+        assert!(cfg.show_live_on_discord);
+        assert_eq!(cfg.card_scale, 1.0);
+        assert_eq!(cfg.date_format, "daynumeric");
+        // Nouvel utilisateur sans favoris : custom vide -> mêmes défauts.
+        let empty = serde_json::json!({});
+        let from_empty = config_from_custom(&empty, "Default", true, 10);
+        assert_eq!(from_empty.date_format, "daynumeric");
+        assert_eq!(from_empty.leagues, cfg.leagues);
+        let (teams, leagues) = teams_from_custom(&empty);
+        assert!(teams.is_empty() && leagues.is_empty());
     }
 }

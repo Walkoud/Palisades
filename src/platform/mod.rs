@@ -9,3 +9,4 @@ pub mod shellmenu;
 pub mod dialogs;
 pub mod hotkeys;
 pub mod instance;
+pub mod screenshot;

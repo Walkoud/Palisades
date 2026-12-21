@@ -387,8 +387,10 @@ struct PalisadesApp {
     island_menu: Option<(Pos2, bool, String)>,
     /// Contexte egui de l'overlay (pour réveiller le menu depuis les autres viewports).
     overlay_ctx: Option<egui::Context>,
-    /// Textures du dashboard (logo Palisades + icônes de navigation).
+    /// Textures du dashboard (logo Palisades + icônes de navigation + aperçus).
     dash_logo: HashMap<String, egui::TextureHandle>,
+    /// Capture une image du bureau à chaque snapshot (désactivé en tests).
+    screenshots_enabled: bool,
     /// Début de sortie du pointeur hors d'un menu ouvert (fermeture auto 300 ms).
     menu_outside_since: Option<Instant>,
     /// Début du fade-out du menu contextuel overlay (le menu reste dessiné
@@ -2527,6 +2529,7 @@ impl PalisadesApp {
             island_menu: None,
             overlay_ctx: None,
             dash_logo: HashMap::new(),
+            screenshots_enabled: runtime,
             menu_outside_since: None,
             menu_fade_start: None,
         }
@@ -4333,6 +4336,13 @@ impl PalisadesApp {
             t.set_suspended(suspend);
         }
     }
+    /// Capture le bureau pour un snapshot (uniquement en mode runtime).
+    fn take_snapshot_screenshot(&self, id: &str) -> Option<String> {
+        if !self.screenshots_enabled {
+            return None;
+        }
+        crate::platform::screenshot::capture_snapshot(id)
+    }
     /// Capture un snapshot (layout + thème + opacité globale) puis applique la
     /// limite `max_snapshots` (les plus anciens sont supprimés en premier).
     fn push_snapshot(&mut self, kind: &str, name: Option<String>) {
@@ -4342,7 +4352,10 @@ impl PalisadesApp {
         let default_name = format!("Snapshot {}", self.config.snapshots.len() + 1);
         let (scr_w, scr_h) = dwm::screen_size();
         let ppp = self.ui_ppp.max(0.01);
+        let id = crate::core::container::new_id();
+        let screenshot_path = self.take_snapshot_screenshot(&id);
         let snap = crate::core::config::Snapshot {
+            id,
             name: name.unwrap_or(default_name),
             created_at: stamp,
             containers: self.config.containers.clone(),
@@ -4352,6 +4365,7 @@ impl PalisadesApp {
             global_opacity: self.config.settings.global_opacity,
             screen_w: scr_w as f32 / ppp,
             screen_h: scr_h as f32 / ppp,
+            screenshot_path,
         };
         self.config.snapshots.push(snap);
         self.trim_snapshots();
@@ -4359,7 +4373,8 @@ impl PalisadesApp {
     fn trim_snapshots(&mut self) {
         let max = self.config.settings.max_snapshots.max(1);
         while self.config.snapshots.len() > max {
-            self.config.snapshots.remove(0);
+            let s = self.config.snapshots.remove(0);
+            crate::platform::screenshot::remove_snapshot_file(s.screenshot_path.as_deref());
         }
     }
     /// Auto-hide réel : un container `auto_hide` se replie après son délai
@@ -10884,6 +10899,33 @@ mod tests {
         assert!(!out.shapes.is_empty());
         let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
+    fn snapshot_desktop_screenshot_is_loaded_for_preview_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        let img = image::RgbaImage::from_pixel(64, 36, image::Rgba([20, 30, 40, 255]));
+        let p = std::env::temp_dir().join(format!(
+            "palisades_snap_shot_test_{}.png",
+            std::process::id()
+        ));
+        image::DynamicImage::ImageRgba8(img)
+            .save_with_format(&p, image::ImageFormat::Png)
+            .unwrap();
+        app.push_snapshot("Manual", Some("Shot".to_string()));
+        assert!(app.config.snapshots.last().unwrap().screenshot_path.is_none());
+        let n = app.config.snapshots.len();
+        app.config.snapshots[n - 1].screenshot_path =
+            Some(p.to_string_lossy().to_string());
+        app.dash_page = DashPage::Snapshots;
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        assert!(
+            app.dash_logo.keys().any(|k| k.starts_with("snap|")),
+            "texture de capture chargée pour l'aperçu"
+        );
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

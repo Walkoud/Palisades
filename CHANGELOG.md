@@ -1,5 +1,12 @@
 # Changelog
 
+### Performance, défauts Football, capture bureau des snapshots et export .NET (2026-12-21, 0.3.1)
+- **App Settings** : carte Performance (pause plein écran + CPU/RAM) déplacée au-dessus de Updates.
+- **Football** : nouveaux utilisateurs sans favoris → défauts de l'ancien .NET (`DateFormat` `daynumeric`, mêmes ligues/refresh/options).
+- **Snapshots** : capture réelle du bureau en PNG dans `%LOCALAPPDATA%\Palisades\snapshots` affichée en miniature et en aperçu agrandi (repli schématique si absente) ; fichiers nettoyés à la suppression ; `ScreenshotPath` .NET importé.
+- **Export config** : même format JSON PascalCase que l'ancien Palisades .NET (+ `RustConfig` pour un aller-retour Rust sans perte) ; l'import config accepte les exports .NET, l'ancien format Rust et le nouveau format.
+- Version 0.3.1 ; 105 tests verts.
+
 ### App Settings footer et mise à jour automatique (2026-12-21, 0.3.0)
 - **Bas de page App Settings** : carte Palisades (logo, `Version v0.3.0 · Walkoud`), boutons ronds GitHub (`github.com/Walkoud/Palisades`) et Buy Me a Coffee (`buymeacoffee.com/walkoud`), section Contributors avec avatars ronds (Walkoud, Xstoudi).
 - **Mise à jour auto** : vérification des releases Rust sur GitHub au démarrage puis toutes les 6 h (et bouton `Check for updates`) dans un worker dédié ; téléchargement silencieux de `Palisades_setup.exe` dans `%TEMP%`, bouton `Restart & update to vX` (lance l'installeur en mode silencieux puis ferme l'app), fallback `Open release page`. Les releases .NET `v2.x` sont ignorées.

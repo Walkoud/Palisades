@@ -52,6 +52,17 @@ impl IconCache {
 }
 
 pub fn texture_from_bytes(ctx: &egui::Context, key: &str, bytes: &[u8], cache: &mut HashMap<String, egui::TextureHandle>) -> Option<egui::TextureHandle> {
+    texture_from_bytes_capped(ctx, key, bytes, cache, 128)
+}
+
+/// Variante avec dimension maximale choisie (aperçus de snapshots en 1280 px).
+pub fn texture_from_bytes_capped(
+    ctx: &egui::Context,
+    key: &str,
+    bytes: &[u8],
+    cache: &mut HashMap<String, egui::TextureHandle>,
+    max_size: u32,
+) -> Option<egui::TextureHandle> {
     if let Some(t) = cache.get(key) {
         return Some(t.clone());
     }
@@ -61,8 +72,8 @@ pub fn texture_from_bytes(ctx: &egui::Context, key: &str, bytes: &[u8], cache: &
     // et donne des armoiries pixelisées. On plafonne à 128 px puis on active
     // les mipmaps (egui_glow les génère).
     let max_dim = img.width().max(img.height());
-    if max_dim > 128 {
-        let scale = 128.0 / max_dim as f32;
+    if max_dim > max_size {
+        let scale = max_size as f32 / max_dim as f32;
         let nw = ((img.width() as f32 * scale).round() as u32).max(1);
         let nh = ((img.height() as f32 * scale).round() as u32).max(1);
         img = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
