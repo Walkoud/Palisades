@@ -408,9 +408,10 @@ fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Construit l'objet activity envoyé à Discord (même forme que l'ancien .NET :
-/// name = titre pour l'en-tête « Listening to {titre} », details = titre,
-/// state = artiste, cover en URL https brute dans large_image).
+/// Construit l'objet activity envoyé à Discord. Discord ignore/retire le champ
+/// `name` en RPC local et affiche le nom de l'application (« Palisades ») ;
+/// `status_display_type = 2` (Details) force la ligne de statut à afficher
+/// `details`, qui contient donc « Titre • Artiste ».
 fn build_activity(upd: &DiscordUpdate, cover_url: &str) -> serde_json::Value {
     let title = upd.title.trim();
     let artist = upd.artist.trim();
@@ -418,8 +419,9 @@ fn build_activity(upd: &DiscordUpdate, cover_url: &str) -> serde_json::Value {
 
     if upd.idle || !has_track {
         let mut act = serde_json::json!({
-            "details": "Palisades",
-            "assets": { "large_image": "palisades", "large_text": "Palisades" }
+            "details": "No music playing",
+            "status_display_type": 2,
+            "assets": { "large_image": "palisades", "large_text": "Now Playing" }
         });
         add_buttons(&mut act, upd);
         return act;
@@ -428,55 +430,59 @@ fn build_activity(upd: &DiscordUpdate, cover_url: &str) -> serde_json::Value {
     let kind = activity_type_for(title, artist, &upd.app);
 
     if upd.private {
+        let visible = match kind {
+            ACTIVITY_WATCHING => "Watching",
+            _ => "Listening to music",
+        };
         let mut act = serde_json::json!({
             "type": kind,
-            "name": "Palisades",
-            "details": "Palisades",
-            "assets": { "large_image": "palisades", "large_text": "Palisades" }
+            "status_display_type": 2,
+            "details": visible,
+            "assets": { "large_image": "palisades", "large_text": "Now Playing" }
         });
         add_buttons(&mut act, upd);
         return act;
     }
 
     let paused = !upd.playing;
-    let header = if !title.is_empty() { title } else { "Palisades" };
+    let status_text = match (title.is_empty(), artist.is_empty()) {
+        (false, false) => format!("{} • {}", title, artist),
+        (false, true) => title.to_string(),
+        (true, false) => artist.to_string(),
+        (true, true) => "Now Playing".to_string(),
+    };
     let mut act = serde_json::json!({
         "type": kind,
-        "name": truncate(header, 120)
+        "status_display_type": 2,
+        "name": truncate(&status_text, 120),
+        "details": truncate(&status_text, 120)
     });
-    let details = if !title.is_empty() { title } else { artist };
-    act["details"] = serde_json::json!(truncate(details, 120));
-    let state = if paused {
-        if artist.is_empty() {
+    if paused {
+        let state = if artist.is_empty() {
             "⏸ Paused".to_string()
         } else {
             format!("⏸ Paused • {}", artist)
-        }
-    } else {
-        artist.to_string()
-    };
-    if !state.is_empty() {
+        };
         act["state"] = serde_json::json!(truncate(&state, 120));
     }
 
+    let app_text = if upd.show_app && !upd.app.is_empty() {
+        upd.app.clone()
+    } else {
+        "Now Playing".to_string()
+    };
     let cover = cover_url.trim();
     let assets = if upd.show_cover && !cover.is_empty() {
-        let where_text = if upd.show_app && !upd.app.is_empty() {
-            format!("Palisades - {}", upd.app)
-        } else {
-            "Palisades".to_string()
-        };
         serde_json::json!({
             "large_image": cover,
-            "large_text": truncate(&where_text, 120),
+            "large_text": truncate(&app_text, 120),
             "small_image": "palisades",
-            "small_text": "Palisades"
+            "small_text": "Now Playing"
         })
     } else {
-        let app_text = if !upd.app.is_empty() { &upd.app } else { "Palisades" };
         serde_json::json!({
             "large_image": "palisades",
-            "large_text": truncate(app_text, 120)
+            "large_text": truncate(&app_text, 120)
         })
     };
     act["assets"] = assets;
@@ -746,31 +752,37 @@ mod tests {
     fn activity_payload_matches_legacy_layout() {
         let music = build_activity(&upd("Song", "Artist", "Spotify"), "");
         assert_eq!(music["type"], ACTIVITY_LISTENING);
-        assert_eq!(music["name"], "Song");
-        assert_eq!(music["details"], "Song");
-        assert_eq!(music["state"], "Artist");
+        assert_eq!(music["status_display_type"], 2);
+        assert_eq!(music["name"], "Song • Artist");
+        assert_eq!(music["details"], "Song • Artist");
+        assert!(music.get("state").is_none());
         assert_eq!(music["assets"]["large_image"], "palisades");
         assert_eq!(music["assets"]["large_text"], "Spotify");
         assert!(music["timestamps"]["start"].is_i64());
+        assert!(!music.to_string().contains("Palisades"));
 
         let video = build_activity(&upd("Video", "Channel", "msedge"), "");
         assert_eq!(video["type"], ACTIVITY_WATCHING);
-        assert_eq!(video["name"], "Video");
-        assert_eq!(video["details"], "Video");
-        assert_eq!(video["state"], "Channel");
+        assert_eq!(video["status_display_type"], 2);
+        assert_eq!(video["name"], "Video • Channel");
+        assert_eq!(video["details"], "Video • Channel");
+        assert!(video.get("state").is_none());
 
         let mut cover_upd = upd("Song", "Artist", "Spotify");
         cover_upd.position_s = 42.0;
         let with_cover = build_activity(&cover_upd, "https://itunes.apple.com/art.jpg");
         assert_eq!(with_cover["assets"]["large_image"], "https://itunes.apple.com/art.jpg");
-        assert_eq!(with_cover["assets"]["large_text"], "Palisades - Spotify");
+        assert_eq!(with_cover["assets"]["large_text"], "Spotify");
         assert_eq!(with_cover["assets"]["small_image"], "palisades");
+        assert_eq!(with_cover["assets"]["small_text"], "Now Playing");
+        assert!(!with_cover.to_string().contains("Palisades"));
         let start = with_cover["timestamps"]["start"].as_i64().unwrap();
         assert!((start - (now_unix_secs() - 42)).abs() <= 2);
 
         let mut paused = upd("Song", "Artist", "Spotify");
         paused.playing = false;
         let p = build_activity(&paused, "");
+        assert_eq!(p["details"], "Song • Artist");
         assert_eq!(p["state"], "⏸ Paused • Artist");
         assert!(p.get("timestamps").is_none());
     }
@@ -781,17 +793,21 @@ mod tests {
         priv_upd.private = true;
         let private = build_activity(&priv_upd, "https://example.com/cover.jpg");
         assert_eq!(private["type"], ACTIVITY_WATCHING);
-        assert_eq!(private["name"], "Palisades");
-        assert_eq!(private["details"], "Palisades");
+        assert!(private.get("name").is_none());
+        assert_eq!(private["details"], "Watching");
+        assert_eq!(private["status_display_type"], 2);
         assert_eq!(private["assets"]["large_image"], "palisades");
         assert!(private.get("state").is_none());
         assert!(private.get("timestamps").is_none());
+        assert!(!private.to_string().contains("Palisades"));
 
         let mut idle = upd("", "", "");
         idle.idle = true;
         let idle_act = build_activity(&idle, "");
-        assert_eq!(idle_act["details"], "Palisades");
+        assert_eq!(idle_act["details"], "No music playing");
+        assert_eq!(idle_act["status_display_type"], 2);
         assert!(idle_act.get("name").is_none());
+        assert!(!idle_act.to_string().contains("Palisades"));
 
         let mut clear = upd("Song", "Artist", "Spotify");
         clear.visible = false;

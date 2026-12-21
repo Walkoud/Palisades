@@ -378,3 +378,11 @@ Décision : (1) ajout du mode de vue `DetailsDate` (libellé « Details + Date �
 Raison : demandes utilisateur : ajouter un autre mode Details avec la date ; « listening etc ça marche pas, je veux listening titre + artiste et si possible la couverture aussi » — l'ancien Palisades .NET plaçait le titre dans `name` (en-tête Listening to), le titre en `details`, l'artiste en `state`, et résolvait une couverture dynamique par URL.
 
 Conséquence : aucune dépendance nouvelle (`ureq` déjà présent pour Radio/Football/Updater) ; 117 tests verts (rendu Details + Date conteneur et Android, parseurs iTunes/Piped/YouTube et encodage URL, payload Discord legacy : name/details/state, cover, pause, privé, idle, clear, boutons), version 0.3.6.
+
+## ADR-054 - Discord : statut « Titre • Artiste » via status_display_type Details (2026-12-21, accepté)
+
+Décision : Discord RPC retire/ignore le champ `name` (vérifié par sonde IPC : la réponse SET_ACTIVITY ne renvoie que `details`, `state`, `status_display_type`, `type`), donc l'application reste affichée comme « Palisades » dans la ligne « Écoute … ». L'activité active envoie `status_display_type = 2` (Details) et `details` = « Titre • Artiste » (ou le seul champ non vide), `name` conservé par compatibilité ; `state` n'est plus envoyé qu'en pause (« ⏸ Paused • Artiste »). Les infobulles de cover (`large_text`/`small_text`) n'affichent plus « Palisades » (app ou « Now Playing ») ; mode privé (`Watching`/`Listening to music`) et idle (`No music playing`) sans Palisades. Couvre et timer inchangés.
+
+Raison : demande utilisateur : « ça met tjr "Écoute Palisades" faut pas qu'on voit Palisades mais le nom de la musique + artiste ».
+
+Conséquence : aucune dépendance nouvelle ; 117 tests verts (payload actif sans Palisades, `details` Titre • Artiste, `status_display_type = 2`, pause, privé, idle), version 0.3.7.

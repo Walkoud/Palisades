@@ -53,11 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.6
+          name: Palisades Rust 0.3.7
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
-            - View mode : nouveau mode « Details + Date » (icone, nom, date de modification) dans les conteneurs et dossiers Android
+            - Discord Rich Presence : ligne de statut « Ecoute <Titre> - <Artiste> » (status_display_type Details) au lieu de « Ecoute Palisades » ; textes d'infobulle sans « Palisades »
+            - View mode : mode « Details + Date » (icone, nom, date de modification) dans les conteneurs et dossiers Android
             - Discord Rich Presence : en-tete « Listening to {titre} » + details = titre + state = artiste, cover dynamique (iTunes / YouTube), pause, prive, idle et effacement quand rien ne joue ; reconnexion auto si Discord demarre apres Palisades
             - Menu hamburger : position fixe a l'ouverture (ne descend plus quand le conteneur/curtain se ferme), curtain maintenu ouvert tant que le menu est affiche
             - Discord : type Listening (musique) ou Watching (videos/navigateur) selon l'app

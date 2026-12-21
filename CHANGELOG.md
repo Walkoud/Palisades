@@ -1,5 +1,9 @@
 # Changelog
 
+### Discord : statut « Écoute <Titre> • <Artiste> » sans Palisades (2026-12-21, 0.3.7)
+- **Discord Rich Presence** : Discord retire le champ `name` en RPC local et affiche le nom de l'application (« Palisades ») dans la ligne « Écoute … ». L'activité envoie désormais `status_display_type = 2` (Details) avec `details` = « Titre • Artiste » : la ligne de statut affiche le morceau et l'artiste, la carte garde le titre/artiste, la cover et le timer. Les textes d'infobulle (`large_text`/`small_text`) n'affichent plus « Palisades » ; en pause, `state` = « ⏸ Paused • Artiste ». Mode privé : « Watching » / « Listening to music » ; idle : « No music playing ».
+- Version 0.3.7 ; 117 tests verts.
+
 ### View mode Details + Date et Discord Rich Presence complet (2026-12-21, 0.3.6)
 - **View mode « Details + Date »** : nouveau mode de vue dans le menu hamburger (conteneurs classiques et panneau Android) affichant l'icône, le nom et la date de modification de chaque élément (date mise en cache ; « Link » pour les URLs).
 - **Discord Rich Presence** : alignement sur l'ancien .NET : `name` = titre (en-tête « Listening to {titre} » / « Watching {titre} »), `details` = titre, `state` = artiste (ou « ⏸ Paused • artiste »), cover dynamique en URL https brute résolue en arrière-plan (iTunes Search pour la musique, recherche YouTube/Piped et miniature i.ytimg.com pour les navigateurs), `large_text` « Palisades - app », mode privé, idle, boutons http(s), timer calé sur la position, et `activity: null` quand rien ne doit être affiché. Reconnexion automatique toutes les 20 s si Discord n'était pas lancé. Nouveau réglage `show_cover` (Show cover art) activé par défaut.
