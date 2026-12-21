@@ -3,7 +3,7 @@
 ### Défauts par type de conteneur et aperçu dans Defaults (2026-12-21, 0.3.8)
 - **Snapshots** : l'aperçu agrandi ne se referme plus instantanément à l'ouverture (le clic d'ouverture était relu comme clic de fermeture dans la même frame).
 - **Defaults** : sélecteur du type ciblé (Standard Container, Android Folder, SVG Button Container, Folder Portal) ; chaque type conserve ses propres défauts (`type_defaults`) utilisés à la création, au Reset to Defaults, Save Defaults et Set as default. Aperçu schématique en direct du défaut sélectionné et bouton « Use as default » pour reprendre les réglages d'un conteneur existant sans ses raccourcis.
-- Version 0.3.8 ; non buildé ni testé (demande utilisateur).
+- Version 0.3.8 ; 117 tests verts, release buildée et relancée.
 
 ### Discord : statut « Écoute <Titre> • <Artiste> » sans Palisades (2026-12-21, 0.3.7)
 - **Discord Rich Presence** : Discord retire le champ `name` en RPC local et affiche le nom de l'application (« Palisades ») dans la ligne « Écoute … ». L'activité envoie désormais `status_display_type = 2` (Details) avec `details` = « Titre • Artiste » : la ligne de statut affiche le morceau et l'artiste, la carte garde le titre/artiste, la cover et le timer. Les textes d'infobulle (`large_text`/`small_text`) n'affichent plus « Palisades » ; en pause, `state` = « ⏸ Paused • Artiste ». Mode privé : « Watching » / « Listening to music » ; idle : « No music playing ».
