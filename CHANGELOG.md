@@ -1,5 +1,11 @@
 # Changelog
 
+### Themes Manager : aperçu Defaults, thème dans Defaults et application par conteneurs cochés (2026-12-21, 0.3.9)
+- **Themes Manager** : l'aperçu utilise le même rendu que la page Defaults (carte conteneur avec en-tête, couleurs, coins, icônes) ; un thème XAML personnalisé n'est plus appliqué automatiquement à tous les conteneurs au clic.
+- **Application sélective** : liste de conteneurs à cocher avec boutons « Check all » / « Uncheck all » et bouton « Apply to Checked Containers (N) » pour appliquer le thème sélectionné aux seuls conteneurs cochés.
+- **Defaults** : sélecteur « Theme » dans Default Colors pour appliquer un thème prédéfini ou XAML personnalisé au défaut du type sélectionné.
+- Version 0.3.9 ; 117 tests verts, release buildée et relancée.
+
 ### Défauts par type de conteneur et aperçu dans Defaults (2026-12-21, 0.3.8)
 - **Snapshots** : l'aperçu agrandi ne se referme plus instantanément à l'ouverture (le clic d'ouverture était relu comme clic de fermeture dans la même frame).
 - **Defaults** : sélecteur du type ciblé (Standard Container, Android Folder, SVG Button Container, Folder Portal) ; chaque type conserve ses propres défauts (`type_defaults`) utilisés à la création, au Reset to Defaults, Save Defaults et Set as default. Aperçu schématique en direct du défaut sélectionné et bouton « Use as default » pour reprendre les réglages d'un conteneur existant sans ses raccourcis.

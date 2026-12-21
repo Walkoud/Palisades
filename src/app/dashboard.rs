@@ -141,6 +141,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Defaults, "Behavior", "Only native shell menu on right-click", "shell context menu"),
     (DashPage::Defaults, "Behavior", "Use shell context menu", "shell context menu"),
     (DashPage::Defaults, "Behavior", "Auto-sort new desktop shortcuts", "autosort"),
+    (DashPage::Defaults, "Default Colors", "Theme", "theme preset colors"),
     (DashPage::Defaults, "Default Colors", "Header Background", "color"),
     (DashPage::Defaults, "Default Colors", "Body Background", "color"),
     (DashPage::Defaults, "Default Colors", "Gradient", "gradient"),
@@ -161,6 +162,9 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Snapshots, "Snapshots", "Snapshots", "save restore snapshot layout"),
     // --- Themes ---
     (DashPage::Themes, "Themes Manager", "Themes Manager", "theme xaml create apply"),
+    (DashPage::Themes, "Themes Manager", "Check all", "theme containers selection check all"),
+    (DashPage::Themes, "Themes Manager", "Uncheck all", "theme containers selection uncheck all"),
+    (DashPage::Themes, "Themes Manager", "Apply to Checked Containers", "theme apply checked containers"),
     // --- Plugins ---
     (DashPage::Plugins, "Plugins Manager", "Plugins Manager", "plugins widgets gadgets"),
     (DashPage::Plugins, "Football Settings", "Show Crests", "football logos"),
@@ -731,6 +735,82 @@ fn shortcut_lines_combo(ui: &mut Ui, id_salt: &str, c: &mut Container) -> bool {
     } else {
         false
     }
+}
+
+/// Theme pret a etre affiche dans l'apercu et applique a des conteneurs
+/// (presets integres ou themes XAML personnalises).
+#[derive(Clone)]
+struct ThemeStyle {
+    name: String,
+    header: String,
+    body: String,
+    title: String,
+    labels: String,
+    border: String,
+    corner: Option<f32>,
+}
+
+impl ThemeStyle {
+    fn from_preset(t: &theme::Theme) -> Self {
+        ThemeStyle {
+            name: t.name.to_string(),
+            header: t.header.to_string(),
+            body: t.body.to_string(),
+            title: t.title.to_string(),
+            labels: t.labels.to_string(),
+            border: t.border.to_string(),
+            corner: None,
+        }
+    }
+
+    fn from_custom(t: &theme::XamlTheme) -> Self {
+        ThemeStyle {
+            name: t.name.clone(),
+            header: t.header.clone(),
+            body: t.body.clone(),
+            title: t.title.clone(),
+            labels: t.labels.clone(),
+            border: t.border.clone(),
+            corner: Some(t.corner),
+        }
+    }
+
+    fn preview_container(&self) -> Container {
+        let mut c = Container::default();
+        c.name = "Minecraft Castle".to_string();
+        c.header_color = self.header.clone();
+        c.body_color = self.body.clone();
+        c.title_color = self.title.clone();
+        c.labels_color = self.labels.clone();
+        c.border_color = self.border.clone();
+        c.show_border = true;
+        c.container_theme_name = self.name.clone();
+        if let Some(cr) = self.corner {
+            c.corner_radius = cr;
+        }
+        c
+    }
+
+    fn apply_to(&self, c: &mut Container) {
+        c.header_color = self.header.clone();
+        c.body_color = self.body.clone();
+        c.title_color = self.title.clone();
+        c.labels_color = self.labels.clone();
+        c.border_color = self.border.clone();
+        if let Some(cr) = self.corner {
+            c.corner_radius = cr;
+        }
+        c.container_theme_name = self.name.clone();
+    }
+}
+
+fn all_theme_styles() -> Vec<ThemeStyle> {
+    let mut out: Vec<ThemeStyle> = theme::custom_themes()
+        .iter()
+        .map(ThemeStyle::from_custom)
+        .collect();
+    out.extend(theme::presets().iter().map(ThemeStyle::from_preset));
+    out
 }
 
 fn container_type_label(c: &Container) -> &'static str {
@@ -3726,6 +3806,34 @@ impl PalisadesApp {
         });
         arctic_card_if(ui, "Default Colors", |ui| {
             let d = self.config.default_for_type_mut(&cur_type);
+            field_label(ui, "Theme");
+            let cur_theme = if d.container_theme_name.is_empty() {
+                "Custom".to_string()
+            } else {
+                d.container_theme_name.clone()
+            };
+            let styles = all_theme_styles();
+            egui::ComboBox::from_id_salt("default_theme_combo")
+                .width(200.0)
+                .selected_text(cur_theme)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(d.container_theme_name.is_empty(), "Custom")
+                        .clicked()
+                    {
+                        d.container_theme_name.clear();
+                        changed = true;
+                    }
+                    for t in &styles {
+                        if ui
+                            .selectable_label(d.container_theme_name == t.name, t.name.as_str())
+                            .clicked()
+                        {
+                            t.apply_to(d);
+                            changed = true;
+                        }
+                    }
+                });
             field_label(ui, "Header Background");
             changed |= color_swatches(ui, &mut d.header_color);
             hex_field(ui, "Custom", &mut d.header_color);
@@ -4278,8 +4386,18 @@ impl PalisadesApp {
         } else {
             self.config.settings.theme_name.clone()
         };
-        let cur = theme::by_name(&cur_theme_name);
         let customs = theme::custom_themes();
+        let cur = customs
+            .iter()
+            .find(|t| t.name == cur_theme_name)
+            .map(ThemeStyle::from_custom)
+            .or_else(|| {
+                presets
+                    .iter()
+                    .find(|t| t.name == cur_theme_name)
+                    .map(ThemeStyle::from_preset)
+            })
+            .unwrap_or_else(|| ThemeStyle::from_preset(&theme::by_name("Dark")));
         arctic_card_named(ui, "Themes Manager", |ui| {
             let inner_w = ui.available_width();
             // En-tête : titre 16 SemiBold accent + Open Themes Folder.
@@ -4338,7 +4456,6 @@ impl PalisadesApp {
         changed: &mut bool,
     ) {
         let mut del_custom: Option<String> = None;
-        let mut apply_all_custom: Option<theme::XamlTheme> = None;
         let entries: Vec<(String, bool, Option<theme::XamlTheme>)> = customs
             .iter()
             .map(|t| (t.name.clone(), true, Some(t.clone())))
@@ -4409,19 +4526,7 @@ impl PalisadesApp {
                     }
                 }
                 self.config.settings.theme_name = name.clone();
-                if let Some(t) = &custom {
-                    apply_all_custom = Some(t.clone());
-                }
                 *changed = true;
-            }
-        }
-        if let Some(t) = apply_all_custom {
-            for c in self.config.containers.iter_mut() {
-                c.header_color = t.header.clone();
-                c.body_color = t.body.clone();
-                c.title_color = t.title.clone();
-                c.labels_color = t.labels.clone();
-                c.corner_radius = t.corner;
             }
         }
         if let Some(name) = del_custom {
@@ -4450,96 +4555,85 @@ impl PalisadesApp {
     /// Colonne droite Themes Manager : Sync + aperçu 260x170 ("Minecraft Castle",
     /// "Shortcuts Preview", 3 cases 42x42), Style & Theme Customization, Apply to
     /// All Containers, Apply to Specific Container, Create theme from container.
-    fn themes_preview_ui(&mut self, ui: &mut Ui, width: f32, cur: &theme::Theme, changed: &mut bool) {
-        ui.label(egui::RichText::new("Sync").font(semibold(14.0)).color(ACCENT));
+    fn themes_preview_ui(&mut self, ui: &mut Ui, width: f32, cur: &ThemeStyle, changed: &mut bool) {
+        ui.label(egui::RichText::new("Preview").font(semibold(14.0)).color(ACCENT));
         ui.add_space(8.0);
-        let pw = 260.0f32.min(width.max(120.0));
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(pw, 170.0), Sense::hover());
-        let p = ui.painter().clone();
-        p.rect_filled(rect, CornerRadius::same(12), theme::parse_color(cur.body, 1.0));
-        let head = Rect::from_min_size(rect.left_top(), Vec2::new(pw, 32.0));
-        p.rect_filled(head, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, theme::parse_color(cur.header, 1.0));
-        p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, theme::parse_color(cur.border, 1.0)), egui::StrokeKind::Inside);
-        p.text(
-            Pos2::new(rect.left() + 10.0, head.center().y),
-            egui::Align2::LEFT_CENTER,
-            "Minecraft Castle",
-            FontId::new(12.0, semibold_family()),
-            theme::parse_color(cur.title, 1.0),
-        );
-        p.text(
-            Pos2::new(rect.left() + 12.0, rect.top() + 32.0 + 12.0),
-            egui::Align2::LEFT_TOP,
-            "Shortcuts Preview",
-            FontId::new(11.0, semibold_family()),
-            theme::parse_color(cur.labels, 1.0),
-        );
-        for (k, glyph) in ["⛏", "⚔", "📦"].iter().enumerate() {
-            let br = Rect::from_min_size(
-                Pos2::new(rect.left() + 14.0 + k as f32 * 46.0, rect.top() + 32.0 + 12.0 + 20.0),
-                Vec2::new(42.0, 42.0),
-            );
-            p.rect_filled(br, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
-            p.rect_stroke(br, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x15)), egui::StrokeKind::Inside);
-            p.text(br.center(), egui::Align2::CENTER_CENTER, *glyph, FontId::proportional(18.0), Color32::WHITE);
-        }
+        let preview_c = cur.preview_container();
+        paint_default_preview(ui, &preview_c);
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Style & Theme Customization").font(semibold(14.0)).color(ACCENT));
         ui.add_space(8.0);
         let btn_w = 260.0f32.min(width.max(120.0));
-        let apply_btn = egui::Button::new(egui::RichText::new("Apply to All Containers").color(ACCENT))
-            .fill(GUI_CARD)
-            .stroke(Stroke::new(1.0, GUI_BORDER))
-            .min_size(Vec2::new(btn_w, 30.0));
-        if ui.add(apply_btn).clicked() {
-            for c in self.config.containers.iter_mut() {
-                c.header_color = cur.header.to_string();
-                c.body_color = cur.body.to_string();
-                c.title_color = cur.title.to_string();
-                c.labels_color = cur.labels.to_string();
-                c.container_theme_name = cur.name.to_string();
-            }
-            *changed = true;
-        }
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Apply to Specific Container:").size(11.0).color(GUI_TEXT));
-        ui.add_space(2.0);
-        if let Some(i) = self.theme_apply_idx {
-            if i >= self.config.containers.len() {
-                self.theme_apply_idx = None;
-            }
-        }
-        let apply_label = self
-            .theme_apply_idx
-            .and_then(|i| self.config.containers.get(i))
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "Select container".to_string());
         let combo_w = (btn_w - 66.0).max(80.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-            egui::ComboBox::from_id_salt("theme_apply_specific")
-                .width(combo_w)
-                .selected_text(truncate_name(&apply_label, 22))
-                .show_ui(ui, |ui| {
-                    for i in 0..self.config.containers.len() {
-                        let nm = self.config.containers[i].name.clone();
-                        if ui.selectable_label(self.theme_apply_idx == Some(i), nm).clicked() {
-                            self.theme_apply_idx = Some(i);
+        let containers: Vec<(String, String)> = self
+            .config
+            .containers
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone()))
+            .collect();
+        if containers.is_empty() {
+            ui.label(
+                egui::RichText::new("No containers to apply this theme to.")
+                    .size(11.0)
+                    .color(SMALL),
+            );
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Check all").clicked() {
+                    for (id, _) in &containers {
+                        self.theme_checked.insert(id.clone());
+                    }
+                }
+                if ui.button("Uncheck all").clicked() {
+                    self.theme_checked.clear();
+                }
+                let selected_n = containers
+                    .iter()
+                    .filter(|(id, _)| self.theme_checked.contains(id))
+                    .count();
+                ui.label(
+                    egui::RichText::new(format!("{} checked", selected_n))
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("theme_checked_containers")
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    for (id, name) in &containers {
+                        let mut checked = self.theme_checked.contains(id);
+                        if ui.checkbox(&mut checked, name).changed() {
+                            if checked {
+                                self.theme_checked.insert(id.clone());
+                            } else {
+                                self.theme_checked.remove(id);
+                            }
                         }
                     }
                 });
-            if ui.add(egui::Button::new(egui::RichText::new("Apply").color(ACCENT))).clicked() {
-                if let Some(i) = self.theme_apply_idx.filter(|i| *i < self.config.containers.len()) {
-                    let c = &mut self.config.containers[i];
-                    c.header_color = cur.header.to_string();
-                    c.body_color = cur.body.to_string();
-                    c.title_color = cur.title.to_string();
-                    c.labels_color = cur.labels.to_string();
-                    c.container_theme_name = cur.name.to_string();
-                    *changed = true;
+            ui.add_space(6.0);
+            let selected_n = containers
+                .iter()
+                .filter(|(id, _)| self.theme_checked.contains(id))
+                .count();
+            let apply_btn = egui::Button::new(
+                egui::RichText::new(format!("Apply to Checked Containers ({})", selected_n))
+                    .color(ACCENT),
+            )
+            .fill(GUI_CARD)
+            .stroke(Stroke::new(1.0, GUI_BORDER))
+            .min_size(Vec2::new(btn_w, 30.0));
+            if ui.add_enabled(selected_n > 0, apply_btn).clicked() {
+                for c in self.config.containers.iter_mut() {
+                    if self.theme_checked.contains(&c.id) {
+                        cur.apply_to(c);
+                    }
                 }
+                *changed = true;
             }
-        });
+        }
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Create theme from container").font(semibold(14.0)).color(ACCENT));
         ui.add_space(8.0);
@@ -4582,22 +4676,6 @@ impl PalisadesApp {
             let w = (btn_w - 80.0).max(80.0);
             arctic_text_edit(ui, &mut self.new_theme_name, w, "Optional (default: container name)");
         });
-        let apply_selected = egui::Button::new(egui::RichText::new("Apply selected theme to container").color(ACCENT))
-            .fill(GUI_CARD)
-            .stroke(Stroke::new(1.0, GUI_BORDER))
-            .min_size(Vec2::new(btn_w, 28.0));
-        if ui.add(apply_selected).clicked() {
-            let target = self.theme_apply_idx.or(self.theme_source_idx);
-            if let Some(i) = target.filter(|i| *i < self.config.containers.len()) {
-                let c = &mut self.config.containers[i];
-                c.header_color = cur.header.to_string();
-                c.body_color = cur.body.to_string();
-                c.title_color = cur.title.to_string();
-                c.labels_color = cur.labels.to_string();
-                c.container_theme_name = cur.name.to_string();
-                *changed = true;
-            }
-        }
         if create_now {
             if let Some(i) = self.theme_source_idx.filter(|i| *i < self.config.containers.len()) {
                 let c = self.config.containers[i].clone();

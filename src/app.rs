@@ -404,8 +404,9 @@ struct PalisadesApp {
     new_theme_name: String,
     theme_status: String,
     /// Sélections des combos Themes Manager (apply / create source).
-    theme_apply_idx: Option<usize>,
     theme_source_idx: Option<usize>,
+    /// Conteneurs coches pour l'application d'un theme (IDs de conteneurs).
+    theme_checked: HashSet<String>,
     /// Plugin sélectionné dans Plugins Manager.
     plugin_selected: Option<usize>,
     /// Activité de la recherche inline (inactivité 3 s = fermeture .NET).
@@ -3110,8 +3111,8 @@ impl PalisadesApp {
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
-            theme_apply_idx: None,
             theme_source_idx: None,
+            theme_checked: HashSet::new(),
             plugin_selected: None,
             search_activity: HashMap::new(),
             editing_widget_title: None,

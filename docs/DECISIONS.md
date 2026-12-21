@@ -394,3 +394,11 @@ Décision : `AppConfig` ajoute `type_defaults: HashMap<String, Container>` (`#[s
 Raison : demande utilisateur : choisir dans Defaults le type de conteneur concerné (Android, conteneur, SVG…), voir un aperçu, et pouvoir prendre un conteneur existant comme défaut.
 
 Conséquence : aucune dépendance nouvelle ; build et cargo test non lancés à la demande explicite de l'utilisateur (version portée à 0.3.8).
+
+## ADR-056 - Themes Manager : aperçu Defaults, sélection par conteneur et thème dans Defaults (2026-12-21, accepté)
+
+Décision : (1) `ThemeStyle` (dashboard) unifie les thèmes prédéfinis (`theme::Theme`) et XAML personnalisés (`theme::XamlTheme`, rayon de coin inclus) pour l'aperçu, l'application et le sélecteur de Defaults. L'aperçu de la page Themes Manager réutilise `paint_default_preview` (même rendu que Defaults) avec un `Container` temporaire aux couleurs du thème sélectionné. (2) La page Themes Manager remplace les actions « Apply to All / Apply to Specific Container » par une liste de conteneurs à cocher (`PalisadesApp.theme_checked`, clés = IDs de conteneurs), boutons « Check all » / « Uncheck all », compteur et bouton « Apply to Checked Containers (N) » appliquant le thème sélectionné (couleurs, bordure, rayon custom, `container_theme_name`) aux seuls conteneurs cochés. Sélectionner un thème XAML ne l'applique plus automatiquement à tous les conteneurs. (3) La carte Default Colors de la page Defaults ajoute un sélecteur « Theme » (Custom, presets, XAML personnalisés) qui applique le thème choisi au défaut du type sélectionné.
+
+Raison : demandes utilisateur : aperçu Themes Manager identique à celui de Defaults, pouvoir choisir un thème dans Defaults et appliquer un thème en cochant des conteneurs (tout cocher / tout décocher).
+
+Conséquence : aucune dépendance nouvelle ; `theme_apply_idx` supprimé, `theme_checked` ajouté ; version 0.3.9.
