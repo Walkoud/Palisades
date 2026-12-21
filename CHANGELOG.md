@@ -1,5 +1,12 @@
 # Changelog
 
+### Installeur Windows et migration automatique depuis Palisades .NET (2026-12-21)
+- **Installeur Inno Setup** : `Palisades_setup.exe`, installation par utilisateur dans `%LOCALAPPDATA%\Programs\Palisades`, raccourci menu Démarrer + bureau optionnel, désinstalleur, icône, entrée Uninstall propre (supprime aussi la clé Run).
+- **Mise à jour depuis l'ancien .NET** : l'installeur détecte le Palisades .NET installé (HKLM/HKLM64/HKCU), arrête le processus, lance son désinstalleur en silencieux (élévation automatique si install machine-wide), nettoie le raccourci commun, installe Rust, puis réoriente l'autostart `HKCU\...\Run\Palisades` vers le nouvel exe s'il était activé. Les données `%LOCALAPPDATA%\Palisades` sont conservées.
+- **Reprise des données .NET** : au premier lancement sans config Rust, import des fichiers vivants `%LOCALAPPDATA%\Palisades` (`containers.json`, `container_defaults.json`, `plugingadgets.json`, `snapshots.json`, `notes.json`, `plugins.json`) en plus des réglages Dynamic Island / widgets ; `CustomData` JSON-chaîne normalisé en objet, type de snapshot conservé, fallback sur l'export `Palisades_config_*.json`. `Settings.autostart` synchronisé avec la clé Run au démarrage.
+- **Version** : 0.2.0 (dashboard et App Settings) ; le workflow de release ajoute `Palisades_setup.exe` à côté du zip portable.
+- Tests : 97 verts (import live legacy) ; installeur compilé et testé en installation/désinstallation silencieuse isolée (fichiers, raccourci, clé Uninstall, autostart préservé puis restauré).
+
 ### Radio : design entièrement revu et auto-relance du flux (2026-12-20)
 - **Design du widget** : icônes vectorielles dessinées (radio, loupe, lecture/pause, étoile, chevrons favoris, haut-parleur) à la place des emojis, carte now playing avec liseré accent et badge initiales/favicon, égaliseur animé pendant la lecture, bouton lecture en dégradé avec halo au survol, étoile favori dorée, pilule de statut colorée (vert lecture, ambre buffering/reconnexion, rouge erreur), puces favoris actives en accent avec défilement vertical, volume avec infobulle pourcentage.
 - **Fenêtre de recherche** : coins arrondis, titre « Find stations », fermeture par croix ou Échap, champ avec focus automatique et loupe, lignes de résultat avec badge/favicon, métadonnées `pays · tags · codec débit`, étoile favori vectorielle, station en cours surlignée en accent, état vide/erreur propre. Le statut de recherche est séparé du statut de lecture (une erreur de recherche ne coupe plus l'affichage « Playing »).

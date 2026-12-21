@@ -129,6 +129,8 @@ struct LegacyGadget {
 struct LegacySnapshot {
     name: String,
     created_at: String,
+    #[serde(rename = "Type")]
+    kind: String,
     containers: Vec<LegacyContainer>,
     gadgets: Vec<LegacyGadget>,
 }
@@ -150,6 +152,64 @@ fn num(v: &Value) -> f32 {
     v.as_f64().unwrap_or(0.0) as f32
 }
 
+/// L'ancien .NET stockait CustomData comme une chaine JSON ; la config Rust
+/// attend un objet.
+fn normalize_custom_data(v: &Value) -> Value {
+    match v {
+        Value::String(s) => {
+            let t = s.trim();
+            if t.starts_with('{') || t.starts_with('[') {
+                if let Ok(parsed) = serde_json::from_str::<Value>(t) {
+                    return parsed;
+                }
+            }
+            Value::Object(serde_json::Map::new())
+        }
+        Value::Null => Value::Object(serde_json::Map::new()),
+        other => other.clone(),
+    }
+}
+
+fn apply_legacy_notes(cfg: &mut AppConfig, notes: &[Value]) {
+    let notes_text: Vec<String> = notes
+        .iter()
+        .map(|n| match n {
+            Value::String(s) => s.clone(),
+            Value::Object(o) => o
+                .get("Text")
+                .or_else(|| o.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            _ => String::new(),
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !notes_text.is_empty()
+        && !cfg.gadgets.iter().any(|g| g.kind == GadgetKind::PostIt)
+    {
+        let mut g = GadgetInstance::new(GadgetKind::PostIt, "Post-it", 700.0, 300.0);
+        g.custom = serde_json::json!({ "text": notes_text.join("\n---\n") });
+        g.width = 260.0;
+        g.height = 180.0;
+        cfg.gadgets.push(g);
+    }
+}
+
+fn legacy_snapshot(s: &LegacySnapshot, defaults: &LegacyContainer) -> Snapshot {
+    Snapshot {
+        name: s.name.clone(),
+        created_at: s.created_at.clone(),
+        containers: s.containers.iter().map(|c| map_container(c, defaults)).collect(),
+        gadgets: s.gadgets.iter().map(map_gadget).collect(),
+        kind: if s.kind.is_empty() { "Manual".to_string() } else { s.kind.clone() },
+        theme_name: String::new(),
+        global_opacity: 0.0,
+        screen_w: 1920.0,
+        screen_h: 1080.0,
+    }
+}
+
 pub fn import_file(path: &Path) -> Result<AppConfig, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let root: LegacyRoot = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -165,38 +225,10 @@ pub fn import_file(path: &Path) -> Result<AppConfig, String> {
     cfg.snapshots = root
         .snapshots
         .iter()
-        .map(|s| Snapshot {
-            name: s.name.clone(),
-            created_at: s.created_at.clone(),
-            containers: s.containers.iter().map(|c| map_container(c, &defaults)).collect(),
-            gadgets: s.gadgets.iter().map(map_gadget).collect(),
-            kind: "Manual".to_string(),
-            theme_name: String::new(),
-            global_opacity: 0.0,
-            screen_w: 1920.0,
-            screen_h: 1080.0,
-        })
+        .map(|s| legacy_snapshot(s, &defaults))
         .collect();
     // Notes legacy -> gadget PostIt unique si présent
-    let notes_text: Vec<String> = root
-        .notes
-        .iter()
-        .map(|n| match n {
-            Value::String(s) => s.clone(),
-            Value::Object(o) => o.get("Text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            _ => String::new(),
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
-    if !notes_text.is_empty()
-        && !cfg.gadgets.iter().any(|g| g.kind == GadgetKind::PostIt)
-    {
-        let mut g = GadgetInstance::new(GadgetKind::PostIt, "Post-it", 700.0, 300.0);
-        g.custom = serde_json::json!({ "text": notes_text.join("\n---\n") });
-        g.width = 260.0;
-        g.height = 180.0;
-        cfg.gadgets.push(g);
-    }
+    apply_legacy_notes(&mut cfg, &root.notes);
     let discord_client = if !defaults.discord_client_id.is_empty() {
         defaults.discord_client_id.clone()
     } else {
@@ -342,7 +374,7 @@ fn map_gadget(l: &LegacyGadget) -> GadgetInstance {
     g.height = l.height.unwrap_or(90.0);
     g.opacity = l.opacity.unwrap_or(100.0);
     g.locked = l.is_locked;
-    g.custom = l.custom_data.clone();
+    g.custom = normalize_custom_data(&l.custom_data);
     g
 }
 
@@ -453,6 +485,95 @@ mod tests {
         assert!(cfg.settings.island_widget_custom.contains_key("football"));
         assert!(cfg.settings.island_widget_custom.contains_key("nowplaying"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imports_live_legacy_local_data() {
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_legacy_local_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let container = serde_json::json!({
+            "Identifier": "c1",
+            "Name": "Medias",
+            "X": 12.0,
+            "Y": 34.0,
+            "Width": 200.0,
+            "Height": 300.0,
+            "FolderPortalPath": "C:\\Users\\test\\Downloads",
+            "Shortcuts": [{"Name": "File", "TargetPath": "C:\\x.txt"}]
+        });
+        std::fs::write(
+            dir.join("containers.json"),
+            serde_json::json!([container]).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("container_defaults.json"),
+            serde_json::json!({"Name": "New Container", "Width": 500.0}).to_string(),
+        )
+        .unwrap();
+        let gadget = serde_json::json!({
+            "Id": "g1",
+            "PluginId": "com.palisades.plugin.football",
+            "GadgetType": "Football",
+            "Title": "Football",
+            "X": 50.0,
+            "Y": 60.0,
+            "CustomData": "{\"Teams\":[{\"Name\":\"France\",\"Kind\":\"team\"}],\"Leagues\":[\"fifa.world\"]}"
+        });
+        std::fs::write(
+            dir.join("plugingadgets.json"),
+            serde_json::json!([gadget]).to_string(),
+        )
+        .unwrap();
+        let snap = serde_json::json!({
+            "Name": "Auto 1",
+            "CreatedAt": "2026-12-13T22:07:01+01:00",
+            "Type": "Auto",
+            "Containers": [container],
+            "Gadgets": [gadget]
+        });
+        std::fs::write(
+            dir.join("snapshots.json"),
+            serde_json::json!([snap]).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("notes.json"),
+            serde_json::json!([{"Text": "note legacy"}]).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("plugins.json"),
+            serde_json::json!({
+                "com.palisades.plugin.radio": false,
+                "com.palisades.plugin.clock": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let cfg = import_legacy_local_dir(&dir).expect("import local legacy");
+        assert_eq!(cfg.containers.len(), 1);
+        assert_eq!(cfg.containers[0].name, "Medias");
+        assert_eq!(cfg.containers[0].folder_portal_path, "C:\\Users\\test\\Downloads");
+        assert_eq!(cfg.containers[0].shortcuts.len(), 1);
+        assert_eq!(cfg.gadgets.len(), 2);
+        assert_eq!(cfg.gadgets[0].kind, GadgetKind::Football);
+        assert!(cfg.gadgets[0].custom.get("Teams").is_some());
+        assert_eq!(cfg.snapshots.len(), 1);
+        assert_eq!(cfg.snapshots[0].kind, "Auto");
+        assert_eq!(cfg.snapshots[0].containers.len(), 1);
+        assert!(cfg.gadgets.iter().any(|g| g.kind == GadgetKind::PostIt));
+        assert_eq!(cfg.settings.plugins_enabled.get("Radio"), Some(&false));
+        assert_eq!(cfg.settings.plugins_enabled.get("Clock"), Some(&true));
+        let _ = std::fs::remove_dir_all(&dir);
     }}
 
 pub fn find_legacy_config() -> Option<PathBuf> {
@@ -544,6 +665,70 @@ pub fn import_legacy_island_config(config: &mut AppConfig) -> bool {
         changed |= import_type_defaults_file(config, &defaults);
     }
     changed
+}
+
+/// Importe les donnees vivantes de l'ancien .NET installe
+/// (`%LOCALAPPDATA%\Palisades`) quand la config Rust n'existe pas encore :
+/// containers, gadgets, snapshots, defaults, notes et etat des plugins.
+pub fn import_legacy_local_config() -> Option<AppConfig> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    import_legacy_local_dir(&PathBuf::from(local).join("Palisades"))
+}
+
+pub fn import_legacy_local_dir(dir: &Path) -> Option<AppConfig> {
+    let containers_text = std::fs::read_to_string(dir.join("containers.json")).ok()?;
+    let containers: Vec<LegacyContainer> = serde_json::from_str(&containers_text).ok()?;
+    if containers.is_empty() {
+        return None;
+    }
+    let defaults: LegacyContainer = std::fs::read_to_string(dir.join("container_defaults.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut cfg = AppConfig::default();
+    cfg.containers = containers.iter().map(|c| map_container(c, &defaults)).collect();
+    cfg.defaults = map_container(&defaults, &defaults);
+    if let Ok(text) = std::fs::read_to_string(dir.join("plugingadgets.json")) {
+        if let Ok(gadgets) = serde_json::from_str::<Vec<LegacyGadget>>(&text) {
+            cfg.gadgets = gadgets.iter().map(map_gadget).collect();
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("snapshots.json")) {
+        if let Ok(snaps) = serde_json::from_str::<Vec<LegacySnapshot>>(&text) {
+            cfg.snapshots = snaps.iter().map(|s| legacy_snapshot(s, &defaults)).collect();
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("notes.json")) {
+        if let Ok(notes) = serde_json::from_str::<Vec<Value>>(&text) {
+            apply_legacy_notes(&mut cfg, &notes);
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("plugins.json")) {
+        if let Ok(map) = serde_json::from_str::<HashMap<String, bool>>(&text) {
+            for (id, enabled) in map {
+                let l = id.to_lowercase();
+                let key = if l.ends_with("nowplaying") {
+                    Some("NowPlaying")
+                } else if l.ends_with("football") {
+                    Some("Football")
+                } else if l.ends_with("postit") {
+                    Some("PostIt")
+                } else if l.ends_with("sysmon") {
+                    Some("Sysmon")
+                } else if l.ends_with("radio") {
+                    Some("Radio")
+                } else if l.ends_with("clock") {
+                    Some("Clock")
+                } else {
+                    None
+                };
+                if let Some(k) = key {
+                    cfg.settings.plugins_enabled.insert(k.to_string(), enabled);
+                }
+            }
+        }
+    }
+    Some(cfg)
 }
 
 fn import_island_file(settings: &mut Settings, path: &Path) -> bool {

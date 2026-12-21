@@ -528,6 +528,18 @@ pub fn paste_files_into(target_dir: &str) -> bool {
     ok
 }
 
+/// La cle HKCU Run "Palisades" existe-t-elle (autostart enregistre) ?
+pub fn autostart_registered() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("Palisades").ok())
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+}
+
 pub fn set_autostart(enable: bool) -> Result<(), String> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;

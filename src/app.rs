@@ -2173,6 +2173,10 @@ impl PalisadesApp {
         let path = AppConfig::config_path();
         let mut config = if path.exists() {
             AppConfig::load(&path).unwrap_or_else(|_| AppConfig::default_config())
+        } else if let Some(legacy_local) = import_legacy::import_legacy_local_config() {
+            // Ancien .NET installe : donnees vivantes dans %LOCALAPPDATA%\Palisades
+            // (containers.json, plugingadgets.json, snapshots.json, defaults, notes).
+            legacy_local
         } else if let Some(legacy) = import_legacy::find_legacy_config() {
             import_legacy::import_file(&legacy).unwrap_or_else(|_| AppConfig::default_config())
         } else {
@@ -2268,7 +2272,18 @@ impl PalisadesApp {
                 android_fixed = true;
             }
         }
-        if android_fixed {
+        let mut autostart_synced = false;
+        if runtime {
+            // La cle Run est la source de verite (posee par l'installeur ou le
+            // selecteur Start with Windows) ; apres migration .NET -> Rust,
+            // l'installeur l'a reecrite vers le nouvel exe.
+            let registered = shell::autostart_registered();
+            if config.settings.autostart != registered {
+                config.settings.autostart = registered;
+                autostart_synced = true;
+            }
+        }
+        if android_fixed || autostart_synced {
             let _ = config.save(&path);
         }
         let mut football = football_g::FootballState::default();
