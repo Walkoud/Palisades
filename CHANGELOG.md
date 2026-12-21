@@ -1,5 +1,10 @@
 # Changelog
 
+### App Settings footer et mise à jour automatique (2026-12-21, 0.3.0)
+- **Bas de page App Settings** : carte Palisades (logo, `Version v0.3.0 · Walkoud`), boutons ronds GitHub (`github.com/Walkoud/Palisades`) et Buy Me a Coffee (`buymeacoffee.com/walkoud`), section Contributors avec avatars ronds (Walkoud, Xstoudi).
+- **Mise à jour auto** : vérification des releases Rust sur GitHub au démarrage puis toutes les 6 h (et bouton `Check for updates`) dans un worker dédié ; téléchargement silencieux de `Palisades_setup.exe` dans `%TEMP%`, bouton `Restart & update to vX` (lance l'installeur en mode silencieux puis ferme l'app), fallback `Open release page`. Les releases .NET `v2.x` sont ignorées.
+- **Releases Rust** : anciennes releases et tags `rust-v0.1.0`, `rust-v0.2.0`, `rust-v0.2.1` supprimés ; version portée à 0.3.0.
+
 ### Fenêtre console supprimée au lancement (2026-12-21)
 - **Binaire Windows GUI** : `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` dans `src/main.rs` ; plus de terminal noir au double-clic, au raccourci ou à l'autostart (release 0.2.1).
 - Version 0.2.1 : zip portable et installeur reconstruits.

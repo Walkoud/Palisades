@@ -229,6 +229,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::AppSettings, "Updates", "Updates", "version update"),
     (DashPage::AppSettings, "Performance", "Pause Palisades when a fullscreen app is focused", "fullscreen game pause performance"),
     (DashPage::AppSettings, "Palisades", "Palisades", "version about"),
+    (DashPage::AppSettings, "Contributors", "Contributors", "github coffee buy me a coffee walkoud xstoudi contributors"),
 ];
 
 fn dash_page_title(page: DashPage) -> &'static str {
@@ -1005,6 +1006,108 @@ fn custom_set(g: &mut GadgetInstance, key: &str, val: serde_json::Value) {
         g.custom = serde_json::json!({});
     }
     g.custom[key] = val;
+}
+
+/// Bouton rond 40x40 avec icone blanche teintee (GitHub / Buy Me a Coffee).
+fn round_icon_button(
+    ui: &mut Ui,
+    tex: Option<&egui::TextureHandle>,
+    hover_bg: Color32,
+    hover_border: Color32,
+    icon_tint: Color32,
+    tooltip: &str,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        CornerRadius::same(20),
+        if hovered { hover_bg } else { GUI_CARD },
+    );
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(20),
+        Stroke::new(1.0, if hovered { hover_border } else { GUI_BORDER }),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
+    if let Some(t) = tex {
+        p.image(
+            t.id(),
+            icon_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            icon_tint,
+        );
+    } else {
+        p.circle_stroke(icon_rect.center(), 8.0, Stroke::new(1.5, icon_tint));
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tooltip).clicked()
+}
+
+/// Image texturee decoupee en cercle (avatar contributeur).
+fn paint_avatar_circle(
+    painter: &egui::Painter,
+    tex: &egui::TextureHandle,
+    center: Pos2,
+    radius: f32,
+) {
+    const SEG: usize = 32;
+    let mut mesh = egui::epaint::Mesh::with_texture(tex.id());
+    let center_idx = mesh.vertices.len() as u32;
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: Pos2::new(0.5, 0.5),
+        color: Color32::WHITE,
+    });
+    for i in 0..SEG {
+        let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
+        let (dx, dy) = (a.cos(), a.sin());
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + Vec2::new(dx, dy) * radius,
+            uv: Pos2::new(0.5 + 0.5 * dx, 0.5 + 0.5 * dy),
+            color: Color32::WHITE,
+        });
+    }
+    for i in 0..SEG {
+        let a = center_idx + 1 + i as u32;
+        let b = center_idx + 1 + ((i + 1) % SEG) as u32;
+        mesh.indices.extend_from_slice(&[center_idx, a, b]);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Carte contributeur 84x88 : avatar rond 48 px + login centre.
+fn contributor_card(ui: &mut Ui, login: &str, tex: Option<&egui::TextureHandle>) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(84.0, 88.0), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, CornerRadius::same(6), GUI_BG);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0, GUI_BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let center = Pos2::new(rect.center().x, rect.top() + 8.0 + 24.0);
+    let radius = 24.0;
+    if let Some(t) = tex {
+        paint_avatar_circle(&p, t, center, radius);
+    } else {
+        p.circle_filled(center, radius, Color32::from_rgb(0x25, 0x33, 0x42));
+        let initial: String = login.chars().take(1).collect();
+        p.text(center, Align2::CENTER_CENTER, initial, semibold(16.0), GUI_TEXT);
+    }
+    p.circle_stroke(center, radius, Stroke::new(1.0, GUI_BORDER));
+    p.text(
+        Pos2::new(rect.center().x, rect.bottom() - 12.0),
+        Align2::CENTER_CENTER,
+        login,
+        egui::FontId::proportional(11.0),
+        GUI_TEXT,
+    );
 }
 
 impl PalisadesApp {
@@ -4479,6 +4582,31 @@ impl PalisadesApp {
     fn page_app(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("App Settings").size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
+        let logo_tex = self.dash_logo_tex(ui.ctx());
+        let github_tex = texture_from_bytes(
+            ui.ctx(),
+            "icon_github",
+            include_bytes!("../../assets/icons/github.png"),
+            &mut self.dash_logo,
+        );
+        let coffee_tex = texture_from_bytes(
+            ui.ctx(),
+            "icon_coffee",
+            include_bytes!("../../assets/icons/coffee.png"),
+            &mut self.dash_logo,
+        );
+        let walkoud_tex = texture_from_bytes(
+            ui.ctx(),
+            "contrib_walkoud",
+            include_bytes!("../../assets/contributors/walkoud.jpg"),
+            &mut self.dash_logo,
+        );
+        let xstoudi_tex = texture_from_bytes(
+            ui.ctx(),
+            "contrib_xstoudi",
+            include_bytes!("../../assets/contributors/xstoudi.jpg"),
+            &mut self.dash_logo,
+        );
         let mut changed = false;
         arctic_card_if(ui, "Application Settings", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -4695,14 +4823,79 @@ impl PalisadesApp {
         });
         arctic_card_if(ui, "Updates", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Current version:");
-                ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).strong().color(GUI_TEXT));
+                ui.label(egui::RichText::new("Current version:").size(13.0).color(GUI_TEXT));
+                ui.label(
+                    egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .strong()
+                        .size(13.0)
+                        .color(GUI_TEXT),
+                );
             });
+            let status = self.update_state.status().clone();
+            let (status_text, status_color) = match &status {
+                update::UpdateStatus::Idle => ("Not checked yet".to_string(), MUTED),
+                update::UpdateStatus::Checking => ("Checking for updates...".to_string(), ACCENT),
+                update::UpdateStatus::UpToDate { version } => (
+                    format!("Up to date (latest: v{version})"),
+                    Color32::from_rgb(0x86, 0xEF, 0xAC),
+                ),
+                update::UpdateStatus::Available(rel) => {
+                    (format!("Update v{} available", rel.version), ACCENT)
+                }
+                update::UpdateStatus::Downloading { version } => {
+                    (format!("Downloading update v{version}..."), ACCENT)
+                }
+                update::UpdateStatus::Ready { version, .. } => (
+                    format!("Update v{version} ready to install"),
+                    Color32::from_rgb(0x86, 0xEF, 0xAC),
+                ),
+                update::UpdateStatus::Error(msg) => {
+                    (msg.clone(), Color32::from_rgb(0xFC, 0xA5, 0xA5))
+                }
+            };
+            ui.label(egui::RichText::new(status_text).size(12.5).color(status_color));
             ui.label(
-                egui::RichText::new("Local build - no update server configured.")
-                    .size(11.0)
+                egui::RichText::new("Updates are checked automatically at startup and every 6 hours.")
+                    .size(10.5)
                     .color(SMALL),
             );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let busy = self.update_state.busy();
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Check for updates"))
+                    .clicked()
+                {
+                    self.update_state.begin_check();
+                    let _ = self.update_cmd.send(update::UpdateCmd::Check);
+                    ui.ctx().request_repaint_after(Duration::from_millis(1200));
+                }
+                if let update::UpdateStatus::Ready { version, path } = &status {
+                    if ui
+                        .button(format!("Restart & update to v{}", version))
+                        .clicked()
+                    {
+                        match update::launch_installer(path) {
+                            Ok(()) => {
+                                self.quit_requested = true;
+                            }
+                            Err(e) => {
+                                self.update_state.apply(update::UpdateEvent::Error(format!(
+                                    "Cannot start installer: {e}"
+                                )));
+                            }
+                        }
+                    }
+                } else if let Some(rel) = self.update_state.latest.clone() {
+                    if rel.setup_url.is_none()
+                        || matches!(self.update_state.status(), update::UpdateStatus::Error(_))
+                    {
+                        if ui.button("Open release page").clicked() {
+                            shell::open_url(&rel.page_url);
+                        }
+                    }
+                }
+            });
         });
         arctic_card_if(ui, "Performance", |ui| {
             changed |= arctic_switch(
@@ -4724,10 +4917,73 @@ impl PalisadesApp {
             ui.label(format!("Palisades: {:.1} MB", self.sysmon.app_mem_mb));
         });
         arctic_card_if(ui, "Palisades", |ui| {
+            ui.horizontal(|ui| {
+                let (logo_rect, _) = ui.allocate_exact_size(Vec2::new(44.0, 44.0), Sense::hover());
+                if let Some(t) = &logo_tex {
+                    ui.painter().image(
+                        t.id(),
+                        logo_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().rect_stroke(
+                        logo_rect,
+                        CornerRadius::same(6),
+                        Stroke::new(1.0, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new("Palisades")
+                            .font(semibold(16.0))
+                            .color(GUI_TEXT),
+                    );
+                    ui.add_space(1.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(
+                            egui::RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION")))
+                                .size(12.0)
+                                .color(GUI_TEXT),
+                        );
+                        ui.label(egui::RichText::new("•").size(12.0).color(SMALL));
+                        ui.label(egui::RichText::new("Walkoud").size(12.0).color(ACCENT));
+                    });
+                });
+                let gap = (ui.available_width() - 88.0).max(8.0);
+                ui.add_space(gap);
+                if round_icon_button(
+                    ui,
+                    github_tex.as_ref(),
+                    Color32::from_rgb(0x25, 0x33, 0x42),
+                    ACCENT,
+                    GUI_TEXT,
+                    "GitHub",
+                ) {
+                    shell::open_url("https://github.com/Walkoud/Palisades");
+                }
+                ui.add_space(8.0);
+                if round_icon_button(
+                    ui,
+                    coffee_tex.as_ref(),
+                    Color32::from_rgb(0x2A, 0x24, 0x1F),
+                    Color32::from_rgb(0xF5, 0x9E, 0x0B),
+                    Color32::from_rgb(0xF5, 0x9E, 0x0B),
+                    "Buy Me a Coffee",
+                ) {
+                    shell::open_url("https://buymeacoffee.com/walkoud");
+                }
+            });
+        });
+        arctic_card_if(ui, "Contributors", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION"))).size(12.0).color(GUI_TEXT));
-                ui.label(egui::RichText::new("•").size(12.0).color(SMALL));
-                ui.label(egui::RichText::new("Walkoud").size(12.0).color(ACCENT));
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                contributor_card(ui, "Walkoud", walkoud_tex.as_ref());
+                contributor_card(ui, "Xstoudi", xstoudi_tex.as_ref());
             });
         });
         if changed {

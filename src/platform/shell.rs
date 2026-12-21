@@ -540,6 +540,13 @@ pub fn autostart_registered() -> bool {
         .unwrap_or(false)
 }
 
+/// Ouvre une URL dans le navigateur/application par defaut.
+pub fn open_url(url: &str) {
+    if !url.is_empty() {
+        shell_execute("open", url, "");
+    }
+}
+
 pub fn set_autostart(enable: bool) -> Result<(), String> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;

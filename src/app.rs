@@ -6,7 +6,7 @@ use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use crate::core::{anim, autosort, framestats, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
 use crate::icons::cache::{texture_from_bytes, IconCache};
-use crate::net::{football_api, radio_browser};
+use crate::net::{football_api, radio_browser, update};
 use crate::platform::{crypto, desktop, dialogs, discord as discord_pf, dwm, hotkeys, shell, shellmenu, smtc};
 use crate::window::{island::{self, IslandState}, overlay, tray};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
@@ -196,6 +196,9 @@ struct PalisadesApp {
     radio: radio_g::RadioState,
     radio_rx: Receiver<radio_browser::RadioEvent>,
     radio_cmd: Sender<radio_browser::RadioCmd>,
+    update_rx: Receiver<update::UpdateEvent>,
+    update_cmd: Sender<update::UpdateCmd>,
+    update_state: update::UpdateState,
     football: football_g::FootballState,
     foot_rx: Receiver<football_api::FootballEvent>,
     foot_cmd: Sender<football_api::FootballCmd>,
@@ -2205,6 +2208,8 @@ impl PalisadesApp {
         let (radio_cmd, radio_cmd_rx) = channel::<radio_browser::RadioCmd>();
         let (radio_ev_tx, radio_rx) = channel::<radio_browser::RadioEvent>();
         let radio_icon_tx = radio_ev_tx.clone();
+        let (update_cmd, update_cmd_rx) = channel::<update::UpdateCmd>();
+        let (update_ev_tx, update_rx) = channel::<update::UpdateEvent>();
         let (foot_cmd, foot_cmd_rx) = channel::<football_api::FootballCmd>();
         let (foot_ev_tx, foot_rx) = channel::<football_api::FootballEvent>();
         if runtime {
@@ -2212,6 +2217,7 @@ impl PalisadesApp {
             smtc::spawn_worker(media_cmd_rx, media_ev_tx);
             discord_pf::spawn_worker(discord_rx);
             radio_browser::spawn_worker(radio_cmd_rx, radio_ev_tx);
+            update::spawn_worker(update_cmd_rx, update_ev_tx, env!("CARGO_PKG_VERSION").to_string());
             football_api::spawn_worker(foot_cmd_rx, foot_ev_tx);
         }
         let autostart = std::env::args().any(|a| a == "--autostart");
@@ -2388,6 +2394,9 @@ impl PalisadesApp {
             radio,
             radio_rx,
             radio_cmd,
+            update_rx,
+            update_cmd,
+            update_state: update::UpdateState::default(),
             football,
             foot_rx,
             foot_cmd,
@@ -4626,6 +4635,9 @@ impl PalisadesApp {
         }
         while let Ok(ev) = self.radio_rx.try_recv() {
             self.radio.apply_event(ev);
+        }
+        while let Ok(ev) = self.update_rx.try_recv() {
+            self.update_state.apply(ev);
         }
         while let Ok(p) = self.autosort_rx.try_recv() {
             if autosort::sort_new_file(&mut self.config, &p).is_some() {
@@ -11125,6 +11137,39 @@ mod tests {
             .data(|d| d.get_temp(Id::new("dash_visible_sections")))
             .unwrap_or_default();
         assert!(visible.iter().any(|s| s == "android folder settings"));
+    }
+
+    #[test]
+    fn app_settings_update_and_contributors_render_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(AppConfig::default_config());
+        app.dash_page = DashPage::AppSettings;
+        let rel = update::ReleaseInfo {
+            version: "0.3.0".to_string(),
+            tag: "rust-v0.3.0".to_string(),
+            page_url: "https://github.com/Walkoud/Palisades/releases/tag/rust-v0.3.0".to_string(),
+            setup_url: Some("https://example.invalid/Palisades_setup.exe".to_string()),
+        };
+        let events = vec![
+            update::UpdateEvent::Checking,
+            update::UpdateEvent::Available(rel.clone()),
+            update::UpdateEvent::Downloading {
+                version: "0.3.0".to_string(),
+            },
+            update::UpdateEvent::Ready {
+                version: "0.3.0".to_string(),
+                path: std::env::temp_dir().join("palisades_update_test_setup.exe"),
+            },
+            update::UpdateEvent::UpToDate {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            },
+            update::UpdateEvent::Error("network".to_string()),
+        ];
+        for ev in events {
+            app.update_state.apply(ev);
+            let out = test_frame(&ctx, (1100.0, 900.0), |ui| app.draw_dashboard(ui));
+            assert!(!out.shapes.is_empty());
+        }
     }
 
     #[test]

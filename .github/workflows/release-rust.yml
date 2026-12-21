@@ -53,10 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.2.1
+          name: Palisades Rust 0.3.0
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - App Settings : footer Palisades (version, GitHub, Buy Me a Coffee) et section Contributors
+            - Mise a jour auto : verification au demarrage et toutes les 6 h, telechargement silencieux de l'installeur et bouton Restart & update
             - Correctif : plus de fenetre console au lancement (binaire Windows GUI)
             - Installeur : Palisades_setup.exe (par utilisateur, %LOCALAPPDATA%\Programs\Palisades)
             - Mise a jour depuis Palisades .NET : detecte et desinstalle l'ancien, reprend ses donnees (containers, gadgets, snapshots, ilot, reglages) et son autostart
