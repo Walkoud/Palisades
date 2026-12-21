@@ -53,11 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.2.0
+          name: Palisades Rust 0.2.1
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
-            - Installateur : Palisades_setup.exe (par utilisateur, %LOCALAPPDATA%\Programs\Palisades)
+            - Correctif : plus de fenetre console au lancement (binaire Windows GUI)
+            - Installeur : Palisades_setup.exe (par utilisateur, %LOCALAPPDATA%\Programs\Palisades)
             - Mise a jour depuis Palisades .NET : detecte et desinstalle l'ancien, reprend ses donnees (containers, gadgets, snapshots, ilot, reglages) et son autostart
             - Portable : palisades-rust-portable.zip (palisades.exe)
             - Overlay bureau, containers, gadgets, Dynamic Island AMOLED, tray

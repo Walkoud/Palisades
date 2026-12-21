@@ -314,3 +314,11 @@ Décision : (1) livrer un installeur Inno Setup `installer/Palisades.iss` qui pr
 Raison : l'utilisateur demandait pourquoi il n'y avait pas d'installeur et voulait un moyen de mettre à jour l'ancien Palisades .NET vers Rust ; sans migration, les utilisateurs .NET perdaient leurs containers/gadgets/autostart ou gardaient l'ancien logiciel.
 
 Conséquence : aucune dépendance Rust nouvelle ; Inno Setup est un outil de packaging (présent sur windows-latest / installé localement). Tests : 97 verts (import live legacy sur fichiers temporaires, contrôles installateur compilé et testé en install/désinstall silencieuse isolée avec vérification raccourci, clé Uninstall et autostart restauré).
+
+## ADR-046 - Binaire en sous-système Windows GUI (sans console) (2026-12-21, accepté)
+
+Décision : `src/main.rs` porte `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` pour que l'exécutable release soit lié en sous-système Windows GUI (`IMAGE_SUBSYSTEM_WINDOWS_GUI`) au lieu de console ; les builds debug et les tests gardent le comportement console pour le développement.
+
+Raison : l'utilisateur voyait une fenêtre de terminal s'ouvrir à chaque lancement de Palisades Rust (double-clic sur l'exe, raccourci ou autostart).
+
+Conséquence : aucune dépendance nouvelle, aucun impact sur les logs fichiers (`crash.log`) ni sur les workers ; release 0.2.1 reconstruite (zip + installeur) et 97 tests verts.

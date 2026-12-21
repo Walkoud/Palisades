@@ -1,5 +1,10 @@
 # Changelog
 
+### Fenêtre console supprimée au lancement (2026-12-21)
+- **Binaire Windows GUI** : `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` dans `src/main.rs` ; plus de terminal noir au double-clic, au raccourci ou à l'autostart (release 0.2.1).
+- Version 0.2.1 : zip portable et installeur reconstruits.
+- Tests : 97 verts.
+
 ### Installeur Windows et migration automatique depuis Palisades .NET (2026-12-21)
 - **Installeur Inno Setup** : `Palisades_setup.exe`, installation par utilisateur dans `%LOCALAPPDATA%\Programs\Palisades`, raccourci menu Démarrer + bureau optionnel, désinstalleur, icône, entrée Uninstall propre (supprime aussi la clé Run).
 - **Mise à jour depuis l'ancien .NET** : l'installeur détecte le Palisades .NET installé (HKLM/HKLM64/HKCU), arrête le processus, lance son désinstalleur en silencieux (élévation automatique si install machine-wide), nettoie le raccourci commun, installe Rust, puis réoriente l'autostart `HKCU\...\Run\Palisades` vers le nouvel exe s'il était activé. Les données `%LOCALAPPDATA%\Palisades` sont conservées.

@@ -1,6 +1,8 @@
 // Point d'entrée du binaire Palisades.
 // Déclare les modules et lance app::run(). Aucune logique ici.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod core;
 mod gadgets;
