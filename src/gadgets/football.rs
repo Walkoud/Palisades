@@ -203,16 +203,11 @@ pub fn teams_from_custom(custom: &serde_json::Value) -> (Vec<String>, Vec<String
     (teams, leagues)
 }
 
-pub fn config_from_custom(
-    custom: &serde_json::Value,
-    legacy_card_style: &str,
-    legacy_crests: bool,
-    legacy_refresh_minutes: u32,
-) -> FootballConfig {
+/// Slugs de ligues déclarés dans `custom.Leagues` (liste d'abonnement du widget).
+pub fn leagues_from_custom(custom: &serde_json::Value) -> Vec<String> {
     let obj = custom_object(custom);
-    let mut cfg = FootballConfig::default();
+    let mut list: Vec<String> = Vec::new();
     if let Some(arr) = ci(&obj, &["Leagues", "leagues"]).and_then(|v| v.as_array()) {
-        let mut list: Vec<String> = Vec::new();
         for x in arr {
             if let Some(s) = x.as_str() {
                 let s = s.trim().to_lowercase();
@@ -221,9 +216,21 @@ pub fn config_from_custom(
                 }
             }
         }
-        if !list.is_empty() {
-            cfg.leagues = list;
-        }
+    }
+    list
+}
+
+pub fn config_from_custom(
+    custom: &serde_json::Value,
+    legacy_card_style: &str,
+    legacy_crests: bool,
+    legacy_refresh_minutes: u32,
+) -> FootballConfig {
+    let obj = custom_object(custom);
+    let mut cfg = FootballConfig::default();
+    let list = leagues_from_custom(&obj);
+    if !list.is_empty() {
+        cfg.leagues = list;
     }
     if legacy_refresh_minutes > 0 {
         cfg.refresh_minutes = legacy_refresh_minutes;

@@ -385,6 +385,46 @@ impl Default for Container {
 }
 
 impl Container {
+    /// Copie les réglages d'apparence et de comportement de `src` sans
+    /// prendre ses raccourcis, son identité, sa géométrie, son portail dossier
+    /// ni ses champs privés (équivalent .NET CopyContainerModelProperties).
+    pub fn copy_settings_from(&mut self, src: &Container) {
+        let keep_id = self.id.clone();
+        let keep_name = self.name.clone();
+        let (keep_x, keep_y, keep_w, keep_h) = (self.x, self.y, self.width, self.height);
+        let keep_sort = self.sort_order;
+        let keep_shortcuts = self.shortcuts.clone();
+        let keep_folder_portal = self.folder_portal_path.clone();
+        let keep_res_pos = self.resolution_positions.clone();
+        let keep_password_hash = self.password_hash.clone();
+        let keep_encrypted = self.encrypted_shortcuts.clone();
+        let keep_locked = self.is_password_locked;
+        let keep_visible = self.is_visible;
+        let keep_expanded = self.is_expanded;
+        let keep_android = self.is_android_folder;
+        let keep_svg = self.is_svg_button_container;
+        let keep_autosort_target = self.auto_sort_target_identifier.clone();
+        *self = src.clone();
+        self.id = keep_id;
+        self.name = keep_name;
+        self.x = keep_x;
+        self.y = keep_y;
+        self.width = keep_w;
+        self.height = keep_h;
+        self.sort_order = keep_sort;
+        self.shortcuts = keep_shortcuts;
+        self.folder_portal_path = keep_folder_portal;
+        self.resolution_positions = keep_res_pos;
+        self.password_hash = keep_password_hash;
+        self.encrypted_shortcuts = keep_encrypted;
+        self.is_password_locked = keep_locked;
+        self.is_visible = keep_visible;
+        self.is_expanded = keep_expanded;
+        self.is_android_folder = keep_android;
+        self.is_svg_button_container = keep_svg;
+        self.auto_sort_target_identifier = keep_autosort_target;
+    }
+
     /// Lignes max des raccourcis Android : 1..=3, 0 = auto (2 si two_line sinon 1).
     pub fn android_shortcut_max_lines(&self) -> usize {
         if self.android_shortcut_lines > 0 {
@@ -510,6 +550,66 @@ impl GadgetInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_settings_from_keeps_target_identity_and_shortcuts() {
+        let mut a = Container::default();
+        a.id = "src".into();
+        a.name = "Source".into();
+        a.x = 10.0;
+        a.y = 20.0;
+        a.width = 500.0;
+        a.height = 400.0;
+        a.corner_radius = 24.0;
+        a.opacity = 55.0;
+        a.header_color = "#112233".into();
+        a.is_curtain_mode = true;
+        a.curtain_open_width = 450.0;
+        a.show_title = false;
+        a.title_font_size = 18.0;
+        a.container_theme_name = "AMOLED".into();
+        a.is_auto_sort_enabled = false;
+        a.auto_sort_categories = vec!["Documents".into()];
+        a.folder_portal_path = "C:\\src".into();
+        a.is_android_folder = true;
+        a.shortcuts.push(Item {
+            name: "from-src".into(),
+            ..Default::default()
+        });
+        let mut b = Container::default();
+        b.id = "dst".into();
+        b.name = "Target".into();
+        b.x = 100.0;
+        b.y = 200.0;
+        b.width = 300.0;
+        b.height = 250.0;
+        b.is_expanded = false;
+        b.folder_portal_path = "C:\\dst".into();
+        b.shortcuts.push(Item {
+            name: "keep".into(),
+            ..Default::default()
+        });
+        b.copy_settings_from(&a);
+        assert_eq!(b.id, "dst");
+        assert_eq!(b.name, "Target");
+        assert_eq!([b.x, b.y, b.width, b.height], [100.0, 200.0, 300.0, 250.0]);
+        assert_eq!(b.shortcuts.len(), 1);
+        assert_eq!(b.shortcuts[0].name, "keep");
+        assert_eq!(b.folder_portal_path, "C:\\dst");
+        assert!(!b.is_expanded);
+        assert!(!b.is_android_folder);
+        assert!(!b.is_svg_button_container);
+        assert_eq!(b.corner_radius, 24.0);
+        assert_eq!(b.opacity, 55.0);
+        assert_eq!(b.header_color, "#112233");
+        assert!(b.is_curtain_mode);
+        assert_eq!(b.curtain_open_width, 450.0);
+        assert!(!b.show_title);
+        assert_eq!(b.title_font_size, 18.0);
+        assert_eq!(b.container_theme_name, "AMOLED");
+        assert!(!b.is_auto_sort_enabled);
+        assert_eq!(b.auto_sort_categories, vec!["Documents".to_string()]);
+    }
 
     #[test]
     fn switch_screen_profile_saves_and_restores() {

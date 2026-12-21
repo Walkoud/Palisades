@@ -14,6 +14,7 @@ const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
 const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     // --- Containers ---
     (DashPage::Containers, "Container Properties", "Select Container", "container selection"),
+    (DashPage::Containers, "Container Properties", "Copy settings from", "copy container settings apply keep shortcuts"),
     (DashPage::Containers, "Container Properties", "Name", "title rename"),
     (DashPage::Containers, "Container Properties", "Header Background", "header color"),
     (DashPage::Containers, "Container Properties", "Body Background", "body color"),
@@ -2355,6 +2356,54 @@ impl PalisadesApp {
                     if arctic_text_edit(ui, &mut nm, edit_w, "") {
                         self.config.containers[i].name = nm;
                         changed = true;
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Copy settings from");
+                    let choices: Vec<(usize, String)> = self
+                        .config
+                        .containers
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != i)
+                        .map(|(j, c)| (j, c.name.clone()))
+                        .collect();
+                    let valid = self
+                        .copy_source_container
+                        .filter(|s| *s < self.config.containers.len() && *s != i);
+                    let cur_name = valid.map(|s| self.config.containers[s].name.clone());
+                    let combo_w = (ui.available_width() - 240.0).clamp(100.0, 240.0);
+                    let mut sel_src = self.copy_source_container;
+                    egui::ComboBox::from_id_salt("cont_copy_source")
+                        .width(combo_w)
+                        .selected_text(cur_name.unwrap_or_else(|| "Choose container...".to_string()))
+                        .show_ui(ui, |ui| {
+                            for (j, nm) in &choices {
+                                if ui.selectable_label(valid == Some(*j), nm).clicked() {
+                                    sel_src = Some(*j);
+                                }
+                            }
+                        });
+                    if sel_src != self.copy_source_container {
+                        self.copy_source_container = sel_src;
+                    }
+                    let has_src = self
+                        .copy_source_container
+                        .map(|s| s < self.config.containers.len() && s != i)
+                        .unwrap_or(false);
+                    if ui
+                        .add_enabled(has_src, egui::Button::new("Copy settings (no shortcuts)"))
+                        .on_hover_text("Copy this source container's settings, keeping the current container's shortcuts and position")
+                        .clicked()
+                    {
+                        if let Some(src_i) = self
+                            .copy_source_container
+                            .filter(|s| *s < self.config.containers.len() && *s != i)
+                        {
+                            let src = self.config.containers[src_i].clone();
+                            self.config.containers[i].copy_settings_from(&src);
+                            changed = true;
+                        }
                     }
                 });
                 ui.horizontal_wrapped(|ui| {

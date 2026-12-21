@@ -158,6 +158,10 @@ pub struct Settings {
     pub football_show_crests: bool,
     #[serde(default = "d_fb_card")]
     pub football_card_style: String,
+    /// Migration unique : purge des ligues suivies importées à tort depuis
+    /// l'ancien `gadget_type_defaults.json` (champ `Leagues` = abonnements).
+    #[serde(default)]
+    pub football_type_leagues_cleaned: bool,
     // ---- Dashboard / apparence (partie 23-24) ----
     #[serde(default)]
     pub language: String,
@@ -310,6 +314,7 @@ impl Default for Settings {
             football_refresh_minutes: 10,
             football_show_crests: true,
             football_card_style: d_fb_card(),
+            football_type_leagues_cleaned: false,
             language: String::new(),
             gui_accent: d_gui_accent(),
             gui_bg: d_gui_bg(),

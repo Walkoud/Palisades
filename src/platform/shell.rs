@@ -300,6 +300,14 @@ fn sh_file_op(func: u32, from: &[String], to: Option<&str>) -> bool {
     }
 }
 
+/// Déplace des fichiers/dossiers dans le dossier `dir` (glisser-déposer).
+pub fn move_paths_into(dir: &str, paths: &[String]) -> bool {
+    if dir.is_empty() || paths.is_empty() {
+        return false;
+    }
+    sh_file_op(FO_MOVE, paths, Some(dir))
+}
+
 /// Supprime un fichier/dossier en le mettant dans la corbeille.
 pub fn recycle_path(path: &str) -> bool {
     if path.is_empty() {

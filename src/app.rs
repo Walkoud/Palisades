@@ -163,6 +163,63 @@ struct ShortcutDrag {
     start: Pos2,
     pos: Pos2,
     moved: bool,}
+/// Cible de dépôt d'un drag (conteneur, dossier du bureau ou Corbeille).
+#[derive(Clone, Debug, PartialEq)]
+enum DropTarget {
+    RecycleBin,
+    Folder(String),
+    Portal(usize),
+    Container(usize),
+}
+fn path_within(path: &str, dir: &str) -> bool {
+    let norm = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
+    let p = norm(path);
+    let d = norm(dir);
+    if d.is_empty() || p.is_empty() {
+        return false;
+    }
+    p == d || p.starts_with(&format!("{}\\", d)) || p.starts_with(&format!("{}/", d))
+}
+fn path_is_desktop_child(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    let Some(parent) = p.parent() else {
+        return false;
+    };
+    let ps = parent
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    PalisadesApp::desktop_dirs().iter().any(|d| {
+        d.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+            == ps
+    })
+}
+/// Migration unique : purge les ligues suivies recopiées à tort depuis
+/// `custom.Leagues` (abonnements par défaut du widget) lors de l'import .NET.
+fn migrate_football_leagues(config: &mut AppConfig) -> bool {
+    if config.settings.football_type_leagues_cleaned {
+        return false;
+    }
+    if let Some(custom) = config.settings.island_widget_custom.get("football").cloned() {
+        let (_, from_teams) = football_g::teams_from_custom(&custom);
+        let old_defaults = football_g::leagues_from_custom(&custom);
+        // Purge uniquement si la liste suivie a été recopiée telle quelle
+        // depuis l'ancien champ Leagues et qu'aucune ligue n'est suivie via Teams.
+        if !config.settings.football_favorite_leagues.is_empty()
+            && !old_defaults.is_empty()
+            && config.settings.football_favorite_leagues == old_defaults
+            && from_teams.is_empty()
+        {
+            config.settings.football_favorite_leagues.clear();
+        }
+    }
+    config.settings.football_type_leagues_cleaned = true;
+    true
+}
 /// Renommage en place d'une icône du bureau (F2 ou menu contextuel).
 struct DesktopRename {
     path: String,
@@ -387,6 +444,8 @@ struct PalisadesApp {
     island_menu: Option<(Pos2, bool, String)>,
     /// Contexte egui de l'overlay (pour réveiller le menu depuis les autres viewports).
     overlay_ctx: Option<egui::Context>,
+    /// Container source sélectionné pour « copier les réglages ».
+    copy_source_container: Option<usize>,
     /// Textures du dashboard (logo Palisades + icônes de navigation + aperçus).
     dash_logo: HashMap<String, egui::TextureHandle>,
     /// Capture une image du bureau à chaque snapshot (désactivé en tests).
@@ -1060,55 +1119,446 @@ impl PalisadesApp {
         self.config.desktop_icon_positions.insert(path.clone(), [px, py]);
         Some(path)
     }
+    /// Cible de dépôt sous le curseur pour un drag d'icônes du bureau.
+    fn desktop_drop_target_at(
+        &self,
+        pos: Pos2,
+        sw: f32,
+        sh: f32,
+        dragging: &HashSet<String>,
+    ) -> Option<DropTarget> {
+        if let Some(ci) = self.container_at_drop_pos_for_desktop(pos, sw, sh) {
+            let c = &self.config.containers[ci];
+            if !c.folder_portal_path.trim().is_empty() {
+                return Some(DropTarget::Portal(ci));
+            }
+            return Some(DropTarget::Container(ci));
+        }
+        self.desktop_icon_drop_target_at(pos, dragging)
+    }
+    fn container_at_drop_pos_for_desktop(&self, pos: Pos2, sw: f32, sh: f32) -> Option<usize> {
+        let wb = overlay_work_bottom(sh);
+        for (i, c) in self.config.containers.iter().enumerate() {
+            if !c.is_visible || c.is_curtain_mode {
+                continue;
+            }
+            let r = if c.is_android_folder {
+                Rect::from_min_size(
+                    Pos2::new(c.x, c.y),
+                    Vec2::new(c.width.max(48.0), c.height.max(48.0)),
+                )
+            } else {
+                let open = self.open_curtains.contains(&c.id);
+                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
+                let full_h = if c.is_expanded { c.height } else { rh };
+                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh)))
+            };
+            if r.contains(pos) {
+                return Some(i);
+            }
+        }
+        None
+    }
+    fn desktop_icon_drop_target_at(
+        &self,
+        pos: Pos2,
+        dragging: &HashSet<String>,
+    ) -> Option<DropTarget> {
+        for ic in &self.desktop_icons {
+            if dragging.contains(&ic.path) {
+                continue;
+            }
+            if Self::desktop_icon_rect(ic.pos).contains(pos) {
+                if is_recycle_bin_path(&ic.path) {
+                    return Some(DropTarget::RecycleBin);
+                }
+                if std::path::Path::new(&ic.path).is_dir() {
+                    return Some(DropTarget::Folder(ic.path.clone()));
+                }
+            }
+        }
+        None
+    }
+    fn remove_desktop_icons_for_paths(&mut self, paths: &[String]) {
+        let removed: HashSet<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+        if removed.is_empty() {
+            return;
+        }
+        self.desktop_icons
+            .retain(|i| !removed.contains(&i.path.to_lowercase()));
+        self.desktop_selected
+            .retain(|p| !removed.contains(&p.to_lowercase()));
+        for p in paths {
+            self.config.desktop_icon_positions.remove(p);
+        }
+    }
+    fn move_desktop_paths_into(&mut self, dir: &str, paths: &[String], sw: f32, sh: f32) -> bool {
+        let valid: Vec<String> = paths
+            .iter()
+            .filter(|p| {
+                !is_recycle_bin_path(p)
+                    && !path_within(p, dir)
+                    && std::path::Path::new(p).exists()
+                    && !std::path::Path::new(dir).is_file()
+            })
+            .cloned()
+            .collect();
+        if valid.is_empty() {
+            return false;
+        }
+        let ok = shell::move_paths_into(dir, &valid);
+        if ok || valid.iter().any(|p| !std::path::Path::new(p).exists()) {
+            self.remove_desktop_icons_for_paths(&valid);
+            self.portal_cache.remove(dir);
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            self.mark_dirty();
+            true
+        } else {
+            false
+        }
+    }
+    fn drop_desktop_paths_on_target(
+        &mut self,
+        target: &DropTarget,
+        paths: &[String],
+        sw: f32,
+        sh: f32,
+    ) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        match target {
+            DropTarget::RecycleBin => {
+                let mut gone = Vec::new();
+                for p in paths {
+                    if is_recycle_bin_path(p) {
+                        continue;
+                    }
+                    if shell::recycle_path(p) {
+                        gone.push(p.clone());
+                    }
+                }
+                if gone.is_empty() {
+                    return false;
+                }
+                self.remove_desktop_icons_for_paths(&gone);
+                self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                self.mark_dirty();
+                true
+            }
+            DropTarget::Folder(dir) => self.move_desktop_paths_into(dir, paths, sw, sh),
+            DropTarget::Portal(ci) => {
+                let dir = self
+                    .config
+                    .containers
+                    .get(*ci)
+                    .map(|c| c.folder_portal_path.trim().to_string())
+                    .unwrap_or_default();
+                if dir.is_empty() {
+                    return false;
+                }
+                self.move_desktop_paths_into(&dir, paths, sw, sh)
+            }
+            DropTarget::Container(ci) => {
+                if *ci >= self.config.containers.len() {
+                    return false;
+                }
+                let mut removed_any = false;
+                for p in paths {
+                    if is_recycle_bin_path(p) {
+                        continue;
+                    }
+                    if let Some(idx) = self.desktop_icons.iter().position(|i| &i.path == p) {
+                        let item = self.desktop_icons.remove(idx).item;
+                        self.config.containers[*ci].shortcuts.push(item);
+                        self.desktop_selected.remove(p);
+                        self.config.desktop_icon_positions.remove(p);
+                        removed_any = true;
+                    }
+                }
+                if removed_any {
+                    self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                    self.mark_dirty();
+                }
+                removed_any
+            }
+        }
+    }
+    fn drop_items_into_folder(
+        &mut self,
+        src: usize,
+        src_portal: bool,
+        idxs: &[usize],
+        items: &[Item],
+        dest: &str,
+    ) -> bool {
+        if dest.is_empty() || !std::path::Path::new(dest).is_dir() {
+            return false;
+        }
+        if src_portal {
+            let paths: Vec<String> = items
+                .iter()
+                .filter_map(|it| {
+                    let p = if !it.shortcut_path.is_empty() {
+                        it.shortcut_path.clone()
+                    } else {
+                        it.target_path.clone()
+                    };
+                    if !p.is_empty()
+                        && !path_within(&p, dest)
+                        && std::path::Path::new(&p).exists()
+                    {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if paths.is_empty() {
+                return false;
+            }
+            let ok = shell::move_paths_into(dest, &paths);
+            let src_dir = self
+                .config
+                .containers
+                .get(src)
+                .map(|c| c.folder_portal_path.trim().to_string())
+                .unwrap_or_default();
+            if !src_dir.is_empty() {
+                self.portal_cache.remove(&src_dir);
+            }
+            self.portal_cache.remove(dest);
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            if ok || paths.iter().any(|p| !std::path::Path::new(p).exists()) {
+                self.container_selected.remove(&src);
+                self.selected_item = None;
+                self.mark_dirty();
+                true
+            } else {
+                false
+            }
+        } else {
+            let mut done_orig: Vec<usize> = Vec::new();
+            let mut real_todo: Vec<(usize, String)> = Vec::new();
+            for (&orig, it) in idxs.iter().zip(items.iter()) {
+                let sc = it.shortcut_path.clone();
+                if !sc.is_empty() && std::path::Path::new(&sc).is_file() && !path_within(&sc, dest)
+                {
+                    real_todo.push((orig, sc));
+                    continue;
+                }
+                let target = if it.is_url {
+                    it.url_target.clone()
+                } else if !it.target_path.is_empty() {
+                    it.target_path.clone()
+                } else {
+                    it.launch_path()
+                };
+                let source = if !it.shortcut_path.is_empty() {
+                    it.shortcut_path.clone()
+                } else {
+                    it.target_path.clone()
+                };
+                if shell::create_shortcut_on_desktop(
+                    std::path::Path::new(dest),
+                    &it.display_name(),
+                    &target,
+                    &it.arguments,
+                    &it.working_directory,
+                    &it.icon_path,
+                    it.is_url,
+                    &source,
+                )
+                .is_some()
+                {
+                    done_orig.push(orig);
+                }
+            }
+            if !real_todo.is_empty() {
+                let paths: Vec<String> = real_todo.iter().map(|(_, p)| p.clone()).collect();
+                if shell::move_paths_into(dest, &paths) {
+                    for (orig, _) in real_todo {
+                        done_orig.push(orig);
+                    }
+                } else {
+                    for (orig, p) in real_todo {
+                        if !std::path::Path::new(&p).exists() {
+                            done_orig.push(orig);
+                        }
+                    }
+                }
+            }
+            if done_orig.is_empty() {
+                return false;
+            }
+            done_orig.sort_unstable();
+            done_orig.dedup();
+            for &orig in done_orig.iter().rev() {
+                if orig < self.config.containers[src].shortcuts.len() {
+                    self.config.containers[src].shortcuts.remove(orig);
+                }
+            }
+            self.portal_cache.remove(dest);
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            self.container_selected.remove(&src);
+            self.selected_item = None;
+            self.mark_dirty();
+            true
+        }
+    }
     fn finish_shortcut_drag(&mut self, drag: &ShortcutDrag, pos: Pos2, sw: f32, sh: f32) {
         let src = drag.source;
         if src >= self.config.containers.len() {
             return;
         }
         let src_portal = !self.config.containers[src].folder_portal_path.trim().is_empty();
-        if src_portal {
-            return;
-        }
+        let portal_items = if src_portal {
+            let c = self.config.containers[src].clone();
+            self.portal_items_if_any(&c).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut idxs = drag.indices.clone();
         idxs.sort_unstable();
         idxs.dedup();
-        idxs.retain(|&i| i < self.config.containers[src].shortcuts.len());
+        if src_portal {
+            idxs.retain(|&i| i < portal_items.len());
+        } else {
+            idxs.retain(|&i| i < self.config.containers[src].shortcuts.len());
+        }
         if idxs.is_empty() {
             return;
         }
-        if let Some(ti) = self.shortcut_drop_target_at(pos, sw, sh) {
+        let items: Vec<Item> = if src_portal {
+            idxs.iter().map(|&i| portal_items[i].clone()).collect()
+        } else {
+            idxs.iter()
+                .map(|&i| self.config.containers[src].shortcuts[i].clone())
+                .collect()
+        };
+        let container_target = self.shortcut_drop_target_at(pos, sw, sh);
+        let target = if let Some(ti) = container_target {
             if ti == src || ti >= self.config.containers.len() {
                 return;
             }
-            let tgt_portal = !self.config.containers[ti].folder_portal_path.trim().is_empty();
-            if tgt_portal {
-                return;
+            if !self.config.containers[ti].folder_portal_path.trim().is_empty() {
+                DropTarget::Portal(ti)
+            } else {
+                DropTarget::Container(ti)
             }
-            let mut moved = Vec::new();
-            for &orig in idxs.iter().rev() {
-                moved.push(self.config.containers[src].shortcuts.remove(orig));
-            }
-            moved.reverse();
-            self.config.containers[ti].shortcuts.extend(moved);
-            self.container_selected.remove(&src);
-            self.selected_item = None;
-            self.mark_dirty();
         } else {
-            let mut moved_any = false;
-            let mut n = 0usize;
-            for &orig in idxs.iter().rev() {
-                let item = self.config.containers[src].shortcuts[orig].clone();
-                if self.ensure_item_on_desktop(&item, pos, n, sw, sh).is_some() {
-                    self.config.containers[src].shortcuts.remove(orig);
-                    moved_any = true;
-                    n += 1;
+            match self.desktop_icon_drop_target_at(pos, &HashSet::new()) {
+                Some(t) => t,
+                None => {
+                    if src_portal {
+                        let Some(dir) = Self::desktop_dirs().into_iter().next() else {
+                            return;
+                        };
+                        let dest = dir.to_string_lossy().to_string();
+                        let _ = self.drop_items_into_folder(src, true, &idxs, &items, &dest);
+                    } else {
+                        let mut moved_any = false;
+                        let mut n = 0usize;
+                        for &orig in idxs.iter().rev() {
+                            let item = self.config.containers[src].shortcuts[orig].clone();
+                            if self.ensure_item_on_desktop(&item, pos, n, sw, sh).is_some() {
+                                self.config.containers[src].shortcuts.remove(orig);
+                                moved_any = true;
+                                n += 1;
+                            }
+                        }
+                        if moved_any {
+                            self.container_selected.remove(&src);
+                            self.selected_item = None;
+                            self.refresh_desktop_icons(sw, sh);
+                            self.mark_dirty();
+                        }
+                    }
+                    return;
                 }
             }
-            if moved_any {
+        };
+        match target {
+            DropTarget::Container(ti) => {
+                if src_portal {
+                    self.config.containers[ti].shortcuts.extend(items);
+                } else {
+                    let mut moved = Vec::new();
+                    for &orig in idxs.iter().rev() {
+                        moved.push(self.config.containers[src].shortcuts.remove(orig));
+                    }
+                    moved.reverse();
+                    self.config.containers[ti].shortcuts.extend(moved);
+                }
                 self.container_selected.remove(&src);
                 self.selected_item = None;
-                self.refresh_desktop_icons(sw, sh);
                 self.mark_dirty();
+            }
+            DropTarget::Portal(ti) => {
+                let dest = self.config.containers[ti].folder_portal_path.trim().to_string();
+                let _ = self.drop_items_into_folder(src, src_portal, &idxs, &items, &dest);
+            }
+            DropTarget::Folder(dir) => {
+                let _ = self.drop_items_into_folder(src, src_portal, &idxs, &items, &dir);
+            }
+            DropTarget::RecycleBin => {
+                if src_portal {
+                    let mut any = false;
+                    for it in &items {
+                        let p = if !it.shortcut_path.is_empty() {
+                            it.shortcut_path.clone()
+                        } else {
+                            it.target_path.clone()
+                        };
+                        if !p.is_empty() && shell::recycle_path(&p) {
+                            any = true;
+                        }
+                    }
+                    if any {
+                        let src_dir = self.config.containers[src].folder_portal_path.clone();
+                        self.portal_cache.remove(src_dir.trim());
+                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                    }
+                    self.container_selected.remove(&src);
+                    self.selected_item = None;
+                    if any {
+                        self.mark_dirty();
+                    }
+                } else {
+                    let mut recycled_any = false;
+                    for it in &items {
+                        let candidate = if !it.shortcut_path.is_empty()
+                            && std::path::Path::new(&it.shortcut_path).exists()
+                        {
+                            it.shortcut_path.clone()
+                        } else if !it.target_path.is_empty() {
+                            it.target_path.clone()
+                        } else {
+                            String::new()
+                        };
+                        if !candidate.is_empty()
+                            && path_is_desktop_child(&candidate)
+                            && shell::recycle_path(&candidate)
+                        {
+                            recycled_any = true;
+                        }
+                    }
+                    let mut removed_any = false;
+                    for &orig in idxs.iter().rev() {
+                        if orig < self.config.containers[src].shortcuts.len() {
+                            self.config.containers[src].shortcuts.remove(orig);
+                            removed_any = true;
+                        }
+                    }
+                    self.container_selected.remove(&src);
+                    self.selected_item = None;
+                    if recycled_any {
+                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                    }
+                    if removed_any || recycled_any {
+                        self.mark_dirty();
+                    }
+                }
             }
         }
     }
@@ -1137,6 +1587,13 @@ impl PalisadesApp {
                     s.insert(orig);
                     self.container_selected.insert(ci, s);
                     self.selected_item = Some((ci, orig));
+                    self.shortcut_drag = Some(ShortcutDrag {
+                        source: ci,
+                        indices: vec![orig],
+                        start: pos,
+                        pos,
+                        moved: false,
+                    });
                 } else if ctrl {
                     let set = self.container_selected.entry(ci).or_default();
                     if set.contains(&orig) {
@@ -2291,7 +2748,14 @@ impl PalisadesApp {
                 autostart_synced = true;
             }
         }
-        if android_fixed || autostart_synced {
+        let mut football_leagues_cleaned = false;
+        if !config.settings.football_type_leagues_cleaned
+            && migrate_football_leagues(&mut config)
+            && runtime
+        {
+            football_leagues_cleaned = true;
+        }
+        if android_fixed || autostart_synced || football_leagues_cleaned {
             let _ = config.save(&path);
         }
         let mut football = football_g::FootballState::default();
@@ -2528,6 +2992,7 @@ impl PalisadesApp {
             np_bar_menu: None,
             island_menu: None,
             overlay_ctx: None,
+            copy_source_container: None,
             dash_logo: HashMap::new(),
             screenshots_enabled: runtime,
             menu_outside_since: None,
@@ -4115,40 +4580,20 @@ impl PalisadesApp {
                     }
                 }
                 if drag.moved {
-                    // Dépôt sur un container ?
-                    let target = (0..self.config.containers.len()).find(|&i| {
-                        let c = &self.config.containers[i];
-                        if !c.is_visible || c.is_curtain_mode {
-                            return false;
-                        }
-                        let open = self.open_curtains.contains(&c.id);
-                        let wb = overlay_work_bottom(sh);
-                        let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
-                        let full_h = if c.is_expanded { c.height } else { rh };
-                        let r = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh)));
-                        r.contains(pos)
-                    });
-                    if let Some(ci) = target {
-                        let moved: Vec<String> = self
-                            .desktop_selected
-                            .iter()
-                            .filter(|p| !is_recycle_bin_path(p))
-                            .cloned()
-                            .collect();
-                        let mut removed = false;
-                        for path in &moved {
-                            if let Some(idx) = self.desktop_icons.iter().position(|i| &i.path == path) {
-                                let item = self.desktop_icons.remove(idx).item;
-                                self.config.containers[ci].shortcuts.push(item);
-                                removed = true;
-                            }
-                        }
-                        if removed {
-                            self.desktop_selected.clear();
-                            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
-                            self.mark_dirty();
-                        }
-                    } else {
+                    // Dépôt sur un conteneur, un dossier du bureau ou la Corbeille.
+                    let dragged: HashSet<String> = self.desktop_selected.clone();
+                    let paths: Vec<String> = self
+                        .desktop_selected
+                        .iter()
+                        .filter(|p| !is_recycle_bin_path(p))
+                        .cloned()
+                        .collect();
+                    let target = self.desktop_drop_target_at(pos, sw, sh, &dragged);
+                    let dropped = match target {
+                        Some(t) => self.drop_desktop_paths_on_target(&t, &paths, sw, sh),
+                        None => false,
+                    };
+                    if !dropped {
                         // Relâchement : aimanté sur la grille, sans chevauchement
                         // (comme Windows 11 : si la case est prise, la plus proche libre).
                         let blocked = self.desktop_blocked_rects(sw, sh);
@@ -10539,6 +10984,324 @@ mod tests {
             .collect();
         assert!(names.iter().any(|n| n == "Un"));
         assert!(names.iter().any(|n| n == "Deux"));
+    }
+
+    #[test]
+    fn desktop_drop_targets_folder_portal_recycle_and_virtual_container() {
+        let root = std::env::temp_dir().join(format!(
+            "palisades_drop_targets_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        let dst_dir2 = root.join("dst2");
+        let _ = std::fs::create_dir_all(&src_dir);
+        let _ = std::fs::create_dir_all(&dst_dir);
+        let _ = std::fs::create_dir_all(&dst_dir2);
+        let src_file = src_dir.join("note.txt");
+        let _ = std::fs::write(&src_file, b"hello");
+        let src_s = src_file.to_string_lossy().to_string();
+        let dst_s = dst_dir.to_string_lossy().to_string();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut portal = Container::default();
+        portal.id = "portal-drop".to_string();
+        portal.name = "Portal".to_string();
+        portal.x = 400.0;
+        portal.y = 300.0;
+        portal.width = 240.0;
+        portal.height = 160.0;
+        portal.folder_portal_path = dst_s.clone();
+        cfg.containers.push(portal);
+        let mut android = Container::default();
+        android.id = "android-drop".to_string();
+        android.name = "Apps".to_string();
+        android.is_android_folder = true;
+        android.x = 40.0;
+        android.y = 500.0;
+        android.width = 80.0;
+        android.height = 80.0;
+        cfg.containers.push(android);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.desktop_icons = vec![
+            DesktopIcon {
+                path: src_s.clone(),
+                item: Item {
+                    name: "note".into(),
+                    target_path: src_s.clone(),
+                    ..Default::default()
+                },
+                pos: Pos2::new(20.0, 20.0),
+            },
+            DesktopIcon {
+                path: dst_s.clone(),
+                item: Item {
+                    name: "dst".into(),
+                    target_path: dst_s.clone(),
+                    ..Default::default()
+                },
+                pos: Pos2::new(150.0, 20.0),
+            },
+            DesktopIcon {
+                path: RECYCLE_BIN_PATH.to_string(),
+                item: Item {
+                    name: "Recycle Bin".into(),
+                    target_path: RECYCLE_BIN_PATH.to_string(),
+                    ..Default::default()
+                },
+                pos: Pos2::new(280.0, 20.0),
+            },
+        ];
+        let mut dragging = HashSet::new();
+        dragging.insert(src_s.clone());
+        let folder_center = Pos2::new(150.0 + DESKTOP_ICON_W * 0.5, 20.0 + DESKTOP_ICON_H * 0.5);
+        assert_eq!(
+            app.desktop_drop_target_at(folder_center, 1280.0, 720.0, &dragging),
+            Some(DropTarget::Folder(dst_s.clone()))
+        );
+        let rb_center = Pos2::new(280.0 + DESKTOP_ICON_W * 0.5, 20.0 + DESKTOP_ICON_H * 0.5);
+        assert_eq!(
+            app.desktop_drop_target_at(rb_center, 1280.0, 720.0, &dragging),
+            Some(DropTarget::RecycleBin)
+        );
+        assert_eq!(
+            app.desktop_drop_target_at(Pos2::new(500.0, 360.0), 1280.0, 720.0, &dragging),
+            Some(DropTarget::Portal(0))
+        );
+        assert_eq!(
+            app.desktop_drop_target_at(Pos2::new(70.0, 530.0), 1280.0, 720.0, &dragging),
+            Some(DropTarget::Container(1))
+        );
+        // Drag vers un dossier du bureau : le fichier est réellement déplacé.
+        app.desktop_selected.insert(src_s.clone());
+        assert!(app.drop_desktop_paths_on_target(
+            &DropTarget::Folder(dst_s.clone()),
+            &[src_s.clone()],
+            1280.0,
+            720.0
+        ));
+        assert!(dst_dir.join("note.txt").is_file());
+        assert!(!src_file.exists());
+        assert!(app.desktop_icons.iter().all(|i| i.path != src_s));
+        // Drag vers un dossier portail : déplacement réel + cache vidé.
+        let doc = src_dir.join("doc.txt");
+        let _ = std::fs::write(&doc, b"doc");
+        let doc_s = doc.to_string_lossy().to_string();
+        app.desktop_icons.push(DesktopIcon {
+            path: doc_s.clone(),
+            item: Item {
+                name: "doc".into(),
+                target_path: doc_s.clone(),
+                ..Default::default()
+            },
+            pos: Pos2::new(20.0, 140.0),
+        });
+        app.desktop_selected.clear();
+        app.desktop_selected.insert(doc_s.clone());
+        let dst2_s = dst_dir2.to_string_lossy().to_string();
+        app.config.containers[0].folder_portal_path = dst2_s;
+        assert!(app.drop_desktop_paths_on_target(
+            &DropTarget::Portal(0),
+            &[doc_s.clone()],
+            1280.0,
+            720.0
+        ));
+        assert!(dst_dir2.join("doc.txt").is_file());
+        assert!(!doc.exists());
+        // Drag vers un dossier Android virtuel : simple raccourci ajouté.
+        let fake = "C:\\palisades_fake\\Shortcut.lnk".to_string();
+        app.desktop_icons.push(DesktopIcon {
+            path: fake.clone(),
+            item: Item {
+                name: "Shortcut".into(),
+                target_path: fake.clone(),
+                ..Default::default()
+            },
+            pos: Pos2::new(20.0, 260.0),
+        });
+        app.desktop_selected.clear();
+        app.desktop_selected.insert(fake.clone());
+        assert!(app.drop_desktop_paths_on_target(
+            &DropTarget::Container(1),
+            &[fake.clone()],
+            1280.0,
+            720.0
+        ));
+        assert_eq!(app.config.containers[1].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[1].shortcuts[0].display_name(), "Shortcut");
+        assert!(app.desktop_icons.iter().all(|i| i.path != fake));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shortcut_drag_into_folder_and_portal_moves_items() {
+        let root = std::env::temp_dir().join(format!(
+            "palisades_drag_folder_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let dst_dir = root.join("dst_folder");
+        let portal_src = root.join("portal_src");
+        let portal_dst = root.join("portal_dst");
+        for d in [&dst_dir, &portal_src, &portal_dst] {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let app_exe = root.join("app.exe");
+        let readme = root.join("readme.txt");
+        let _ = std::fs::write(&app_exe, b"exe");
+        let _ = std::fs::write(&readme, b"readme");
+        let _ = std::fs::write(portal_src.join("movie.txt"), b"movie");
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c0 = Container::default();
+        c0.id = "drag-src".to_string();
+        c0.name = "Source".to_string();
+        c0.x = 60.0;
+        c0.y = 60.0;
+        c0.width = 300.0;
+        c0.height = 200.0;
+        c0.shortcuts = vec![
+            Item {
+                name: "App".into(),
+                target_path: app_exe.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+            Item {
+                name: "Readme".into(),
+                target_path: readme.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+        ];
+        cfg.containers.push(c0);
+        let mut c1 = Container::default();
+        c1.id = "drag-portal-src".to_string();
+        c1.name = "Portal Src".to_string();
+        c1.x = 500.0;
+        c1.y = 60.0;
+        c1.width = 240.0;
+        c1.height = 160.0;
+        c1.folder_portal_path = portal_src.to_string_lossy().to_string();
+        cfg.containers.push(c1);
+        let mut c2 = Container::default();
+        c2.id = "drag-portal-dst".to_string();
+        c2.name = "Portal Dst".to_string();
+        c2.x = 820.0;
+        c2.y = 400.0;
+        c2.width = 260.0;
+        c2.height = 180.0;
+        c2.folder_portal_path = portal_dst.to_string_lossy().to_string();
+        cfg.containers.push(c2);
+        let mut app = PalisadesApp::for_test(cfg);
+        let dst_s = dst_dir.to_string_lossy().to_string();
+        app.desktop_icons.push(DesktopIcon {
+            path: dst_s.clone(),
+            item: Item {
+                name: "dst".into(),
+                target_path: dst_s.clone(),
+                ..Default::default()
+            },
+            pos: Pos2::new(60.0, 400.0),
+        });
+        // Raccourci d'un conteneur classique déposé sur un dossier du bureau.
+        let folder_center = Pos2::new(60.0 + DESKTOP_ICON_W * 0.5, 400.0 + DESKTOP_ICON_H * 0.5);
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(150.0, 100.0),
+                pos: folder_center,
+                moved: true,
+            },
+            folder_center,
+            1280.0,
+            720.0,
+        );
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[0].shortcuts[0].name, "Readme");
+        let created: Vec<_> = std::fs::read_dir(&dst_dir)
+            .map(|rd| rd.flatten().collect())
+            .unwrap_or_default();
+        assert_eq!(created.len(), 1, "un raccourci créé dans le dossier");
+        assert_eq!(
+            created[0].path().extension().and_then(|e| e.to_str()),
+            Some("lnk")
+        );
+        // Dernier raccourci classique déposé dans le dossier portail.
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(150.0, 100.0),
+                pos: Pos2::new(900.0, 450.0),
+                moved: true,
+            },
+            Pos2::new(900.0, 450.0),
+            1280.0,
+            720.0,
+        );
+        assert!(app.config.containers[0].shortcuts.is_empty());
+        let portal_entries: Vec<_> = std::fs::read_dir(&portal_dst)
+            .map(|rd| rd.flatten().collect())
+            .unwrap_or_default();
+        assert_eq!(portal_entries.len(), 1, "raccourci créé dans le portail");
+        // Fichier d'un portail déplacé dans un autre portail.
+        app.portal_cache.clear();
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 1,
+                indices: vec![0],
+                start: Pos2::new(560.0, 100.0),
+                pos: Pos2::new(900.0, 450.0),
+                moved: true,
+            },
+            Pos2::new(900.0, 450.0),
+            1280.0,
+            720.0,
+        );
+        assert!(portal_dst.join("movie.txt").is_file());
+        assert!(!portal_src.join("movie.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn football_league_favorite_migration_only_drops_misimported_subscriptions() {
+        let mut cfg = AppConfig::default_config();
+        cfg.settings.football_favorite_leagues = vec!["eng.1".into(), "esp.1".into()];
+        cfg.settings.island_widget_custom.insert(
+            "football".into(),
+            serde_json::json!({
+                "Leagues": ["eng.1", "esp.1"],
+                "Teams": [{"Id": "86", "Name": "Real Madrid", "Kind": "team", "LeagueSlug": "esp.1"}]
+            }),
+        );
+        assert!(migrate_football_leagues(&mut cfg));
+        assert!(cfg.settings.football_favorite_leagues.is_empty());
+        assert!(cfg.settings.football_type_leagues_cleaned);
+        // Déjà migré : plus de purge.
+        cfg.settings.football_favorite_leagues.push("esp.1".into());
+        assert!(!migrate_football_leagues(&mut cfg));
+        assert_eq!(cfg.settings.football_favorite_leagues, vec!["esp.1"]);
+        // Ligue réellement suivie dans Teams : conservée.
+        let mut cfg2 = AppConfig::default_config();
+        cfg2.settings.football_favorite_leagues = vec!["eng.1".into()];
+        cfg2.settings.island_widget_custom.insert(
+            "football".into(),
+            serde_json::json!({
+                "Leagues": ["eng.1"],
+                "Teams": [{"Id": "eng.1", "Name": "Premier League", "Kind": "league", "LeagueSlug": "eng.1"}]
+            }),
+        );
+        assert!(migrate_football_leagues(&mut cfg2));
+        assert_eq!(cfg2.settings.football_favorite_leagues, vec!["eng.1"]);
     }
 
     #[test]

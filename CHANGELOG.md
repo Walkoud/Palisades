@@ -1,5 +1,11 @@
 # Changelog
 
+### Drag and drop dossiers/raccourcis, ligues Football et copie de réglages entre conteneurs (2026-12-21, 0.3.2)
+- **Drag and drop** : glisser des icônes du bureau (fichiers, dossiers, raccourcis) sur un dossier du bureau, un conteneur Folder Portal, un Android Folder ou la Corbeille ; glisser des raccourcis d'un conteneur vers un dossier, un autre conteneur ou la Corbeille ; les fichiers/dossiers réels sont déplacés (`SHFileOperation`), les raccourcis créés dans le dossier d'accueil.
+- **Football** : l'import `.NET` ne recopie plus `Leagues` (abonnements par défaut du widget) dans les ligues suivies ; seules les entrées `Teams` de type ligue sont des favoris de ligue. Migration unique qui purge la liste suivie si elle avait été recopiée telle quelle depuis `Leagues`.
+- **Conteneurs** : dans Edit Properties, sélecteur « Copy settings from » + bouton « Copy settings (no shortcuts) » pour appliquer les réglages d'un autre conteneur en gardant l'identité, la position, les raccourcis, le portail dossier et l'état/type du conteneur cible.
+- Version 0.3.2 ; 109 tests verts.
+
 ### Performance, défauts Football, capture bureau des snapshots et export .NET (2026-12-21, 0.3.1)
 - **App Settings** : carte Performance (pause plein écran + CPU/RAM) déplacée au-dessus de Updates.
 - **Football** : nouveaux utilisateurs sans favoris → défauts de l'ancien .NET (`DateFormat` `daynumeric`, mêmes ligues/refresh/options).

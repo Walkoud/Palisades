@@ -53,10 +53,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.1
+          name: Palisades Rust 0.3.2
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - Drag and drop : dossier/raccourci deplace dans un dossier (bureau, dossier portail, Android Folder) ou dans la Corbeille
+            - Football : les ligues par defaut ne sont plus ajoutees aux ligues suivies (seules les equipes/ligues favorites comptent)
+            - Containers : copier les reglages d'un autre conteneur sans ses raccourcis depuis Edit Properties
             - App Settings : carte Performance au-dessus d'Updates ; footer Palisades et Contributors
             - Football : defauts .NET pour les nouveaux utilisateurs sans favoris (DateFormat daynumeric)
             - Snapshots : capture du bureau en PNG affichee en miniature et en apercu agrandi

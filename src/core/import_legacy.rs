@@ -960,8 +960,11 @@ mod tests {
         })
         .to_string();
         let football = serde_json::json!({
-            "Teams": [{"Id": "465", "Name": "France", "Kind": "team", "LeagueSlug": "fifa.world"}],
-            "Leagues": ["fifa.world"],
+            "Teams": [
+                {"Id": "465", "Name": "France", "Kind": "team", "LeagueSlug": "fifa.world"},
+                {"Id": "esp.1", "Name": "La Liga", "Kind": "league", "LeagueSlug": "esp.1"}
+            ],
+            "Leagues": ["fifa.world", "eng.1"],
             "RefreshMinutes": 15,
             "DateFormat": "daynumeric"
         })
@@ -994,7 +997,7 @@ mod tests {
         assert_eq!(cfg.settings.nowplaying_accent_color, "#FFFF71CE");
         assert!(!cfg.settings.football_favorites.is_empty());
         assert!(cfg.settings.football_favorites.iter().any(|t| t.contains("France")));
-        assert_eq!(cfg.settings.football_favorite_leagues, vec!["fifa.world"]);
+        assert_eq!(cfg.settings.football_favorite_leagues, vec!["esp.1"]);
         assert!(cfg.settings.island_widget_custom.contains_key("radio"));
         assert!(cfg.settings.island_widget_custom.contains_key("football"));
         assert!(cfg.settings.island_widget_custom.contains_key("nowplaying"));
@@ -1548,28 +1551,16 @@ fn import_type_defaults_file(config: &mut AppConfig, path: &Path) -> bool {
                 }
             }
             "football" => {
-                let (teams, _) =
+                // Attention : `Leagues` du .NET est la liste d'abonnement par
+                // défaut du widget, pas des ligues suivies. Seules les entrées
+                // `Teams` de type "league" sont de vrais favoris de ligue.
+                let (teams, fav_leagues) =
                     crate::gadgets::football::teams_from_custom(&custom);
                 if !teams.is_empty() {
                     config.settings.football_favorites = teams;
                 }
-                if let Some(arr) = custom
-                    .get("Leagues")
-                    .or_else(|| custom.get("leagues"))
-                    .and_then(|x| x.as_array())
-                {
-                    let mut leagues: Vec<String> = Vec::new();
-                    for x in arr {
-                        if let Some(s) = x.as_str() {
-                            let s = s.trim().to_lowercase();
-                            if !s.is_empty() && !leagues.contains(&s) {
-                                leagues.push(s);
-                            }
-                        }
-                    }
-                    if !leagues.is_empty() {
-                        config.settings.football_favorite_leagues = leagues;
-                    }
+                if !fav_leagues.is_empty() {
+                    config.settings.football_favorite_leagues = fav_leagues;
                 }
             }
             _ => {}
