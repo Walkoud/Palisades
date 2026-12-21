@@ -1,6 +1,7 @@
 # Changelog
 
 ### Défauts par type de conteneur et aperçu dans Defaults (2026-12-21, 0.3.8)
+- **Snapshots** : l'aperçu agrandi ne se referme plus instantanément à l'ouverture (le clic d'ouverture était relu comme clic de fermeture dans la même frame).
 - **Defaults** : sélecteur du type ciblé (Standard Container, Android Folder, SVG Button Container, Folder Portal) ; chaque type conserve ses propres défauts (`type_defaults`) utilisés à la création, au Reset to Defaults, Save Defaults et Set as default. Aperçu schématique en direct du défaut sélectionné et bouton « Use as default » pour reprendre les réglages d'un conteneur existant sans ses raccourcis.
 - Version 0.3.8 ; non buildé ni testé (demande utilisateur).
 

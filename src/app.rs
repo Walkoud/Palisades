@@ -314,6 +314,8 @@ struct PalisadesApp {
     new_menu: Option<Pos2>,
     snap_rename: Option<(usize, String)>,
     snap_preview: Option<usize>,
+    /// Ignore le clic de la frame qui vient d'ouvrir l'apercu (sinon il se ferme aussitot).
+    snap_preview_guard: bool,
     svg_edit_index: Option<usize>,
     shell_menu_tx: Sender<shellmenu::ShellMenuOutcome>,
     shell_menu_rx: Receiver<shellmenu::ShellMenuOutcome>,
@@ -3052,6 +3054,7 @@ impl PalisadesApp {
             new_menu: None,
             snap_rename: None,
             snap_preview: None,
+            snap_preview_guard: false,
             svg_edit_index: None,
             shell_menu_tx: shell_menu_tx.clone(),
             shell_menu_rx,

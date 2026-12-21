@@ -4151,6 +4151,7 @@ impl PalisadesApp {
                                 }
                                 if prev_resp.clicked() {
                                     self.snap_preview = Some(i);
+                                    self.snap_preview_guard = true;
                                 }
                                 ui.add_space(6.0);
                                 let res = egui::Button::new("↩").min_size(Vec2::new(26.0, 26.0));
@@ -4213,6 +4214,7 @@ impl PalisadesApp {
             self.config.snapshots.clear();
             changed = true;
             self.snap_preview = None;
+            self.snap_preview_guard = false;
         }
         // Aperçu agrandi (clic sur une miniature ou Échap / clic pour fermer).
         if let Some(pi) = self.snap_preview {
@@ -4250,11 +4252,15 @@ impl PalisadesApp {
                 );
                 let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
                 let clicked = ui.ctx().input(|i| i.pointer.any_click());
-                if esc || clicked {
+                if self.snap_preview_guard {
+                    self.snap_preview_guard = false;
+                } else if esc || clicked {
                     self.snap_preview = None;
+                    self.snap_preview_guard = false;
                 }
             } else {
                 self.snap_preview = None;
+                self.snap_preview_guard = false;
             }
         }
         if changed {
