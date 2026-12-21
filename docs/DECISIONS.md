@@ -410,3 +410,11 @@ Décision : (1) `nav_label` mémorise le libellé du résultat « Search all » 
 Raison : demandes utilisateur : surbrillance du réglage après clic dans « Search all », aperçu Themes Manager noir alors que le conteneur est bleu (dégradé non capturé dans le XAML), bouton GitHub par défaut dans Discord Rich Presence.
 
 Conséquence : aucune dépendance nouvelle ; 120 tests verts ; version 0.3.10.
+
+## ADR-058 - Search all : scroll carte puis libellé exact (2026-12-21, accepté)
+
+Décision : egui 0.38 ne peint pas les widgets dont le rect est hors viewport (`is_rect_visible`), donc `dash_text_rect_in_shapes` ne trouve pas un libellé hors écran. Le clic « Search all » déclenche donc deux étapes : `dash_scroll_target` sur le titre de la carte (scroll instantané dans `dash_card_fx`, le rect de la carte est connu même hors écran), puis `dash_scroll_label` + `dash_highlight_label` pour ramener le libellé exact dans la zone visible (`ScrollAnimation::none()`, demande répétée tant que `clip_rect` ne contient pas le rect) et afficher la surbrillance animée. Le README est réécrit en anglais sur le modèle du README .NET avec les médias du dépôt principal.
+
+Raison : clic sur un résultat « Search all » : la surbrillance fonctionnait mais l'utilisateur devait scroller manuellement jusqu'en bas pour la voir.
+
+Conséquence : aucune dépendance nouvelle ; 121 tests verts (nouveau test headless de scroll vers « Contributors ») ; version 0.3.11.

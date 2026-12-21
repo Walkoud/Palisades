@@ -12207,6 +12207,37 @@ mod tests {
     }
 
     #[test]
+    fn search_all_highlight_scrolls_target_into_view_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(AppConfig::default_config());
+        app.dash_page = DashPage::AppSettings;
+        let key = ("contributors".to_string(), "contributors".to_string());
+        ctx.data_mut(|d| d.insert_temp(Id::new("dash_scroll_target"), "Contributors".to_string()));
+        app.dash_highlight_label = Some((key.0.clone(), key.1.clone(), Instant::now()));
+        app.dash_scroll_label = Some(key);
+        let mut target_y = None;
+        for _ in 0..6 {
+            let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            for cs in &out.shapes {
+                if let egui::Shape::Text(ts) = &cs.shape {
+                    if ts.galley.text().trim() == "Contributors" {
+                        target_y = Some(ts.pos.y);
+                    }
+                }
+            }
+        }
+        let y = target_y.expect("libellé Contributors peint");
+        assert!(
+            y > 0.0 && y < 720.0,
+            "le réglage ciblé doit être ramené dans la fenêtre (y={y})"
+        );
+        assert!(
+            app.dash_scroll_label.is_none(),
+            "scroll terminé une fois la cible visible"
+        );
+    }
+
+    #[test]
     fn app_settings_update_and_contributors_render_headless() {
         let ctx = test_ctx();
         let mut app = PalisadesApp::for_test(AppConfig::default_config());

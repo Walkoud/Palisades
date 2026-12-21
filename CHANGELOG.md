@@ -1,5 +1,10 @@
 # Changelog
 
+### Search all ramène directement au résultat et README vitrine (2026-12-21, 0.3.11)
+- **Search all (sidebar)** : le scroll cible d'abord la carte (rect connu même hors écran) puis affiné sur le réglage exact ; les widgets hors viewport n'étant pas peints par egui, la surbrillance seule ne déclenchait plus le scroll. Scroll instantané et répété jusqu'à visibilité réelle, avec la même surbrillance animée.
+- **README** : réécrit en anglais sur le modèle du README .NET (badges, hero, tableau des fonctionnalités, sections Containers / Radio / Football / Now Playing / Dynamic Island / Dashboard, quick start, build, crédits, star history), avec les médias du dépôt principal.
+- Version 0.3.11 ; 121 tests verts, release buildée et relancée.
+
 ### Search all avec surbrillance, dégradés des thèmes XAML et bouton GitHub Discord (2026-12-21, 0.3.10)
 - **Search all (sidebar)** : cliquer sur un résultat navigue vers la page et met le réglage exact en surbrillance avec scroll animé, comme la recherche de la page courante.
 - **Themes Manager** : l'aperçu et l'application des thèmes XAML prennent en compte le dégradé (couleur de fin, angle, activation en-tête/corps). « Create theme from container » enregistre désormais le dégradé dans le fichier XAML ; un ancien thème sans dégradé s'affiche et s'applique sans dégradé.

@@ -1215,8 +1215,13 @@ fn dash_card_fx(ui: &mut Ui, title: &str, rect: Rect) {
     let target = ui.ctx().data(|d| d.get_temp::<String>(Id::new("dash_scroll_target")));
     if let Some(t) = target {
         if t.eq_ignore_ascii_case(title) {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            ui.scroll_to_rect_animation(
+                rect,
+                Some(egui::Align::Center),
+                egui::style::ScrollAnimation::none(),
+            );
             ui.ctx().data_mut(|d| d.remove::<String>(Id::new("dash_scroll_target")));
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -1737,19 +1742,19 @@ impl PalisadesApp {
             self.dash_highlight_label = None;
             self.dash_scroll_label = None;
             if let Some(sec) = nav_section {
+                // Scroll d'abord vers la carte (son rect est connu même hors
+                // écran, contrairement au texte non peint hors viewport), puis
+                // l'effet de surbrillance affine sur le libellé exact.
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
+                });
                 if let Some(lbl) = nav_label {
-                    // Résultat "Search all" : même ciblage que la recherche de
-                    // page (scroll + surbrillance animée du réglage exact).
                     self.dash_ensure_section(sec);
                     let key = (sec.to_lowercase(), lbl.to_lowercase());
                     self.dash_scroll_label = Some(key.clone());
                     self.dash_highlight_label = Some((key.0, key.1, Instant::now()));
-                    ui.ctx().request_repaint();
-                } else {
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(Id::new("dash_scroll_target"), sec.to_string())
-                    });
                 }
+                ui.ctx().request_repaint();
             }
         }
         if do_reboot {
@@ -1953,13 +1958,27 @@ impl PalisadesApp {
                             dash_text_rect_in_shapes(ui.ctx(), layer, start_idx, &sec, &lbl)
                         {
                             if self.dash_scroll_label.is_some() {
-                                ui.scroll_to_rect(rect.expand(36.0), Some(egui::Align::Center));
-                                self.dash_scroll_label = None;
+                                // Ramène directement le réglage ciblé dans la zone
+                                // visible (scroll instantané) ; on garde la demande
+                                // jusqu'à ce que le rect soit réellement visible.
+                                let clip = ui.clip_rect();
+                                let visible = clip.contains_rect(rect);
+                                if visible {
+                                    self.dash_scroll_label = None;
+                                } else {
+                                    ui.scroll_to_rect_animation(
+                                        rect.expand(36.0),
+                                        Some(egui::Align::Center),
+                                        egui::style::ScrollAnimation::none(),
+                                    );
+                                    ui.ctx().request_repaint();
+                                }
                             }
                             if let Some((_, _, t0)) = self.dash_highlight_label.clone() {
                                 let el = t0.elapsed().as_secs_f32();
                                 if el >= 2.0 {
                                     self.dash_highlight_label = None;
+                                    self.dash_scroll_label = None;
                                 } else {
                                     let fade_in = (el / 0.15).clamp(0.0, 1.0);
                                     let fade_out = ((2.0 - el) / 0.45).clamp(0.0, 1.0);
