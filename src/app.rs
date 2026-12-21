@@ -5881,7 +5881,6 @@ impl PalisadesApp {
             dwm::enforce_tool_window("Palisades Host");
             dwm::enforce_tool_window("Palisades Island");
             dwm::enforce_tool_window("Palisades Now Playing");
-            dwm::install_win_d_hook();
             dwm::set_mouse_passthrough(self.passthrough);
             dwm::install_mouse_hook(ctx.clone());
         }
@@ -9242,11 +9241,6 @@ fn clipboard_bridge_end(ctx: &egui::Context) {
 }
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Win+D intercepte par le hook clavier : on minimise/restaure nous-memes.
-        if dwm::take_toggle_desktop() {
-            dwm::toggle_show_desktop();
-            ctx.request_repaint();
-        }
         // Win+D/Win+M intercepté : on force la recréation de la surface GL
         // (Visible false -> true + maximized + resize échelonné) pour retrouver
         // la transparence, comme en ADR-011.

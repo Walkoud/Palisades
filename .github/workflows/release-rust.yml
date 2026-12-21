@@ -53,10 +53,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.2
+          name: Palisades Rust 0.3.3
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - Correctif clavier : suppression du hook clavier global Win+D qui laissait des touches bloquees (W+D) ; overlay protege de la minimisation par son WndProc
             - Drag and drop : dossier/raccourci deplace dans un dossier (bureau, dossier portail, Android Folder) ou dans la Corbeille
             - Football : les ligues par defaut ne sont plus ajoutees aux ligues suivies (seules les equipes/ligues favorites comptent)
             - Containers : copier les reglages d'un autre conteneur sans ses raccourcis depuis Edit Properties

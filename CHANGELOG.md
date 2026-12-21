@@ -1,5 +1,9 @@
 # Changelog
 
+### Correctif clavier : fin des touches bloquées W+D (2026-12-21, 0.3.3)
+- **Hook clavier global supprimé** : le `WH_KEYBOARD_LL` qui interceptait Win+D est retiré (il avalait des événements de touche et laissait D/W enfoncés). Win+D redevient natif ; l'overlay reste protégé de la minimisation par son sous-classement WndProc.
+- Version 0.3.3 ; 109 tests verts.
+
 ### Drag and drop dossiers/raccourcis, ligues Football et copie de réglages entre conteneurs (2026-12-21, 0.3.2)
 - **Drag and drop** : glisser des icônes du bureau (fichiers, dossiers, raccourcis) sur un dossier du bureau, un conteneur Folder Portal, un Android Folder ou la Corbeille ; glisser des raccourcis d'un conteneur vers un dossier, un autre conteneur ou la Corbeille ; les fichiers/dossiers réels sont déplacés (`SHFileOperation`), les raccourcis créés dans le dossier d'accueil.
 - **Football** : l'import `.NET` ne recopie plus `Leagues` (abonnements par défaut du widget) dans les ligues suivies ; seules les entrées `Teams` de type ligue sont des favoris de ligue. Migration unique qui purge la liste suivie si elle avait été recopiée telle quelle depuis `Leagues`.

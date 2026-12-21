@@ -346,3 +346,11 @@ Décision : (1) Le drag and drop reconnaît comme cibles les conteneurs (Android
 Raison : demandes utilisateur : pouvoir glisser-déposer un dossier/raccourci dans un dossier et dans la Corbeille, corriger le widget Football qui suivait des ligues alors que l'utilisateur n'avait suivi que ses équipes, et pouvoir éditer un conteneur en appliquant les réglages d'un autre sans ses raccourcis.
 
 Conséquence : aucune dépendance nouvelle (windows/serde_json déjà présents) ; 109 tests verts (cibles de dépôt et déplacements réels sur dossiers temporaires, drag de raccourcis vers dossier/Folder Portal, migration Football, copie de réglages).
+
+## ADR-050 - Suppression du hook clavier global Win+D (touches W/D bloquées) (2026-12-21, accepté ; remplace le volet hook clavier d'ADR-015)
+
+Décision : retirer complètement l'installation du hook `WH_KEYBOARD_LL` (`dwm::install_win_d_hook`), le callback `keyboard_ll_proc`, les états `SWALLOW_STATE`/`TOGGLE_DESKTOP` et la minimisation manuelle `dwm::toggle_show_desktop` appelée depuis `PalisadesApp::logic`. Win+D est de nouveau traité nativement par Windows ; l'immunité de l'overlay à la minimisation reste assurée par le sous-classement WndProc `install_no_minimize` d'ADR-015.
+
+Raison : le hook avalait les événements D-down/D-up et Win-up selon un état interne qui pouvait rester bloqué, laissant les touches (W+D) enfoncées dans Windows et les jeux ; l'utilisateur a signalé que W+D restait enfoncé.
+
+Conséquence : plus aucun hook clavier global dans l'application ; 109 tests verts, version 0.3.3.
