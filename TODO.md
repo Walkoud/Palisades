@@ -87,6 +87,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [ ] Partie 22 — Football : ligues/favoris, sections, styles de cartes, détails match — partiel : ligues favorites, sections Favoris/Autres, styles de cartes, refresh auto, toggle crests (reste détails match)
 - [ ] Partie 23 — Thèmes/snapshots/live preview/copier propriétés/reset database — partiel : création/suppression thème XAML, ouverture dossier, reset database (reste live preview, copier propriétés)
 - [ ] Partie 24 — Langue EN/FR, update checker, tray notifications, GUI theme/Contributors — partiel : langue persistée, tooltip tray suspendu (reste dictionnaire, update checker, notifications, GUI theme, contributors)
+- [ ] Partie 80 — App Settings : bas de page façon capture .NET — carte Palisades (logo, version affichée + Walkoud), boutons GitHub et Buy Me a Coffee (café), section Contributors avec cartes/avatars (Walkoud, Xxtoudi) et même style de pied de page
 - [ ] Partie 25 — Multi-écrans + DPI, RAM < 50 Mo
 
 ## Phase 0 — Squelette docs + code
