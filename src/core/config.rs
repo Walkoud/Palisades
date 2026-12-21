@@ -349,6 +349,8 @@ pub struct DiscordSettings {
     pub show_elapsed: bool,
     #[serde(default = "dtrue2")]
     pub show_app: bool,
+    #[serde(default = "dtrue2")]
+    pub show_cover: bool,
 }
 
 impl Default for DiscordSettings {
@@ -366,6 +368,7 @@ impl Default for DiscordSettings {
             button2_url: String::new(),
             show_elapsed: true,
             show_app: true,
+            show_cover: true,
         }
     }
 }

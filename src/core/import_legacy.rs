@@ -533,7 +533,7 @@ pub fn legacy_container_value(c: &Container, cfg: &AppConfig) -> Value {
         "DiscordShowArtist": true,
         "DiscordShowApp": d.show_app,
         "DiscordShowElapsed": d.show_elapsed,
-        "DiscordShowCover": true,
+        "DiscordShowCover": d.show_cover,
         "DiscordLargeImage": "palisades",
         "DiscordSmallImage": "",
         "DiscordPrivateMode": d.private_mode,

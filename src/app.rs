@@ -306,6 +306,8 @@ struct PalisadesApp {
     menu_for: Option<usize>,
     /// Position fixe du menu hamburger au moment de son ouverture.
     hamburger_menu_pos: Option<Pos2>,
+    /// Cache des dates affichées par le mode « Details + Date ».
+    item_date_cache: HashMap<String, String>,
     ctx_menu_for: Option<(usize, Pos2)>,
     item_menu: Option<ItemMenuState>,
     widget_menu: Option<(usize, Pos2)>,
@@ -510,6 +512,88 @@ fn short_app_name(aumid: &str) -> String {
         .to_string()}
 fn is_lnk(item: &Item) -> bool {
     !item.shortcut_path.is_empty() || item.launch_path().to_lowercase().ends_with(".lnk")}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn local_offset_secs() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now_utc = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let local_as_utc = days_from_civil(lt.wYear as i64, lt.wMonth as i64, lt.wDay as i64) * 86400
+        + lt.wHour as i64 * 3600
+        + lt.wMinute as i64 * 60
+        + lt.wSecond as i64;
+    local_as_utc - now_utc
+}
+
+fn format_local_datetime(utc_secs: i64) -> String {
+    let secs = utc_secs + local_offset_secs();
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        y,
+        m,
+        d,
+        sod / 3600,
+        (sod % 3600) / 60
+    )
+}
+
+fn item_is_link(item: &Item) -> bool {
+    item.is_url || (!item.url_target.is_empty() && item.shortcut_path.is_empty())
+}
+
+fn item_date_label(item: &Item) -> String {
+    if item_is_link(item) {
+        return "Link".to_string();
+    }
+    let path = if !item.shortcut_path.is_empty() {
+        &item.shortcut_path
+    } else {
+        &item.target_path
+    };
+    if path.is_empty() {
+        return String::new();
+    }
+    let Ok(meta) = std::fs::metadata(path).or_else(|_| std::fs::symlink_metadata(path)) else {
+        return String::new();
+    };
+    let Ok(modified) = meta.modified() else {
+        return String::new();
+    };
+    let secs = match modified.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    };
+    format_local_datetime(secs)
+}
+
 /// Charge Segoe UI depuis Windows. Sans ça egui utilise sa police par défaut
 /// et le rendu ne ressemble pas au WPF d'origine (qui est en Segoe UI).
 fn install_system_fonts(ctx: &egui::Context) {
@@ -1831,6 +1915,14 @@ impl PalisadesApp {
                 .map(|(i, it)| (i, it.clone()))
                 .collect()
         };
+        let panel_dates: Vec<String> = if c.view_mode == "DetailsDate" {
+            panel_entries
+                .iter()
+                .map(|(_, it)| self.cached_item_date(it))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let search_active = c.show_search && self.search_open.contains(&c.id);
         let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
         let mut content_zone_frame: Option<Rect> = None;
@@ -2198,10 +2290,11 @@ impl PalisadesApp {
                                 .id_salt(("android_panel_scroll", idx))
                                 .show(ui, |ui| {
                                     let single_click = android_single_click;
-                                    if c.view_mode == "Details" {
+                                    if c.view_mode == "Details" || c.view_mode == "DetailsDate" {
+                                        let with_date = c.view_mode == "DetailsDate";
                                         // Affichage ligne par ligne (comme les
                                         // conteneurs classiques en mode Details).
-                                        for (orig, item) in panel_entries.iter() {
+                                        for (pi, (orig, item)) in panel_entries.iter().enumerate() {
                                             let row_w = ui.available_width().max(80.0);
                                             let (row_rect, resp) = ui.allocate_exact_size(
                                                 Vec2::new(row_w, 28.0),
@@ -2248,10 +2341,31 @@ impl PalisadesApp {
                                             p.text(
                                                 Pos2::new(ic_rect.right() + 8.0, row_rect.center().y),
                                                 Align2::LEFT_CENTER,
-                                                truncate_name(&item.display_name(), 48),
+                                                truncate_name(
+                                                    &item.display_name(),
+                                                    if with_date { 32 } else { 48 },
+                                                ),
                                                 FontId::proportional(13.0),
                                                 Color32::WHITE,
                                             );
+                                            if with_date {
+                                                if let Some(date) = panel_dates.get(pi) {
+                                                    if !date.is_empty() {
+                                                        p.text(
+                                                            Pos2::new(
+                                                                row_rect.right() - 8.0,
+                                                                row_rect.center().y,
+                                                            ),
+                                                            Align2::RIGHT_CENTER,
+                                                            date,
+                                                            FontId::proportional(11.0),
+                                                            Color32::from_rgba_unmultiplied(
+                                                                255, 255, 255, 180,
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            }
                                             if resp.hovered() {
                                                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                             }
@@ -2444,8 +2558,17 @@ impl PalisadesApp {
                     menu::Entry::check("counter", "Show counters", c.show_counter),
                     menu::Entry::sep(),
                     menu::Entry::sub("View mode", vec![
-                        menu::Entry::check("view:Icons", "Icons", c.view_mode != "Details"),
+                        menu::Entry::check(
+                            "view:Icons",
+                            "Icons",
+                            c.view_mode != "Details" && c.view_mode != "DetailsDate",
+                        ),
                         menu::Entry::check("view:Details", "Details", c.view_mode == "Details"),
+                        menu::Entry::check(
+                            "view:DetailsDate",
+                            "Details + Date",
+                            c.view_mode == "DetailsDate",
+                        ),
                     ]),
                     menu::Entry::sep(),
                     menu::Entry::sub("Icon size", vec![
@@ -2917,6 +3040,7 @@ impl PalisadesApp {
             undo_delete: None,
             menu_for: None,
             hamburger_menu_pos: None,
+            item_date_cache: HashMap::new(),
             ctx_menu_for: None,
             item_menu: None,
             widget_menu: None,
@@ -3024,6 +3148,22 @@ impl PalisadesApp {
     }
     fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+    /// Date de modification (ou « Link ») mise en cache pour le mode Details + Date.
+    fn cached_item_date(&mut self, item: &Item) -> String {
+        let key = if item_is_link(item) {
+            format!("url:{}", item.url_target)
+        } else if !item.shortcut_path.is_empty() {
+            item.shortcut_path.clone()
+        } else {
+            item.target_path.clone()
+        };
+        if let Some(v) = self.item_date_cache.get(&key) {
+            return v.clone();
+        }
+        let v = item_date_label(item);
+        self.item_date_cache.insert(key, v.clone());
+        v
     }
     /// Vide immédiatement tous les menus overlay (sans fade).
     fn clear_overlay_menus_now(&mut self) {
@@ -5210,25 +5350,44 @@ impl PalisadesApp {
             let _ = (sw, sh);
         }
         let d = &self.config.discord;
-        if d.enabled {
-            let show = self.media.playing
-                || d.show_when_idle
-                || (d.show_when_paused && !self.media.title.is_empty())
-                || self.media.title.is_empty();
+        {
+            let has_track = !self.media.title.is_empty() || !self.media.artist.is_empty();
+            let show_track = has_track && (self.media.playing || d.show_when_paused);
+            let idle = !show_track;
+            let visible = d.enabled && (!idle || d.show_when_idle);
+            let app = short_app_name(&self.media.app);
             let key = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-                self.media.title, self.media.artist, self.media.app, self.media.playing, d.private_mode,
-                d.buttons_enabled, d.button1_label, d.button1_url, d.button2_label, d.button2_url, d.show_elapsed
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                d.client_id.trim(),
+                self.media.title,
+                self.media.artist,
+                app,
+                self.media.playing,
+                visible,
+                idle,
+                d.private_mode,
+                d.show_cover,
+                d.buttons_enabled,
+                d.button1_label,
+                d.button1_url,
+                d.button2_label,
+                d.button2_url,
+                d.show_elapsed,
+                d.show_app
             );
-            if show && key != self.last_discord_key {
+            if key != self.last_discord_key {
                 self.last_discord_key = key;
                 let _ = self.discord_tx.send(discord_pf::DiscordUpdate {
-                    client_id: d.client_id.clone(),
+                    client_id: d.client_id.trim().to_string(),
                     title: self.media.title.clone(),
                     artist: self.media.artist.clone(),
-                    app: self.media.app.clone(),
+                    app,
                     playing: self.media.playing,
+                    position_s: self.media.position_s,
+                    visible,
+                    idle,
                     private: d.private_mode,
+                    show_cover: d.show_cover,
                     buttons_enabled: d.buttons_enabled,
                     button1_label: d.button1_label.clone(),
                     button1_url: d.button1_url.clone(),
@@ -6524,6 +6683,14 @@ impl PalisadesApp {
                 Some(items) => items,
                 None => c.filtered_items().into_iter().cloned().collect(),
             };
+            let item_dates: Vec<String> = if c.view_mode == "DetailsDate" {
+                display_items
+                    .iter()
+                    .map(|it| self.cached_item_date(it))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut pos_delta = Vec2::ZERO;
             let mut size_delta = Vec2::ZERO;
             let mut size_x_shift = 0.0f32;
@@ -7052,7 +7219,8 @@ impl PalisadesApp {
                                 ));
                                 let icon_sz = (if c.is_curtain_mode { c.curtain_shortcut_icon_size } else { c.shortcut_icon_size }).clamp(20.0, 72.0);
                                 let avail_h = (lh - 44.0).max(30.0);
-                                if c.view_mode == "Details" {
+                                if c.view_mode == "Details" || c.view_mode == "DetailsDate" {
+                                    let with_date = c.view_mode == "DetailsDate";
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cdetails", idx))
                                         .max_height(avail_h)
@@ -7082,10 +7250,39 @@ impl PalisadesApp {
                                                 p.text(
                                                     Pos2::new(ic_rect.right() + 8.0, row_rect.center().y),
                                                     Align2::LEFT_CENTER,
-                                                    truncate_name(&item.display_name(), 40),
+                                                    truncate_name(
+                                                        &item.display_name(),
+                                                        if with_date {
+                                                            ((row_w - 130.0) / 7.0).clamp(8.0, 40.0)
+                                                                as usize
+                                                        } else {
+                                                            40
+                                                        },
+                                                    ),
                                                     FontId::proportional(12.0),
                                                     labels_c,
                                                 );
+                                                if with_date {
+                                                    if let Some(date) = item_dates.get(di) {
+                                                        if !date.is_empty() {
+                                                            p.text(
+                                                                Pos2::new(
+                                                                    row_rect.right() - 8.0,
+                                                                    row_rect.center().y,
+                                                                ),
+                                                                Align2::RIGHT_CENTER,
+                                                                date,
+                                                                FontId::proportional(11.0),
+                                                                Color32::from_rgba_unmultiplied(
+                                                                    labels_c.r(),
+                                                                    labels_c.g(),
+                                                                    labels_c.b(),
+                                                                    170,
+                                                                ),
+                                                            );
+                                                        }
+                                                    }
+                                                }
                                                 if resp.hovered() {
                                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                                 }
@@ -7705,8 +7902,17 @@ impl PalisadesApp {
                         menu::Entry::check("counter", "Show counters", c.show_counter),
                         menu::Entry::sep(),
                         menu::Entry::sub("View mode", vec![
-                            menu::Entry::check("view:Icons", "Icons", c.view_mode != "Details"),
+                            menu::Entry::check(
+                                "view:Icons",
+                                "Icons",
+                                c.view_mode != "Details" && c.view_mode != "DetailsDate",
+                            ),
                             menu::Entry::check("view:Details", "Details", c.view_mode == "Details"),
+                            menu::Entry::check(
+                                "view:DetailsDate",
+                                "Details + Date",
+                                c.view_mode == "DetailsDate",
+                            ),
                         ]),
                         menu::Entry::sep(),
                         menu::Entry::sub("Icon size", vec![
@@ -12306,5 +12512,71 @@ mod tests {
         );
         app.clear_overlay_menus_now();
         assert!(app.hamburger_menu_pos.is_none());
+    }
+
+    #[test]
+    fn details_date_view_shows_modification_date_in_container_and_android_panel() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let root = std::env::temp_dir().join(format!("palisades_details_date_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        let file_a = root.join("alpha.txt");
+        let file_b = root.join("beta.txt");
+        let _ = std::fs::write(&file_a, b"a");
+        let _ = std::fs::write(&file_b, b"b");
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "dates".into();
+        c.name = "Dates".into();
+        c.x = 100.0;
+        c.y = 100.0;
+        c.width = 420.0;
+        c.height = 320.0;
+        c.view_mode = "DetailsDate".into();
+        c.shortcuts = vec![
+            Item {
+                name: "Alpha".into(),
+                target_path: file_a.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+            Item {
+                name: "Beta".into(),
+                target_path: file_b.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+        ];
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(rects.len(), 2, "2 lignes en mode Details + Date");
+        assert!(
+            (rects[0].1.height() - 28.0).abs() < 1.5,
+            "hauteur ligne Details + Date: {}",
+            rects[0].1.height()
+        );
+        let first = app.config.containers[0].shortcuts[0].clone();
+        let label = app.cached_item_date(&first);
+        assert_eq!(label.len(), 16, "date YYYY-MM-DD HH:MM: {:?}", label);
+        assert!(label.contains('-') && label.contains(':'));
+        let link = Item {
+            name: "Site".into(),
+            is_url: true,
+            url_target: "https://example.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(app.cached_item_date(&link), "Link");
+
+        app.config.containers[0].is_android_folder = true;
+        app.open_android = Some("dates".into());
+        app.android_anim = anim::ExpandAnimator::default();
+        app.android_anim.update(true, Instant::now(), 0.0);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let panel_rects = app.container_item_rects.get(&0).cloned().unwrap_or_default();
+        assert_eq!(panel_rects.len(), 2, "2 lignes Details + Date dans le panneau Android");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

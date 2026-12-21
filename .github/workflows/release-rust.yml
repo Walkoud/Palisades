@@ -53,15 +53,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.5
+          name: Palisades Rust 0.3.6
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - View mode : nouveau mode « Details + Date » (icone, nom, date de modification) dans les conteneurs et dossiers Android
+            - Discord Rich Presence : en-tete « Listening to {titre} » + details = titre + state = artiste, cover dynamique (iTunes / YouTube), pause, prive, idle et effacement quand rien ne joue ; reconnexion auto si Discord demarre apres Palisades
             - Menu hamburger : position fixe a l'ouverture (ne descend plus quand le conteneur/curtain se ferme), curtain maintenu ouvert tant que le menu est affiche
-            - Discord Rich Presence : type Listening (musique) ou Watching (videos/navigateur) selon l'app en cours (l'ancien .NET mettait toujours Listening)
-            - Correctif menus : les sous-menus imbriques (hamburger > Display > Filter, etc.) restent ouverts quand la souris s'eloigne du menu de base ; les conteneurs auto-hide ne se replient plus tant que leur menu est ouvert
-            - Correctif clavier : suppression du hook clavier global Win+D qui laissait des touches bloquees (W+D) ; overlay protege de la minimisation par son WndProc
-            - Drag and drop : dossier/raccourci deplace dans un dossier (bureau, dossier portail, Android Folder) ou dans la Corbeille
+            - Discord : type Listening (musique) ou Watching (videos/navigateur) selon l'app
+            - Correctif menus : les sous-menus imbriques restent ouverts ; les conteneurs auto-hide ne se replient plus tant que leur menu est ouvert
             - Football : les ligues par defaut ne sont plus ajoutees aux ligues suivies (seules les equipes/ligues favorites comptent)
             - Containers : copier les reglages d'un autre conteneur sans ses raccourcis depuis Edit Properties
             - App Settings : carte Performance au-dessus d'Updates ; footer Palisades et Contributors

@@ -4789,6 +4789,7 @@ impl PalisadesApp {
             });
             changed |= arctic_switch(ui, &mut d.show_elapsed, "Show elapsed timer");
             changed |= arctic_switch(ui, &mut d.show_app, "Show source app");
+            changed |= arctic_switch(ui, &mut d.show_cover, "Show cover art");
             changed |= arctic_switch(ui, &mut d.buttons_enabled, "Show buttons on presence");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Button 1 label");

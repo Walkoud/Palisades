@@ -1,5 +1,10 @@
 # Changelog
 
+### View mode Details + Date et Discord Rich Presence complet (2026-12-21, 0.3.6)
+- **View mode « Details + Date »** : nouveau mode de vue dans le menu hamburger (conteneurs classiques et panneau Android) affichant l'icône, le nom et la date de modification de chaque élément (date mise en cache ; « Link » pour les URLs).
+- **Discord Rich Presence** : alignement sur l'ancien .NET : `name` = titre (en-tête « Listening to {titre} » / « Watching {titre} »), `details` = titre, `state` = artiste (ou « ⏸ Paused • artiste »), cover dynamique en URL https brute résolue en arrière-plan (iTunes Search pour la musique, recherche YouTube/Piped et miniature i.ytimg.com pour les navigateurs), `large_text` « Palisades - app », mode privé, idle, boutons http(s), timer calé sur la position, et `activity: null` quand rien ne doit être affiché. Reconnexion automatique toutes les 20 s si Discord n'était pas lancé. Nouveau réglage `show_cover` (Show cover art) activé par défaut.
+- Version 0.3.6 ; 117 tests verts.
+
 ### Menu hamburger ancré et types Discord Listening/Watching (2026-12-21, 0.3.5)
 - **Menu hamburger** : le menu s'ancre à sa position d'ouverture (`hamburger_menu_pos`) au lieu de suivre le header du conteneur ; il ne descend plus quand un conteneur/curtain se ferme pendant qu'il est affiché. Les curtains restent ouverts tant que leur menu est ouvert.
 - **Discord Rich Presence** : le champ `type` de `SET_ACTIVITY` est désormais envoyé selon le média : `Listening` (2) pour les apps musicales (Spotify, Apple Music, Deezer, Tidal, YouTube Music, etc.) et les morceaux avec artiste ; `Watching` (3) pour les navigateurs (hors service musical), applis vidéo/streaming et médias sans artiste. L'ancien Palisades .NET envoyait toujours `type = 2` (Listening), y compris en mode privé.
