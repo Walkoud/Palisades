@@ -362,3 +362,11 @@ Décision : (1) Dans `menu::show`, l'état `open` (index du sous-menu ouvert) n'
 Raison : l'utilisateur signalait que dans hamburger > Display > Filter et les sous-menus imbriqués, le menu se fermait dès que la souris s'éloignait du menu de base pour atteindre un sous-menu ; les conteneurs auto-hide (ex. All Apps, délai 100 ms) se repliaient aussi pendant la navigation dans le menu.
 
 Conséquence : aucune dépendance nouvelle ; 111 tests verts (sous-menus sur 3 niveaux + conteneur auto-hide qui reste ouvert après 450 ms de navigation dans le 3e niveau), version 0.3.4.
+
+## ADR-052 - Ancrage fixe du menu hamburger et types Discord Listening/Watching (2026-12-21, accepté)
+
+Décision : (1) `PalisadesApp.hamburger_menu_pos: Option<Pos2>` mémorise la position du menu au clic sur le hamburger (conteneur classique ou panneau Android) ; `menu::show` utilise cette position fixe tant que le menu est ouvert, au lieu de recalculer `fy + 38` à chaque frame. Les curtains non épinglés dont le menu est ouvert restent dans `open_curtains` (comme pour l'auto-hide des conteneurs classiques). (2) L'ancien Palisades .NET (`DiscordPresenceService.cs`) envoyait `type = 2` (Listening) en dur pour tout média, mode privé compris ; le portage Rust envoie désormais `type` dans l'activité : `activity_type_for(title, artist, app)` retourne `ACTIVITY_LISTENING` (2) pour les apps/services musicaux (Spotify, Apple Music, iTunes, Deezer, Tidal, Qobuz, SoundCloud, YouTube Music, etc.) et les lecteurs multimédia avec artiste, `ACTIVITY_WATCHING` (3) pour les navigateurs hors service musical, les apps vidéo/streaming (Netflix, Prime Video, Disney, HBO, YouTube, Twitch, etc.) et les médias sans artiste ; mode privé : `state` « Watching » ou « Listening to music ».
+
+Raison : demandes utilisateur : le menu hamburger descendait avec le header quand le conteneur/curtain se fermait ; et Discord Rich Presence ne différenciait pas écoute musicale et visionnage vidéo (l'ancien .NET restait sur Listening).
+
+Conséquence : aucune dépendance nouvelle ; 114 tests verts (ancrage du menu + curtain maintenu ouvert, classification Listening/Watching et payload `type`), version 0.3.5.

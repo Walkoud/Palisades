@@ -86,46 +86,168 @@ fn connect(client_id: &str) -> Option<File> {
     Some(f)
 }
 
-fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
-    let activity = if upd.private {
-        serde_json::json!({
-            "details": "Palisades",
-            "state": "Listening to music",
-            "assets": { "large_image": "palisades", "large_text": "Palisades" }
-        })
-    } else {
-        let state_text = if upd.show_app && !upd.app.is_empty() {
-            if upd.artist.is_empty() {
-                upd.app.clone()
-            } else {
-                format!("{} • {}", upd.artist, upd.app)
-            }
+/// Types d'activité Discord Rich Presence (champ `type` de SET_ACTIVITY).
+pub const ACTIVITY_PLAYING: u32 = 0;
+pub const ACTIVITY_LISTENING: u32 = 2;
+pub const ACTIVITY_WATCHING: u32 = 3;
+
+/// Choisit le verbe Discord selon l'application et le média en cours :
+/// musique -> Listening (2), vidéo / navigateur / flux vidéo -> Watching (3).
+pub fn activity_type_for(title: &str, artist: &str, app: &str) -> u32 {
+    let app_l = app.to_lowercase();
+    let title_l = title.to_lowercase();
+    let hay = format!("{} {}", app_l, title_l);
+    let has = |keys: &[&str]| keys.iter().any(|k| app_l.contains(k));
+    const MUSIC_APPS: &[&str] = &[
+        "spotify",
+        "applemusic",
+        "apple music",
+        "itunes",
+        "deezer",
+        "tidal",
+        "qobuz",
+        "soundcloud",
+        "musicbee",
+        "aimp",
+        "foobar",
+        "winamp",
+        "cider",
+        "youtube music",
+        "youtubemusic",
+        "amazon music",
+        "amazonmusic",
+        "zunemusic",
+        "groovemusic",
+    ];
+    const MUSIC_SERVICES: &[&str] = &[
+        "spotify",
+        "deezer",
+        "soundcloud",
+        "music.youtube",
+        "youtube music",
+        "apple music",
+        "tidal",
+        "qobuz",
+        "amazon music",
+        "radio",
+    ];
+    const MEDIA_PLAYERS: &[&str] = &[
+        "vlc",
+        "mpc-hc",
+        "mpc-be",
+        "potplayer",
+        "kmplayer",
+        "mpv",
+        "smplayer",
+        "wmplayer",
+        "media player",
+        "mediaplayer",
+    ];
+    const VIDEO_APPS: &[&str] = &[
+        "netflix",
+        "prime video",
+        "primevideo",
+        "disney",
+        "hbo",
+        "paramount",
+        "apple tv",
+        "appletv",
+        "films & tv",
+        "zunevideo",
+        "movies",
+        "youtube",
+        "twitch",
+    ];
+    const BROWSERS: &[&str] = &[
+        "chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi", "arc.exe", "browser",
+    ];
+    if has(MUSIC_APPS) || MUSIC_SERVICES.iter().any(|k| hay.contains(k)) {
+        return ACTIVITY_LISTENING;
+    }
+    if has(VIDEO_APPS) {
+        return ACTIVITY_WATCHING;
+    }
+    if has(MEDIA_PLAYERS) {
+        return if artist.trim().is_empty() {
+            ACTIVITY_WATCHING
         } else {
-            upd.artist.clone()
+            ACTIVITY_LISTENING
         };
-        let mut act = serde_json::json!({
-            "details": if upd.title.is_empty() { "Listening to music" } else { &upd.title },
-            "state": state_text,
+    }
+    if has(BROWSERS) {
+        // Navigateur : ce qui n'est pas un service musical (testé au-dessus)
+        // est assimilé à une vidéo ou un stream regardé.
+        return ACTIVITY_WATCHING;
+    }
+    if artist.trim().is_empty() {
+        ACTIVITY_WATCHING
+    } else {
+        ACTIVITY_LISTENING
+    }
+}
+
+fn build_activity(upd: &DiscordUpdate) -> serde_json::Value {
+    let kind = activity_type_for(&upd.title, &upd.artist, &upd.app);
+    if upd.private {
+        let state = match kind {
+            ACTIVITY_WATCHING => "Watching",
+            _ => "Listening to music",
+        };
+        return serde_json::json!({
+            "type": kind,
+            "details": "Palisades",
+            "state": state,
             "assets": { "large_image": "palisades", "large_text": "Palisades" }
         });
-        if upd.playing && upd.show_elapsed {
-            let start = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            act["timestamps"] = serde_json::json!({ "start": start });
+    }
+    let state_text = if upd.show_app && !upd.app.is_empty() {
+        if upd.artist.is_empty() {
+            upd.app.clone()
+        } else {
+            format!("{} • {}", upd.artist, upd.app)
         }
-        if upd.buttons_enabled {
-            let mut buttons: Vec<serde_json::Value> = Vec::new();
-            if !upd.button1_label.trim().is_empty() && !upd.button1_url.trim().is_empty() {
-                buttons.push(serde_json::json!({ "label": upd.button1_label.trim(), "url": upd.button1_url.trim() }));
-            }
-            if !upd.button2_label.trim().is_empty() && !upd.button2_url.trim().is_empty() {
-                buttons.push(serde_json::json!({ "label": upd.button2_label.trim(), "url": upd.button2_url.trim() }));
-            }
-            if !buttons.is_empty() {
-                act["buttons"] = serde_json::json!(buttons);
-            }
-        }
-        act
+    } else {
+        upd.artist.clone()
     };
+    let details = if upd.title.is_empty() {
+        if kind == ACTIVITY_WATCHING {
+            "Watching".to_string()
+        } else {
+            "Listening to music".to_string()
+        }
+    } else {
+        upd.title.clone()
+    };
+    let mut act = serde_json::json!({
+        "type": kind,
+        "details": details,
+        "state": state_text,
+        "assets": { "large_image": "palisades", "large_text": "Palisades" }
+    });
+    if upd.playing && upd.show_elapsed {
+        let start = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        act["timestamps"] = serde_json::json!({ "start": start });
+    }
+    if upd.buttons_enabled {
+        let mut buttons: Vec<serde_json::Value> = Vec::new();
+        if !upd.button1_label.trim().is_empty() && !upd.button1_url.trim().is_empty() {
+            buttons.push(serde_json::json!({ "label": upd.button1_label.trim(), "url": upd.button1_url.trim() }));
+        }
+        if !upd.button2_label.trim().is_empty() && !upd.button2_url.trim().is_empty() {
+            buttons.push(serde_json::json!({ "label": upd.button2_label.trim(), "url": upd.button2_url.trim() }));
+        }
+        if !buttons.is_empty() {
+            act["buttons"] = serde_json::json!(buttons);
+        }
+    }
+    act
+}
+
+fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
+    let activity = build_activity(upd);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -138,4 +260,56 @@ fn write_activity(f: &mut File, upd: &DiscordUpdate) -> std::io::Result<()> {
     })
     .to_string();
     write_frame(f, 1, &payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upd(title: &str, artist: &str, app: &str) -> DiscordUpdate {
+        DiscordUpdate {
+            client_id: "1".into(),
+            title: title.into(),
+            artist: artist.into(),
+            app: app.into(),
+            playing: true,
+            private: false,
+            buttons_enabled: false,
+            button1_label: String::new(),
+            button1_url: String::new(),
+            button2_label: String::new(),
+            button2_url: String::new(),
+            show_elapsed: true,
+            show_app: true,
+        }
+    }
+
+    #[test]
+    fn activity_type_follows_media_kind() {
+        assert_eq!(activity_type_for("Song", "Artist", "Spotify.exe"), ACTIVITY_LISTENING);
+        assert_eq!(activity_type_for("Track", "Band", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), ACTIVITY_LISTENING);
+        assert_eq!(activity_type_for("Video", "", "chrome.exe"), ACTIVITY_WATCHING);
+        assert_eq!(activity_type_for("Song - YouTube Music", "Artist", "msedge.exe"), ACTIVITY_LISTENING);
+        assert_eq!(activity_type_for("Movie", "", "vlc.exe"), ACTIVITY_WATCHING);
+        assert_eq!(activity_type_for("Song", "Artist", "vlc.exe"), ACTIVITY_LISTENING);
+        assert_eq!(activity_type_for("Show", "", "Netflix.exe"), ACTIVITY_WATCHING);
+        assert_eq!(activity_type_for("Track", "Band", "SomePlayer.exe"), ACTIVITY_LISTENING);
+        assert_eq!(activity_type_for("Clip", "", "SomePlayer.exe"), ACTIVITY_WATCHING);
+    }
+
+    #[test]
+    fn activity_payload_sets_type_listening_or_watching() {
+        let music = build_activity(&upd("Song", "Artist", "Spotify.exe"));
+        assert_eq!(music["type"], ACTIVITY_LISTENING);
+        assert_eq!(music["details"], "Song");
+        let video = build_activity(&upd("Video", "Channel", "chrome.exe"));
+        assert_eq!(video["type"], ACTIVITY_WATCHING);
+        assert_eq!(video["details"], "Video");
+        let mut priv_upd = upd("Video", "", "chrome.exe");
+        priv_upd.private = true;
+        let private = build_activity(&priv_upd);
+        assert_eq!(private["type"], ACTIVITY_WATCHING);
+        assert_eq!(private["details"], "Palisades");
+        assert_eq!(private["state"], "Watching");
+    }
 }

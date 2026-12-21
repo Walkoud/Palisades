@@ -304,6 +304,8 @@ struct PalisadesApp {
     clipboard: Vec<Item>,
     undo_delete: Option<(usize, Item, usize)>,
     menu_for: Option<usize>,
+    /// Position fixe du menu hamburger au moment de son ouverture.
+    hamburger_menu_pos: Option<Pos2>,
     ctx_menu_for: Option<(usize, Pos2)>,
     item_menu: Option<ItemMenuState>,
     widget_menu: Option<(usize, Pos2)>,
@@ -2416,6 +2418,10 @@ impl PalisadesApp {
         // Menu hamburger du panneau Android.
         if panel_menu_click && !closing {
             self.menu_for = Some(idx);
+            self.hamburger_menu_pos = Some(Pos2::new(
+                final_rect.left() + 8.0,
+                final_rect.top() + 38.0,
+            ));
             self.ctx_menu_for = None;
             self.item_menu = None;
             self.widget_menu = None;
@@ -2467,16 +2473,20 @@ impl PalisadesApp {
                 menu::Entry::sep(),
                 menu::Entry::item("delete", "Delete"),
             ];
+            let menu_pos = self.hamburger_menu_pos.unwrap_or_else(|| {
+                Pos2::new(final_rect.left() + 8.0, final_rect.top() + 38.0)
+            });
             let (rect, clicked) = menu::show(
                 ctx,
                 Id::new(("android_hamburger", idx)),
-                Pos2::new(final_rect.left() + 8.0, final_rect.top() + 38.0),
+                menu_pos,
                 &entries,
                 218.0,
             );
             self.menu_rect = Some(rect);
             if let Some(id) = clicked {
                 self.menu_for = None;
+                self.hamburger_menu_pos = None;
                 match id.as_str() {
                     "create" | "settings" => {
                         self.selected_container = Some(idx);
@@ -2906,6 +2916,7 @@ impl PalisadesApp {
             clipboard: Vec::new(),
             undo_delete: None,
             menu_for: None,
+            hamburger_menu_pos: None,
             ctx_menu_for: None,
             item_menu: None,
             widget_menu: None,
@@ -3017,6 +3028,7 @@ impl PalisadesApp {
     /// Vide immédiatement tous les menus overlay (sans fade).
     fn clear_overlay_menus_now(&mut self) {
         self.menu_for = None;
+        self.hamburger_menu_pos = None;
         self.ctx_menu_for = None;
         self.item_menu = None;
         self.widget_menu = None;
@@ -6077,7 +6089,9 @@ impl PalisadesApp {
                 }
                 self.curtain_suppressed.remove(&id);
             }
-            if overlay::point_in_rect(pointer.x, pointer.y, tab) {
+            let menu_keeps_open = self.menu_for == Some(ci)
+                || self.ctx_menu_for.map(|(i, _)| i) == Some(ci);
+            if menu_keeps_open || overlay::point_in_rect(pointer.x, pointer.y, tab) {
                 self.open_curtains.insert(id.clone());
             } else if !overlay::point_in_rect(pointer.x, pointer.y, open_rect) {
                 self.open_curtains.remove(&id);
@@ -7321,6 +7335,7 @@ impl PalisadesApp {
             let open_hamburger = hamburger_clicked;
             if open_hamburger {
                 self.menu_for = Some(idx);
+                self.hamburger_menu_pos = Some(Pos2::new(fx + 8.0, fy + 38.0));
             }
             // Drag actif tant que le bouton est tenu, même si le curseur ne bouge
             // pas pendant une frame (avant, une frame sans mouvement était prise
@@ -7731,10 +7746,13 @@ impl PalisadesApp {
                     menu::Entry::sep(),
                     menu::Entry::item("delete", "Delete"),
                 ];
+                let menu_pos = self
+                    .hamburger_menu_pos
+                    .unwrap_or_else(|| Pos2::new(fx + 8.0, fy + 38.0));
                 let (rect, clicked) = menu::show(
                     ctx,
                     Id::new(("hamburgermenu", idx)),
-                    Pos2::new(fx + 8.0, fy + 38.0),
+                    menu_pos,
                     &entries,
                     218.0,
                 );
@@ -7770,6 +7788,7 @@ impl PalisadesApp {
                         }
                     });
                     self.menu_for = None;
+                    self.hamburger_menu_pos = None;
                 }
             }
             if let Some(ma) = menu_action {
@@ -12229,5 +12248,63 @@ mod tests {
             "rect couvre le 3e niveau: {:?}",
             app.menu_rect
         );
+    }
+
+    #[test]
+    fn hamburger_menu_keeps_fixed_anchor_and_curtain_stays_open() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "curtain-menu".into();
+        c.name = "Curtain".into();
+        c.is_curtain_mode = true;
+        c.curtain_direction = "BottomToTop".into();
+        c.collapsed_height = 52.0;
+        c.curtain_open_height = 300.0;
+        c.x = 200.0;
+        c.y = 300.0;
+        c.width = 320.0;
+        c.height = 320.0;
+        c.is_expanded = true;
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.open_curtains.insert("curtain-menu".into());
+        app.menu_for = Some(0);
+        app.hamburger_menu_pos = Some(Pos2::new(500.0, 400.0));
+        let far = Pos2::new(1100.0, 80.0);
+        // Deux frames : egui stabilise la taille de l'Area au 2e passage.
+        for _ in 0..2 {
+            let _ = test_frame_events(&ctx, size, vec![ev_move(far)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+        }
+        assert!(
+            app.open_curtains.contains("curtain-menu"),
+            "le curtain reste ouvert tant que son menu est affiché"
+        );
+        let r1 = app.menu_rect.expect("menu hamburger affiché");
+        assert!(
+            (r1.left() - 500.0).abs() < 1.0 && (r1.top() - 400.0).abs() < 1.0,
+            "menu ancré à sa position d'ouverture: {:?}",
+            r1
+        );
+        // Déplacer/fermer le conteneur ne doit pas faire descendre le menu.
+        app.config.containers[0].y += 180.0;
+        app.config.containers[0].is_expanded = false;
+        let _ = test_frame_events(&ctx, size, vec![ev_move(far)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let r2 = app.menu_rect.expect("menu toujours affiché");
+        assert!(
+            (r2.left() - r1.left()).abs() < 0.5 && (r2.top() - r1.top()).abs() < 0.5,
+            "le menu ne suit pas le conteneur qui se ferme: {:?} vs {:?}",
+            r2,
+            r1
+        );
+        app.clear_overlay_menus_now();
+        assert!(app.hamburger_menu_pos.is_none());
     }
 }

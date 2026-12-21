@@ -1,5 +1,10 @@
 # Changelog
 
+### Menu hamburger ancré et types Discord Listening/Watching (2026-12-21, 0.3.5)
+- **Menu hamburger** : le menu s'ancre à sa position d'ouverture (`hamburger_menu_pos`) au lieu de suivre le header du conteneur ; il ne descend plus quand un conteneur/curtain se ferme pendant qu'il est affiché. Les curtains restent ouverts tant que leur menu est ouvert.
+- **Discord Rich Presence** : le champ `type` de `SET_ACTIVITY` est désormais envoyé selon le média : `Listening` (2) pour les apps musicales (Spotify, Apple Music, Deezer, Tidal, YouTube Music, etc.) et les morceaux avec artiste ; `Watching` (3) pour les navigateurs (hors service musical), applis vidéo/streaming et médias sans artiste. L'ancien Palisades .NET envoyait toujours `type = 2` (Listening), y compris en mode privé.
+- Version 0.3.5 ; 114 tests verts.
+
 ### Correctif menus : sous-menus imbriqués et conteneurs auto-hide (2026-12-21, 0.3.4)
 - **Sous-menus imbriqués** : un sous-menu ouvert ne se referme plus quand le curseur quitte le panneau parent pour atteindre un sous-menu plus profond (ex. hamburger > Display > Filter > Programs) ; il ne change/ferme que lorsqu'un autre item du menu est survolé, et le rectangle total du menu couvre tous les niveaux ouverts.
 - **Auto-hide** : un conteneur (ou dossier Android) dont le menu hamburger est ouvert reste déployé et ne déclenche plus son auto-hide tant que le menu est affiché ; un clic dans les sous-menus du panneau Android ne referme plus le panneau.

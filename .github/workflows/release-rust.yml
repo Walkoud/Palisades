@@ -53,10 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.4
+          name: Palisades Rust 0.3.5
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - Menu hamburger : position fixe a l'ouverture (ne descend plus quand le conteneur/curtain se ferme), curtain maintenu ouvert tant que le menu est affiche
+            - Discord Rich Presence : type Listening (musique) ou Watching (videos/navigateur) selon l'app en cours (l'ancien .NET mettait toujours Listening)
             - Correctif menus : les sous-menus imbriques (hamburger > Display > Filter, etc.) restent ouverts quand la souris s'eloigne du menu de base ; les conteneurs auto-hide ne se replient plus tant que leur menu est ouvert
             - Correctif clavier : suppression du hook clavier global Win+D qui laissait des touches bloquees (W+D) ; overlay protege de la minimisation par son WndProc
             - Drag and drop : dossier/raccourci deplace dans un dossier (bureau, dossier portail, Android Folder) ou dans la Corbeille
