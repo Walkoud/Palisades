@@ -6375,9 +6375,10 @@ impl PalisadesApp {
                                 close_ambient = true;
                             }
                         });
-                    let frame_ms =
-                        (1000.0 / settings.ambient_fps.clamp(10.0, 60.0)).max(16.0) as u64;
-                    ctx2.request_repaint_after(Duration::from_millis(frame_ms));
+                    let frame_us = (1_000_000.0
+                        / settings.ambient_fps.clamp(10.0, 240.0))
+                    .max(1000.0) as u64;
+                    ctx2.request_repaint_after(Duration::from_micros(frame_us));
                 },
             );
             if close_ambient {
@@ -6867,9 +6868,9 @@ impl PalisadesApp {
             let media = self.media.clone();
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
-            let ambient_frame_ms = (1000.0
-                / self.config.settings.ambient_fps.clamp(10.0, 60.0))
-            .max(16.0) as u64;
+            let ambient_frame_us = (1_000_000.0
+                / self.config.settings.ambient_fps.clamp(10.0, 240.0))
+            .max(1000.0) as u64;
             egui::Area::new(Id::new("ambient_overlay_layer"))
                 .fixed_pos(Pos2::ZERO)
                 .constrain(false)
@@ -6885,7 +6886,7 @@ impl PalisadesApp {
                         false,
                     );
                 });
-            ctx.request_repaint_after(Duration::from_millis(ambient_frame_ms));
+            ctx.request_repaint_after(Duration::from_micros(ambient_frame_us));
         }
         let ambient_media_hit = ambient_overlay
             && self.config.settings.ambient_media_enabled
@@ -10570,6 +10571,9 @@ mod tests {
     #[test]
     #[ignore]
     fn real_hook_flows_into_macro_page_recording() {
+        let _g = crate::platform::hotkeys::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
             VK_F24,
@@ -10613,6 +10617,9 @@ mod tests {
 
     #[test]
     fn macro_records_chord_from_dashboard_keys_without_hook() {
+        let _g = crate::platform::hotkeys::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let ctx = test_ctx();
         let mut cfg = AppConfig::default_config();
         cfg.settings

@@ -5552,8 +5552,13 @@ impl PalisadesApp {
                     changed |= hex_field(ui, &lbl, &mut s.ambient_secondary_color);
                     changed |= arctic_switch(ui, &mut s.ambient_show_clouds, "Show clouds");
                     changed |= arctic_switch(ui, &mut s.ambient_show_stars, "Show stars");
+                    changed |= arctic_switch(
+                        ui,
+                        &mut s.ambient_transparent_bg,
+                        "Transparent background (keep wallpaper)",
+                    );
                     changed |= arctic_slider(ui, &mut s.ambient_aurora_ribbons, 1.0, 5.0, "Aurora ribbons");
-                    changed |= arctic_slider(ui, &mut s.ambient_fps, 10.0, 60.0, "Animation FPS");
+                    changed |= arctic_slider(ui, &mut s.ambient_fps, 10.0, 240.0, "Animation FPS (max 240)");
                     changed |= arctic_slider(ui, &mut s.ambient_vignette, 0.0, 100.0, "Vignette");
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new(crate::i18n::tr("Effect area (% of screen)")).size(11.0).color(MUTED));

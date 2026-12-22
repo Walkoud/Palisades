@@ -308,6 +308,10 @@ pub struct Settings {
     /// Afficher les etoiles (aurore, champ d'etoiles).
     #[serde(default = "dtrue2")]
     pub ambient_show_stars: bool,
+    /// Fond transparent : laisse le fond d'ecran Windows visible sous la
+    /// pluie/les effets (cible Overlay).
+    #[serde(default)]
+    pub ambient_transparent_bg: bool,
     /// Nombre de rideaux d'aurore (1..5).
     #[serde(default = "d_amb_ribbons")]
     pub ambient_aurora_ribbons: f32,
@@ -547,6 +551,7 @@ impl Default for Settings {
             ambient_secondary_color: d_amb_secondary(),
             ambient_show_clouds: true,
             ambient_show_stars: true,
+            ambient_transparent_bg: false,
             ambient_aurora_ribbons: d_amb_ribbons(),
             ambient_fps: d_amb_fps(),
             ambient_vignette: d_amb_vignette(),

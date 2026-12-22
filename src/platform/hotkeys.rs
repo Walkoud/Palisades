@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VkKeyScanW};
 
 /// Jetons de base des touches OEM/ponctuation selon la disposition clavier
 /// active (AZERTY, QWERTY...). Construit une seule fois via VkKeyScanW :
@@ -98,6 +98,32 @@ struct RecordState {
 struct HeldKey {
     token: String,
     is_mod: bool,
+    vk: u32,
+}
+
+/// Deux jetons designent-ils la meme touche logique ? Tolere les variantes
+/// gauche/droite qu'un keyup peut rapporter differemment (AltGr relache en
+/// VK_MENU non etendu, Ctrl generique, etc.).
+fn same_key_family(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let fam = |t: &str| match t {
+        "LCtrl" | "RCtrl" => Some("Ctrl"),
+        "LAlt" | "RAlt" => Some("Alt"),
+        "LShift" | "RShift" => Some("Shift"),
+        "LWin" | "RWin" => Some("Win"),
+        _ => None,
+    };
+    matches!((fam(a), fam(b)), (Some(x), Some(y)) if x == y)
+}
+
+fn clear_held() {
+    if let Ok(mut g) = HELD.lock() {
+        if let Some(h) = g.as_mut() {
+            h.clear();
+        }
+    }
 }
 
 static BINDINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -105,6 +131,11 @@ static TRIGGERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static RECORD: Mutex<Option<RecordState>> = Mutex::new(None);
 static HELD: Mutex<Option<HashMap<u64, HeldKey>>> = Mutex::new(None);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Les etats HELD/RECORD/TRIGGERS sont globaux : serialiser les tests
+/// (y compris ceux de app.rs qui pilotent la capture).
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn parse_lower_alias(lower: &str) -> Option<String> {
     if let Some(rest) = lower.strip_prefix('f') {
@@ -411,7 +442,13 @@ unsafe extern "system" fn keyboard_ll_proc(
         if down || up {
             // Aucune I/O ni log ici : un callback WH_KEYBOARD_LL trop lent
             // est retire silencieusement par Windows (LowLevelHooksTimeout).
-            handle_key_event(info.vkCode, info.scanCode, (info.flags.0 & 1) != 0, down);
+            handle_key_event_full(
+                info.vkCode,
+                info.scanCode,
+                (info.flags.0 & 1) != 0,
+                down,
+                true,
+            );
         }
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
@@ -461,6 +498,10 @@ fn try_complete_record(rec: &mut RecordState) -> bool {
 }
 
 fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
+    handle_key_event_full(vk, scan, extended, down, false);
+}
+
+fn handle_key_event_full(vk: u32, scan: u32, extended: bool, down: bool, prune_stale: bool) {
     let id = key_identity(vk, scan, extended);
     let derived = derived_token(vk, extended, scan);
     let mut held_guard = match HELD.lock() {
@@ -470,9 +511,17 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
     let held = held_guard.get_or_insert_with(HashMap::new);
 
     if down {
-        // Auto-repeat : touche deja tenue, rien de nouveau a traiter.
+        // Auto-repeat : touche deja tenue, rien de nouveau a traiter. Si le
+        // keyup precedent a ete perdu (touche plus physiquement enfoncee),
+        // on considere ce keydown comme un nouvel appui.
         if held.contains_key(&id) {
-            return;
+            let still_down = prune_stale
+                && unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+            if prune_stale && !still_down {
+                held.remove(&id);
+            } else {
+                return;
+            }
         }
         let Some((token, is_mod)) = derived else {
             return;
@@ -480,19 +529,30 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
         // Echap annule immediatement une capture, meme si une autre touche
         // reste bloquee enfoncee (keyup perdu).
         if token == "Esc" {
+            let mut cancelled = false;
             if let Ok(mut rec_guard) = RECORD.lock() {
                 if let Some(rec) = rec_guard.as_mut() {
                     if rec.active {
                         finish_record(rec, "Esc".to_string());
-                        drop(rec_guard);
-                        drop(held_guard);
-                        wake();
-                        return;
+                        cancelled = true;
                     }
                 }
             }
+            if cancelled {
+                drop(held_guard);
+                clear_held();
+                wake();
+                return;
+            }
         }
-        held.insert(id, HeldKey { token: token.clone(), is_mod });
+        held.insert(
+            id,
+            HeldKey {
+                token: token.clone(),
+                is_mod,
+                vk,
+            },
+        );
         let mut recording = false;
         if let Ok(mut rec_guard) = RECORD.lock() {
             if let Some(rec) = rec_guard.as_mut() {
@@ -509,33 +569,70 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
             return;
         }
         // Declenchement : combinaison exacte des touches actuellement tenues.
-        let tokens: Vec<&str> = held.values().map(|k| k.token.as_str()).collect();
-        if let Some(chord) = canonical_from_tokens(tokens) {
-            let matched = BINDINGS
-                .lock()
-                .map(|b| b.iter().any(|x| x == &chord))
-                .unwrap_or(false);
-            if matched {
-                if let Ok(mut trig) = TRIGGERS.lock() {
-                    // Le HELD empeche deja les repeats : un nouveau
-                    // declenchement n'arrive qu'apres un vrai relachement.
-                    trig.push(chord);
+        let mut matched = {
+            let tokens: Vec<&str> = held.values().map(|k| k.token.as_str()).collect();
+            canonical_from_tokens(tokens)
+                .map(|chord| {
+                    BINDINGS
+                        .lock()
+                        .map(|b| b.iter().any(|x| x == &chord))
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        };
+        if !matched && prune_stale {
+            // Recuperation apres keyup perdu (AltGr, changement de focus,
+            // bureau virtuel...) : les touches qui ne sont plus physiquement
+            // enfoncees sont retirees, puis on reevalue la combinaison.
+            let before = held.len();
+            held.retain(|hid, k| {
+                *hid == id
+                    || unsafe {
+                        (GetAsyncKeyState(k.vk as i32) as u16 & 0x8000) != 0
+                    }
+            });
+            if held.len() != before {
+                let tokens: Vec<&str> = held.values().map(|k| k.token.as_str()).collect();
+                matched = canonical_from_tokens(tokens)
+                    .map(|chord| {
+                        BINDINGS
+                            .lock()
+                            .map(|b| b.iter().any(|x| x == &chord))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+            }
+        }
+        if matched {
+            // On recalcule le chord apres nettoyage eventuel pour pousser le
+            // jeton exact attendu par sync_hotkeys.
+            let tokens: Vec<&str> = held.values().map(|k| k.token.as_str()).collect();
+            if let Some(chord) = canonical_from_tokens(tokens) {
+                let known = BINDINGS
+                    .lock()
+                    .map(|b| b.iter().any(|x| x == &chord))
+                    .unwrap_or(false);
+                if known {
+                    if let Ok(mut trig) = TRIGGERS.lock() {
+                        trig.push(chord);
+                    }
+                    drop(held_guard);
+                    wake();
+                    return;
                 }
-                drop(held_guard);
-                wake();
-                return;
             }
         }
         return;
     }
 
     // Keyup : on retrouve la touche par son identite physique, puis en
-    // secours par son jeton (scan/VK divergent entre down et up).
+    // secours par son jeton (scan/VK divergent entre down et up) ou sa
+    // famille de modificateur (AltGr relache en VK_MENU non etendu...).
     let entry = held.remove(&id).or_else(|| {
         let (tok, _) = derived.as_ref()?;
         let key = held
             .iter()
-            .find(|(_, v)| &v.token == tok)
+            .find(|(_, v)| same_key_family(&v.token, tok))
             .map(|(k, _)| *k)?;
         held.remove(&key)
     });
@@ -545,20 +642,25 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
     drop(held_guard);
 
     let mut wake_now = false;
+    let mut completed = false;
     if let Ok(mut rec_guard) = RECORD.lock() {
         if let Some(rec) = rec_guard.as_mut() {
             if rec.active {
                 rec.down.remove(&id);
                 if let Some(tok) = token_for_down.as_deref() {
-                    rec.down.retain(|_, v| v != tok);
+                    rec.down.retain(|_, v| !same_key_family(v, tok));
                 }
                 if try_complete_record(rec) {
+                    completed = true;
                     wake_now = true;
                 } else {
                     wake_now = true;
                 }
             }
         }
+    }
+    if completed {
+        clear_held();
     }
     if wake_now {
         wake();
@@ -596,6 +698,7 @@ pub fn take_triggers() -> Vec<String> {
 
 /// Démarre la capture d'un raccourci (jusqu'au relâchement de toutes les touches).
 pub fn begin_record() {
+    clear_held();
     if let Ok(mut rec) = RECORD.lock() {
         *rec = Some(RecordState {
             active: true,
@@ -607,6 +710,7 @@ pub fn begin_record() {
 }
 
 pub fn cancel_record() {
+    clear_held();
     if let Ok(mut rec) = RECORD.lock() {
         *rec = None;
     }
@@ -642,9 +746,6 @@ pub fn overlay_hwnd_raw() -> Option<isize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Les etats HELD/RECORD/TRIGGERS sont globaux : serialiser les tests.
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn normalizes_all_chords() {
@@ -796,6 +897,52 @@ mod tests {
         let chord = canonical_from_tokens(["LShift", "J", "K"]).unwrap();
         assert_eq!(chord, "Shift+J+K");
         assert_eq!(canonical_from_tokens(["LCtrl"]), None);
+    }
+
+    #[test]
+    fn single_key_f8_and_space_trigger() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |vk: u32, scan: u32, down: bool| {
+            handle_key_event(vk, scan, false, down);
+        };
+        for (vk, scan, chord) in [(0x77u32, 0x42u32, "F8"), (0x20, 0x39, "Space")] {
+            set_bindings(vec![chord.to_string()]);
+            let _ = take_triggers();
+            key(vk, scan, true);
+            assert_eq!(take_triggers(), vec![chord.to_string()], "trigger {}", chord);
+            key(vk, scan, false);
+            // Nouveau declenchement apres relachement.
+            key(vk, scan, true);
+            assert_eq!(take_triggers(), vec![chord.to_string()], "retrigger {}", chord);
+            key(vk, scan, false);
+        }
+        set_bindings(Vec::new());
+        let _ = take_triggers();
+    }
+
+    #[test]
+    fn altgr_records_despite_generic_modifier_keyups() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |vk: u32, scan: u32, ext: bool, down: bool| {
+            handle_key_event(vk, scan, ext, down);
+        };
+        begin_record();
+        // AltGr : Ctrl gauche + Alt droit (extended) + E.
+        key(0xA2, 0x1D, false, true);
+        key(0xA5, 0x38, true, true);
+        key(0x45, 0x12, false, true);
+        key(0x45, 0x12, false, false);
+        // Relachements rapportes avec les VK generiques/non etendus.
+        key(0x12, 0x38, false, false);
+        key(0x11, 0x1D, false, false);
+        let rec = take_record_result();
+        assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("AltGr+E"));
+        // Plus aucune touche fantome : une capture suivante est propre.
+        begin_record();
+        key(0x77, 0x42, false, true);
+        key(0x77, 0x42, false, false);
+        let rec = take_record_result();
+        assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("F8"));
     }
 
     #[test]

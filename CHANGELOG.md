@@ -1,5 +1,13 @@
 # Changelog
 
+### Macros AltGr, Rain 2 hyper réaliste, fond d'écran transparent, 240 FPS et rendu lissé (2026-12-22, 0.3.18)
+- **Macros** : relâchement d'AltGr correctement apparié (VK génériques/non étendus) et nettoyage des touches fantômes (début/fin de capture + vérification `GetAsyncKeyState` quand un keyup est perdu) : les raccourcis F8, Espace, Alt+X et combinaisons se déclenchent de nouveau après une capture. Testé en runtime sur la release (F8/!/:/Alt+X).
+- **Rendu Ambient lissé** : dégradés verticaux en un seul mesh et halos/nuages en disques radiaux progressifs (fini les bandes et anneaux visibles/« pixels »), aurore à 64 segments.
+- **Nouvelle scène Rain 2** : ciel d'orage, nuages volumiques multicouches (sombre dessous, crête éclairée), rideaux de pluie, pluie sur 4 plans de profondeur, éclaboussures et sol mouillé avec reflets.
+- **Rain sur le fond d'écran** : interrupteur « Transparent background (keep wallpaper) » dans Ambient Scene pour laisser le fond d'écran Windows visible sous la pluie/les effets (cible Overlay).
+- **Animation FPS jusqu'à 240** : réglage 10–240 FPS et cadence de repaint en microsecondes (plafond 60 FPS supprimé).
+- Version 0.3.18 ; 142 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Ponctuation des macros (AZERTY/QWERTY), aurore en rubans, scenes personnalisables et FPS (2026-12-22, 0.3.17)
 - **Macros — touches `:`, `!`, `;` et symboles** : les jetons des touches de ponctuation suivent désormais la disposition clavier active (AZERTY/QWERTY via `VkKeyScanW`) au lieu des noms US codés en dur. `:` et `!` s'enregistrent et se déclenchent comme `;` ; les caractères saisis dans le champ Trigger sont résolus vers la bonne touche physique (Shift implicite compris), et les VK inconnus ne sont plus ignorés. Le fallback egui couvre aussi Colon, Exclamationmark, Questionmark et Asterisk. Les macros URL sont lancées dans un processus séparé (`rundll32 url.dll,FileProtocolHandler`, fallback `ShellExecuteW`).
 - **Aurore boréale** : refaite en rubans fluides (mesh dégradé sans colonnes verticales), avec ourlet lumineux et halo ; plusieurs rideaux (1 à 5) superposés aux couleurs teinte + couleur secondaire.
