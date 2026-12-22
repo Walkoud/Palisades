@@ -4,9 +4,50 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Plugin keys for the built-in non-gadget plugins (disabled by default).
+pub const PLUGIN_ISLAND: &str = "Island";
+pub const PLUGIN_MACRO: &str = "Macro";
+
+/// Action declenchee par un raccourci du plugin Macro.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MacroEntry {
+    #[serde(default)]
+    pub name: String,
+    /// Combinaison enregistree, ex. "Ctrl+Alt+K" (ou une touche seule F9).
+    #[serde(default)]
+    pub hotkey: String,
+    /// `app`, `shortcut`, `folder`, `url` ou `command`.
+    #[serde(default = "d_macro_action")]
+    pub action: String,
+    /// Chemin, URL ou commande a lancer.
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub run_as_admin: bool,
+    #[serde(default = "dtrue2")]
+    pub enabled: bool,
+}
+
+fn d_macro_action() -> String {
+    "app".to_string()
+}
+
+impl Default for MacroEntry {
+    fn default() -> Self {
+        MacroEntry {
+            name: String::new(),
+            hotkey: String::new(),
+            action: d_macro_action(),
+            target: String::new(),
+            run_as_admin: false,
+            enabled: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
-    #[serde(default = "dtrue2")]
+    #[serde(default)]
     pub island_enabled: bool,
     #[serde(default)]
     pub theme_name: String,
@@ -247,10 +288,21 @@ fn d250() -> u64 { 250 }
 fn d700() -> u64 { 700 }
 fn d380() -> u64 { 380 }
 
+impl Settings {
+    /// Etat d'un plugin : les gadgets integres sont actifs par defaut,
+    /// Dynamic Island et Macro sont des plugins desactives par defaut.
+    pub fn plugin_enabled(&self, key: &str) -> bool {
+        match key {
+            PLUGIN_ISLAND | PLUGIN_MACRO => self.plugins_enabled.get(key).copied().unwrap_or(false),
+            _ => self.plugins_enabled.get(key).copied().unwrap_or(true),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            island_enabled: true,
+            island_enabled: false,
             theme_name: String::new(),
             autostart: false,
             football_league: deng1(),
@@ -431,6 +483,9 @@ pub struct AppConfig {
     /// Positions des icônes du bureau non assignées (chemin -> [x, y]).
     #[serde(default)]
     pub desktop_icon_positions: HashMap<String, [f32; 2]>,
+    /// Macros du plugin Macro (raccourci -> action).
+    #[serde(default)]
+    pub macros: Vec<MacroEntry>,
 }
 
 fn dver() -> u32 { 1 }
@@ -447,6 +502,7 @@ impl Default for AppConfig {
             defaults: Container::default(),
             type_defaults: HashMap::new(),
             desktop_icon_positions: HashMap::new(),
+            macros: Vec::new(),
         }
     }
 }

@@ -426,3 +426,19 @@ Décision : (1) `src/i18n.rs` embarque `assets/localization/translations.en.json
 Raison : l'interface restait anglaise malgré Language = Français ; Ctrl+C/X/V manquait sur l'overlay ; impossible de déposer un raccourci ou un dossier dans un conteneur curtain.
 
 Conséquence : aucune dépendance nouvelle ; 123 tests verts (i18n + presse-papiers multi-sélection/curtain headless) ; version 0.3.12.
+
+## ADR-060 - Plugins Dynamic Island et Macro, masquage plein écran, tracé direct (2026-12-22, accepté)
+
+Décision : (1) `Settings::plugin_enabled` considère `Island` et `Macro` désactivés par défaut (clé absente = false), les gadgets intégrés restant actifs par défaut. Dynamic Island n'est rendue que si le plugin Island est activé ; `settings.island_enabled` est synchronisé avec la clé du plugin dans Plugins Manager et la page Dynamic Island. (2) `island_bar_hide_fullscreen` masque désormais l'île dès qu'une app plein écran a le focus, même non épinglée, sans arrêter l'application ; `pause_when_fullscreen` reste le mode de suspension complète. (3) `AppConfig.macros: Vec<MacroEntry>` + page Macros (DashPage::Macros) : enregistrement au clavier des événements egui, validation via `platform::hotkeys::parse_hotkey`, actions application/raccourci/fichier/dossier/URL/commande (+ admin) exécutées par `shell::launch`/`launch_admin`/`run_command` ; `sync_hotkeys` n'enregistre les macros que si le plugin Macro est activé. (4) Clic gauche hors d'un menu overlay : `clear_overlay_menus_now()` avant `desktop_pointer` pour démarrer immédiatement un nouveau rectangle de sélection dans la même frame. (5) `container_hit`/`gadget_hit` de l'overlay sont calculés sur la position egui (`ui_ptr`) au lieu du curseur Win32 pour des tests headless fiables.
+
+Raison : demandes utilisateur : plugin Macro pour enregistrer un raccourci et lancer app/raccourci/commande etc. (désactivé par défaut), Dynamic Island en plugin désactivé par défaut, cacher seulement Dynamic Island en plein écran sans fermer l'exe, et pouvoir redessiner directement après un tracé sans cliquer pour retirer le menu.
+
+Conséquence : aucune dépendance nouvelle ; 125 tests verts (plugin défauts + page Macros, tracé direct après menu) ; version 0.3.13.
+
+## ADR-061 - Barre des tâches cliquable au 1er coup après focus de l'overlay (2026-12-22, accepté)
+
+Décision : (1) le viewport overlay est créé et redimensionné 1 px plus court que l'écran (`(sh - 1/ppp)` en points, `cy - 1` en pixels dans `refresh_screen_profile`, `restore_phase` et `restore_and_bottom`) : quand une fenêtre plein écran devient premier plan, Shell retire `WS_EX_TOPMOST` de `Shell_TrayWnd` et la place sous l'overlay, qui intercepte alors le clic suivant sur la taskbar ; avec 1 px de marge, Shell ne détecte plus le plein écran et la taskbar reste au-dessus. (2) `focus_keyboard`, `send_to_bottom`, `restore_and_bottom` et `resize_window` utilisent `HWND_BOTTOM` au lieu de `Progman` comme `hWndInsertAfter` (Progman remontait l'overlay en haut de la bande normale) ; l'overlay est renvoyé en bas du z-order à chaque tick même quand le Dashboard (même processus) a le focus (`foreground_is_ours` vrai), au lieu de seulement quand une autre app a le focus.
+
+Raison : bug utilisateur : bureau seul à l'écran, clic sur l'icône Palisades puis clic sur un icône de la barre des tâches = premier clic sans effet, second clic OK. Reproduit : `trayEx` passait de `0x88` à `0x80` et l'overlay passait au-dessus de la taskbar dès que le clic bureau donnait le focus à l'overlay.
+
+Conséquence : aucune dépendance nouvelle ; 125 tests verts ; fix validé en runtime (overlay `0,0,2560,1439`, taskbar toujours `0x88`, clic taskbar au 1er coup) ; version 0.3.13.

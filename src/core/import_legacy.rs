@@ -1261,6 +1261,9 @@ fn import_island_file(settings: &mut Settings, path: &Path) -> bool {
     let gs = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
     if let Some(b) = gb("Enabled") {
         settings.island_enabled = b;
+        settings
+            .plugins_enabled
+            .insert(crate::core::config::PLUGIN_ISLAND.to_string(), b);
         changed = true;
     }
     if let Some(s) = gs("ThemeName") {

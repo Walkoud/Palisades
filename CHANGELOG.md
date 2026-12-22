@@ -1,5 +1,13 @@
 # Changelog
 
+### Plugin Macro, Dynamic Island en plugin, masquage plein écran et tracé direct (2026-12-22, 0.3.13)
+- **Barre des tâches au 1er clic** : quand le bureau était seul au premier plan, cliquer l'overlay le passait au premier plan et Windows retirait le mode « toujours au-dessus » de la barre des tâches ; l'overlay recouvrait alors la taskbar et avalait le clic suivant (il fallait recliquer). L'overlay est désormais 1 px plus court que l'écran (Shell ne le détecte plus comme plein écran et garde la taskbar au-dessus) et reste systématiquement en bas du z-order (`HWND_BOTTOM`), y compris quand le Dashboard Palisades a le focus.
+- **Plugin Macro** (désactivé par défaut) : nouvelle page Macros dans la barre latérale pour ajouter des macros, enregistrer un raccourci clavier (combinaison ou touche seule type F9) et lancer une application, un raccourci/fichier, un dossier, une URL ou une commande (avec option administrateur). Les raccourcis ne sont enregistrés que quand le plugin est activé.
+- **Dynamic Island** : devient un plugin dans Plugins Manager, désactivé par défaut ; l'activer dans Plugins Manager ou via « Show Dynamic Island on desktop » l'affiche. Elle se masque désormais en plein écran sans être obligatoirement épinglée, tout en laissant Palisades lancé ; le mode Performance « Pause » reste disponible pour tout suspendre.
+- **Sélection bureau** : un clic gauche hors du menu de création le ferme immédiatement et démarre un nouveau tracé/une sélection dans la même pression, sans clic mort.
+- **Fiabilité tests** : les zones de clic de l'overlay utilisent la position du pointeur egui (comportement runtime inchangé, tests headless déterministes).
+- Version 0.3.13 ; 125 tests verts, release buildée et relancée (correctif barre des tâches validé en runtime).
+
 ### Traductions FR/EN de l'interface, copier/couper/coller sur l'overlay et drop dans les curtains (2026-12-22, 0.3.12)
 - **Langue** : l'interface se traduit réellement en français quand Language = Français (dictionnaires .NET + compléments Rust), bascule immédiate ; l'anglais reste le défaut.
 - **Ctrl+C / Ctrl+X / Ctrl+V sur l'overlay** : copier/couper les raccourcis sélectionnés (y compris multi-sélection) vers le presse-papiers Windows, coller des éléments ou des fichiers dans un conteneur, copier/couper les icônes du bureau.

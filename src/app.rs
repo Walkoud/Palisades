@@ -1,7 +1,7 @@
 mod dashboard;
 mod menu;
 pub(crate) mod textedit;
-use crate::core::config::AppConfig;
+use crate::core::config::{AppConfig, MacroEntry, PLUGIN_ISLAND, PLUGIN_MACRO};
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use crate::core::{anim, autosort, framestats, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
@@ -25,7 +25,39 @@ enum DashPage {
     Themes,
     Plugins,
     Island,
+    Macros,
     AppSettings,}
+#[derive(Clone)]
+enum HotkeyAction {
+    Launch(String),
+    Macro {
+        action: String,
+        target: String,
+        run_as_admin: bool,
+    },
+}
+fn run_hotkey_action(action: &HotkeyAction) {
+    match action {
+        HotkeyAction::Launch(path) => shell::launch(path),
+        HotkeyAction::Macro {
+            action,
+            target,
+            run_as_admin,
+        } => {
+            let target = target.trim();
+            if target.is_empty() {
+                return;
+            }
+            if action == "command" {
+                shell::run_command(target, *run_as_admin);
+            } else if *run_as_admin {
+                shell::launch_admin(target);
+            } else {
+                shell::launch(target);
+            }
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq)]
 enum ItemAction {
     Launch,
@@ -396,8 +428,10 @@ struct PalisadesApp {
     /// Hotkeys globaux enregistrés sur la fenêtre overlay.
     hotkey_sig: String,
     hotkey_hwnd: isize,
-    hotkey_targets: HashMap<u32, String>,
+    hotkey_targets: HashMap<u32, HotkeyAction>,
     hotkey_ids: Vec<i32>,
+    /// Macro en cours d'enregistrement de raccourci (index dans config.macros).
+    macro_recording: Option<usize>,
     /// Dernier rafraîchissement automatique des scores ESPN.
     last_football_refresh: Instant,
     /// Création/suppression de thèmes XAML depuis le dashboard.
@@ -3123,6 +3157,7 @@ impl PalisadesApp {
             hotkey_hwnd: 0,
             hotkey_targets: HashMap::new(),
             hotkey_ids: Vec::new(),
+            macro_recording: None,
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
@@ -4954,7 +4989,7 @@ impl PalisadesApp {
         crate::core::container::switch_screen_profile(&mut self.config.containers, &old, &sig);
         if !dwm::is_minimized("Palisades Overlay") {
             let (sw, sh) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", sw, sh);
+            dwm::resize_window("Palisades Overlay", sw, (sh - 1).max(1));
         }
         self.mark_dirty();
     }
@@ -5218,15 +5253,15 @@ impl PalisadesApp {
     /// raccourcis configurés, et lance l'élément dont l'id WM_HOTKEY est reçu.
     fn sync_hotkeys(&mut self, ctx: &egui::Context) {
         for id in dwm::take_hotkey_events() {
-            if let Some(path) = self.hotkey_targets.get(&id) {
-                shell::launch(path);
+            if let Some(action) = self.hotkey_targets.get(&id) {
+                run_hotkey_action(action);
             }
         }
         let hwnd_raw = hotkeys::overlay_hwnd_raw().unwrap_or(0);
         if hwnd_raw == 0 {
             return;
         }
-        let mut bindings: Vec<(u32, u32, String, String)> = Vec::new();
+        let mut bindings: Vec<(u32, u32, String, HotkeyAction)> = Vec::new();
         for c in &self.config.containers {
             for it in &c.shortcuts {
                 let text = it.hotkey.trim();
@@ -5234,14 +5269,56 @@ impl PalisadesApp {
                     continue;
                 }
                 if let Some((mods, vk)) = hotkeys::parse_hotkey(text) {
-                    bindings.push((mods, vk, it.launch_path(), format!("{}:{}:{}", text.to_lowercase(), mods, vk)));
+                    let path = it.launch_path();
+                    let token = format!(
+                        "{}:{}:{}:shortcut:{}",
+                        text.to_lowercase(),
+                        mods,
+                        vk,
+                        path
+                    );
+                    bindings.push((mods, vk, token, HotkeyAction::Launch(path)));
+                }
+            }
+        }
+        // Plugin Macro : desactive par defaut, hotkeys enregistres uniquement
+        // quand le plugin est actif.
+        if self.config.settings.plugin_enabled(PLUGIN_MACRO) {
+            for m in &self.config.macros {
+                if !m.enabled {
+                    continue;
+                }
+                let text = m.hotkey.trim();
+                if text.is_empty() || m.target.trim().is_empty() {
+                    continue;
+                }
+                if let Some((mods, vk)) = hotkeys::parse_hotkey(text) {
+                    let token = format!(
+                        "{}:{}:{}:macro:{}:{}:{}",
+                        text.to_lowercase(),
+                        mods,
+                        vk,
+                        m.action,
+                        m.run_as_admin,
+                        m.target.trim()
+                    );
+                    bindings.push((
+                        mods,
+                        vk,
+                        token,
+                        HotkeyAction::Macro {
+                            action: m.action.clone(),
+                            target: m.target.clone(),
+                            run_as_admin: m.run_as_admin,
+                        },
+                    ));
                 }
             }
         }
         let sig = format!(
             "{}|{}",
             hwnd_raw,
-            bindings.iter().map(|b| b.3.clone()).collect::<Vec<_>>().join(",")
+            bindings.iter().map(|b| b.2.clone()).collect::<Vec<_>>().join(",")
         );
         if sig == self.hotkey_sig {
             return;
@@ -5254,11 +5331,11 @@ impl PalisadesApp {
         self.hotkey_targets.clear();
         self.hotkey_sig = sig;
         self.hotkey_hwnd = hwnd_raw;
-        for (i, (mods, vk, path, _)) in bindings.into_iter().enumerate() {
+        for (i, (mods, vk, _token, action)) in bindings.into_iter().enumerate() {
             let id = i as i32 + 1;
             if hotkeys::register(hwnd_raw, id, mods, vk) {
                 self.hotkey_ids.push(id);
-                self.hotkey_targets.insert(id as u32, path);
+                self.hotkey_targets.insert(id as u32, action);
             }
         }
         ctx.request_repaint();
@@ -5895,14 +5972,17 @@ impl PalisadesApp {
         let (sw_px, sh_px) = dwm::screen_size();
         let sw = sw_px as f32 / ppp;
         let sh = sh_px as f32 / ppp;
-        let (ov_w, ov_h) = (sw, sh);
+        // 1 px plus court que l'ecran : une fenetre plein ecran au premier plan
+        // fait perdre WS_EX_TOPMOST a la barre des taches (Shell la detruit en
+        // plein ecran), l'overlay passait alors au-dessus et avalait le 1er clic
+        // sur la taskbar. Avec 1 px de marge, Shell ne detecte pas le plein ecran.
+        let (ov_w, ov_h) = (sw, (sh - 1.0 / ppp).max(1.0));
         // Expand/collapse animé de l'Island (ease-out-cubic, IslandExpandMs) : la
         // progression et la géométrie (taille + position centrée) sont mises à jour
         // avant le rendu de l'overlay pour que les framestats voient l'état exact.
-        let island_geom = if self.config.settings.island_enabled {
+        let island_geom = if self.config.settings.plugin_enabled(PLUGIN_ISLAND) {
             let pinned = self.config.settings.island_pin_taskbar;
-            let hide_fs = pinned
-                && self.config.settings.island_bar_hide_fullscreen
+            let hide_fs = self.config.settings.island_bar_hide_fullscreen
                 && dwm::foreground_is_fullscreen();
             if hide_fs {
                 None
@@ -6250,9 +6330,10 @@ impl PalisadesApp {
             if dwm::is_minimized("Palisades Overlay") {
                 dwm::restore_and_bottom("Palisades Overlay");
             } else {
-                if !dwm::foreground_is_ours() {
-                    dwm::send_to_bottom("Palisades Overlay");
-                }
+                // Toujours en bas du z-order, y compris quand le dashboard
+                // (meme processus) est au premier plan : sinon l'overlay peut
+                // passer au-dessus de la barre des taches et avaler le 1er clic.
+                dwm::send_to_bottom("Palisades Overlay");
             }
             self.last_bottom = Instant::now();
         }
@@ -6310,7 +6391,7 @@ impl PalisadesApp {
         let frame_now = Instant::now();
         // L'animation d'expand/collapse de l'Island est avancée dans update_impl juste
         // avant ce rendu : on la compte dans les rafales actives.
-        let mut any_anim = self.config.settings.island_enabled && self.island.is_animating();
+        let mut any_anim = self.config.settings.plugin_enabled(PLUGIN_ISLAND) && self.island.is_animating();
         self.container_anims.retain(|id| self.config.containers.iter().any(|c| c.id == id));
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
@@ -6333,7 +6414,7 @@ impl PalisadesApp {
         self.android_panel_rect = None;
         self.update_auto_hide(pointer, ctx);
         self.update_auto_lock(pointer, ctx);
-        let any_menu_open = self.menu_for.is_some()
+        let mut any_menu_open = self.menu_for.is_some()
             || self.ctx_menu_for.is_some()
             || self.item_menu.is_some()
             || self.widget_menu.is_some()
@@ -6341,6 +6422,20 @@ impl PalisadesApp {
             || self.desktop_menu.is_some()
             || self.np_bar_menu.is_some()
             || self.island_menu.is_some();
+        // Clic gauche hors d'un menu ouvert : fermer immediatement (sans
+        // fade) pour que le meme appui puisse deja commencer un nouveau trace
+        // de rectangle / une nouvelle selection.
+        if any_menu_open && ctx.input(|i| i.pointer.primary_pressed()) {
+            let pos = ctx.input(|i| i.pointer.latest_pos());
+            let outside = match (pos, self.menu_rect) {
+                (Some(p), Some(r)) => !r.contains(p),
+                _ => true,
+            };
+            if outside {
+                self.clear_overlay_menus_now();
+                any_menu_open = false;
+            }
+        }
         // Fade-out des menus : opacité décroissante avant de vider les états.
         const MENU_FADE_MS: u64 = 180;
         if any_menu_open {
@@ -6428,11 +6523,11 @@ impl PalisadesApp {
                 self.open_curtains.remove(&id);
             }
         }
-        let gadget_hit = self.config.gadgets.iter().any(|g| {
-            pointer.x >= g.x && pointer.x <= g.x + g.width && pointer.y >= g.y && pointer.y <= g.y + g.height.max(80.0)
-        });
-        let container_hit = overlay::any_hit(pointer.x, pointer.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
         let ui_ptr = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
+        let gadget_hit = self.config.gadgets.iter().any(|g| {
+            ui_ptr.x >= g.x && ui_ptr.x <= g.x + g.width && ui_ptr.y >= g.y && ui_ptr.y <= g.y + g.height.max(80.0)
+        });
+        let container_hit = overlay::any_hit(ui_ptr.x, ui_ptr.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
         let fav_hit = self.football.show_favorites
             && self
                 .football
@@ -9664,7 +9759,7 @@ impl eframe::App for PalisadesApp {
                 dwm::restore_and_bottom("Palisades Overlay");
                 ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(false));
                 self.restore_phase = 1;
-            } else if !dwm::foreground_is_ours() {
+            } else {
                 dwm::send_to_bottom("Palisades Overlay");
             }
             if dwm::is_minimized("Palisades Island") {
@@ -9680,11 +9775,11 @@ impl eframe::App for PalisadesApp {
             self.restore_phase = 2;
         } else if self.restore_phase == 2 {
             let (cx, cy) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", cx - 1, cy);
+            dwm::resize_window("Palisades Overlay", cx - 1, (cy - 1).max(1));
             self.restore_phase = 3;
         } else if self.restore_phase == 3 {
             let (cx, cy) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", cx, cy);
+            dwm::resize_window("Palisades Overlay", cx, (cy - 1).max(1));
             self.restore_phase = 0;
         }
         // Mode Performance : suspend automatiquement quand une app plein écran
@@ -10068,6 +10163,7 @@ mod tests {
             DashPage::Themes,
             DashPage::Plugins,
             DashPage::Island,
+            DashPage::Macros,
             DashPage::AppSettings,
         ];
         for page in pages {
@@ -10088,6 +10184,68 @@ mod tests {
             let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
             assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
         }
+    }
+    #[test]
+    fn plugin_defaults_disable_island_and_macro_and_macro_page_renders() {
+        use crate::core::config::{MacroEntry, Settings, PLUGIN_ISLAND, PLUGIN_MACRO};
+        let s = Settings::default();
+        assert!(!s.plugin_enabled(PLUGIN_ISLAND), "Dynamic Island plugin desactive par defaut");
+        assert!(!s.plugin_enabled(PLUGIN_MACRO), "Macro plugin desactive par defaut");
+        assert!(s.plugin_enabled("Clock"), "gadgets actifs par defaut");
+        assert!(!s.island_enabled);
+        let m = MacroEntry::default();
+        assert!(m.enabled && m.action == "app");
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        let mut app = PalisadesApp::for_test(cfg.clone());
+        app.dash_page = DashPage::Macros;
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty(), "page Macros desactivee doit s'afficher");
+        cfg.settings.plugins_enabled.insert(PLUGIN_MACRO.to_string(), true);
+        let mut m = MacroEntry::default();
+        m.name = "Open Notepad".into();
+        m.hotkey = "Ctrl+Alt+K".into();
+        m.action = "command".into();
+        m.target = "echo palisades".into();
+        cfg.macros.push(m);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.dash_page = DashPage::Macros;
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty(), "page Macros active doit s'afficher");
+        assert_eq!(app.config.macros.len(), 1);
+    }
+    #[test]
+    fn pressing_outside_creation_menu_starts_new_selection_rect_directly_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let start = Pos2::new(80.0, 80.0);
+        let end = Pos2::new(260.0, 210.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(end, false)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.draw_rect_menu.is_some(), "menu de creation ouvert apres le trace");
+        let menu_r = app.menu_rect.expect("rect du menu");
+        let p = Pos2::new(1150.0, 620.0);
+        assert!(!menu_r.contains(p), "point de test hors du menu");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(p), ev_btn(p, true)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert!(app.draw_rect_menu.is_none(), "le clic gauche hors menu ferme le menu");
+        assert!(app.draw_rect.is_some(), "le meme appui demarre directement un nouveau trace");
+        let end2 = Pos2::new(1250.0, 690.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(end2)], |ui| app.overlay_frame(ui.ctx()));
+        let r = app.draw_rect.expect("rectangle en cours");
+        assert!(r.1.x > 1200.0 && r.1.y > 650.0, "le nouveau rectangle suit la souris");
     }
     #[test]
     fn island_options_and_portal_render_headless() {

@@ -226,6 +226,19 @@ pub fn create_shortcut_on_desktop(
     Some(dest.to_string_lossy().to_string())
 }
 
+pub fn run_command(command: &str, admin: bool) {
+    if command.trim().is_empty() {
+        return;
+    }
+    if admin {
+        shell_execute("runas", "cmd.exe", &format!("/C {}", command));
+    } else {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", command])
+            .spawn();
+    }
+}
+
 pub fn launch_admin(path: &str) {
     if path.is_empty() {
         return;

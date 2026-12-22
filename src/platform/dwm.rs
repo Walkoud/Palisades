@@ -5,7 +5,7 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    FindWindowW, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GWL_STYLE, GetWindowRect, GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
     WS_EX_TOOLWINDOW,
     SM_CXSCREEN, SM_CYSCREEN,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -40,15 +40,6 @@ fn find_by_title(title: &str) -> Option<windows::Win32::Foundation::HWND> {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let hwnd = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) }.ok()?;
     Some(hwnd)
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn find_window_ex(parent: Option<HWND>, after: Option<HWND>, class: &str) -> Option<HWND> {
-    let w = wide(class);
-    unsafe { FindWindowExW(parent, after, PCWSTR(w.as_ptr()), PCWSTR::null()).ok() }
 }
 
 pub fn log_line(msg: &str) {
@@ -298,9 +289,11 @@ pub fn focus_keyboard() {
         if attached {
             let _ = AttachThreadInput(our_thread, fg_thread, false);
         }
+        // HWND_BOTTOM (et non Progman, qui remonte la fenetre au-dessus de la
+        // barre des taches quand le bureau est seul au premier plan).
         let _ = SetWindowPos(
             hwnd,
-            find_window_ex(None, None, "Progman"),
+            Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
             0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         );
@@ -378,9 +371,10 @@ pub fn restore_and_bottom(title: &str) {
     if let Some(h) = find_by_title(title) {
         unsafe {
             let cx = GetSystemMetrics(SM_CXSCREEN);
-            let cy = GetSystemMetrics(SM_CYSCREEN);
-            let _ = SetWindowPos(h, find_window_ex(None, None, "Progman"), 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            let _ = SetWindowPos(h, find_window_ex(None, None, "Progman"), 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            let cy = (GetSystemMetrics(SM_CYSCREEN) - 1).max(1);
+            let bottom = Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM);
+            let _ = SetWindowPos(h, bottom, 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(h, bottom, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         }
     } else {
         embed_log(&format!("restore_and_bottom {} NOT FOUND by title", title));
@@ -504,7 +498,7 @@ pub fn screen_signature() -> String {
 pub fn resize_window(title: &str, w: i32, h: i32) {
     if let Some(hw) = find_by_title(title) {
         unsafe {
-            let _ = SetWindowPos(hw, find_window_ex(None, None, "Progman"), 0, 0, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(hw, Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM), 0, 0, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         }
     }
 }
@@ -514,7 +508,7 @@ pub fn send_to_bottom(title: &str) {
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
-                find_window_ex(None, None, "Progman"),
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
                 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );

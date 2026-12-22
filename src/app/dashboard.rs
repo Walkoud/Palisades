@@ -199,10 +199,16 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Plugins, "Basic Settings", "Show CPU stats", "sysmon"),
     (DashPage::Plugins, "Basic Settings", "Show Memory stats", "sysmon"),
     (DashPage::Plugins, "Palisades", "Palisades", "container widget properties"),
+    // --- Macros (plugin Macro) ---
+    (DashPage::Macros, "Macros", "Macros", "macro record hotkey key sequence open app shortcut command launch"),
+    (DashPage::Macros, "Macros", "Add Macro", "macro new add record hotkey"),
+    (DashPage::Macros, "Macro", "Trigger", "macro hotkey key record"),
+    (DashPage::Macros, "Macro", "Action", "macro open app shortcut folder url command run"),
+    (DashPage::Macros, "Macro", "Target", "macro path command url target"),
     // --- Dynamic Island ---
     (DashPage::Island, "Dynamic Island", "Show Dynamic Island on desktop", "island"),
     (DashPage::Island, "Dynamic Island", "Pin in front of the taskbar", "island pin taskbar bar"),
-    (DashPage::Island, "Dynamic Island", "Hide pinned island in fullscreen", "island fullscreen hide"),
+    (DashPage::Island, "Dynamic Island", "Hide island in fullscreen", "island fullscreen hide performance"),
     (DashPage::Island, "Dynamic Island", "Expand upwards", "island direction up"),
     (DashPage::Island, "Dynamic Island", "Expand on mouse hover", "island hover expand"),
     (DashPage::Island, "Dynamic Island", "Theme", "island theme color"),
@@ -250,6 +256,7 @@ fn dash_page_title(page: DashPage) -> &'static str {
         DashPage::Themes => "Themes Manager",
         DashPage::Plugins => "Plugins Manager",
         DashPage::Island => "Dynamic Island",
+        DashPage::Macros => "Macros",
         DashPage::AppSettings => "App Settings",
     }
 }
@@ -493,6 +500,7 @@ enum NavIcon {
     Themes,
     Plugins,
     Island,
+    Macros,
     Reboot,
     AppSettings,
 }
@@ -550,6 +558,19 @@ fn paint_nav_icon(p: &egui::Painter, r: Rect, icon: NavIcon, c: Color32) {
         NavIcon::Island => {
             p.rect_filled(rr(2.0, 2.0, 20.0, 10.0), CornerRadius::same(5), c);
             p.rect_filled(rr(2.0, 14.0, 9.0, 8.0), CornerRadius::same(4), c);
+        }
+        NavIcon::Macros => {
+            // Touche de clavier / raccourci.
+            p.rect_stroke(
+                rr(2.0, 5.0, 20.0, 14.0),
+                CornerRadius::same(2),
+                Stroke::new(1.5, c),
+                egui::StrokeKind::Inside,
+            );
+            for x in [6.0, 10.0, 14.0, 18.0] {
+                p.line_segment([pt(x, 9.0), pt(x, 11.0)], Stroke::new(1.4, c));
+            }
+            p.line_segment([pt(7.0, 15.0), pt(17.0, 15.0)], Stroke::new(1.4, c));
         }
         NavIcon::Reboot => {
             for i in 0..12 {
@@ -1541,6 +1562,196 @@ fn contributor_card(ui: &mut Ui, login: &str, tex: Option<&egui::TextureHandle>)
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PluginKind {
+    Gadget(GadgetKind),
+    Island,
+    Macro,
+}
+
+#[derive(Clone, Copy)]
+struct PluginDef {
+    kind: PluginKind,
+    key: &'static str,
+    name: &'static str,
+    version: &'static str,
+    author: &'static str,
+    desc: &'static str,
+    widget: &'static str,
+}
+
+fn plugin_defs() -> [PluginDef; 8] {
+    [
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::Clock),
+            key: "Clock",
+            name: "Digital Clock Gadget",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Adds a clean, glowing digital clock and date widget to your desktop overlay.",
+            widget: "Digital Clock",
+        },
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::Sysmon),
+            key: "Sysmon",
+            name: "System Resource Monitor",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Displays live system-wide CPU and RAM utilization statistics.",
+            widget: "System Monitor",
+        },
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::PostIt),
+            key: "PostIt",
+            name: "Post-it Note Gadget",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "A premium sticky note gadget supporting rich text formatting, alignment, custom text and background colors.",
+            widget: "Post-it Note",
+        },
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::NowPlaying),
+            key: "NowPlaying",
+            name: "Now Playing",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Displays the currently playing media with album art and playback controls.",
+            widget: "Now Playing",
+        },
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::Radio),
+            key: "Radio",
+            name: "Radio",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Live web radio widget (Radio Browser, 40k+ stations, no key needed).",
+            widget: "Radio",
+        },
+        PluginDef {
+            kind: PluginKind::Gadget(GadgetKind::Football),
+            key: "Football",
+            name: "Football",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Live scores and upcoming matches for your favorite teams and leagues (ESPN, no key needed).",
+            widget: "Football",
+        },
+        PluginDef {
+            kind: PluginKind::Island,
+            key: crate::core::config::PLUGIN_ISLAND,
+            name: "Dynamic Island",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Floating pill hosting your widgets (Now Playing, Clock, System...). Disabled by default; enable this plugin to show Dynamic Island.",
+            widget: "",
+        },
+        PluginDef {
+            kind: PluginKind::Macro,
+            key: crate::core::config::PLUGIN_MACRO,
+            name: "Macro",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Record a hotkey (key combination or single key) to open an app, shortcut, folder, URL or run a command. Disabled by default.",
+            widget: "",
+        },
+    ]
+}
+
+const MACRO_ACTIONS: [(&str, &str); 5] = [
+        ("app", "Application"),
+        ("shortcut", "Shortcut / File"),
+        ("folder", "Folder"),
+        ("url", "URL"),
+        ("command", "Command"),
+    ];
+
+    fn macro_action_label(key: &str) -> &'static str {
+        MACRO_ACTIONS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, l)| *l)
+            .unwrap_or("Application")
+    }
+
+    fn macro_target_hint(action: &str) -> &'static str {
+        match action {
+            "shortcut" => "C:\\path\\shortcut.lnk",
+            "folder" => "C:\\path\\folder",
+            "url" => "https://example.com",
+            "command" => "echo hello",
+            _ => "C:\\path\\app.exe",
+        }
+    }
+
+    fn macro_key_name(key: egui::Key) -> Option<String> {
+        let raw = format!("{:?}", key);
+        let s = match raw.as_str() {
+            "Num0" => "0".to_string(),
+            "Num1" => "1".to_string(),
+            "Num2" => "2".to_string(),
+            "Num3" => "3".to_string(),
+            "Num4" => "4".to_string(),
+            "Num5" => "5".to_string(),
+            "Num6" => "6".to_string(),
+            "Num7" => "7".to_string(),
+            "Num8" => "8".to_string(),
+            "Num9" => "9".to_string(),
+            "Minus" => "-".to_string(),
+            "Plus" | "Equals" => "=".to_string(),
+            "Comma" => ",".to_string(),
+            "Period" => ".".to_string(),
+            "Slash" => "/".to_string(),
+            "Semicolon" => ";".to_string(),
+            "Quote" => "'".to_string(),
+            "OpenBracket" => "[".to_string(),
+            "CloseBracket" => "]".to_string(),
+            "Backslash" => "\\".to_string(),
+            "Backtick" => "`".to_string(),
+            "ArrowLeft" => "Left".to_string(),
+            "ArrowRight" => "Right".to_string(),
+            "ArrowUp" => "Up".to_string(),
+            "ArrowDown" => "Down".to_string(),
+            "Space" => "Space".to_string(),
+            "Enter" => "Enter".to_string(),
+            "Tab" => "Tab".to_string(),
+            "Backspace" => "Backspace".to_string(),
+            "Delete" => "Delete".to_string(),
+            "Insert" => "Insert".to_string(),
+            "Home" => "Home".to_string(),
+            "End" => "End".to_string(),
+            "PageUp" => "PageUp".to_string(),
+            "PageDown" => "PageDown".to_string(),
+            _ => {
+                if raw.len() == 1 && raw.chars().next().map_or(false, |c| c.is_ascii_alphanumeric()) {
+                    raw.clone()
+                } else if raw.starts_with('F')
+                    && raw[1..].parse::<u32>().map_or(false, |n| (1..=24).contains(&n))
+                {
+                    raw.clone()
+                } else {
+                    return None;
+                }
+            }
+        };
+        Some(s)
+    }
+
+    fn format_macro_hotkey(mods: egui::Modifiers, key: &str) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if mods.ctrl || mods.command {
+            parts.push("Ctrl");
+        }
+        if mods.alt {
+            parts.push("Alt");
+        }
+        if mods.shift {
+            parts.push("Shift");
+        }
+        parts.push(key);
+        parts.join("+")
+    }
+
+
 impl PalisadesApp {
     /// Texture du logo Palisades officiel (rendu exact des Path du XAML Arctic Shelter).
     fn dash_logo_tex(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
@@ -1711,7 +1922,7 @@ impl PalisadesApp {
                                 });
                             }
                         } else {
-                        let pages: [(DashPage, &str, NavIcon, &str); 8] = [
+                        let pages: [(DashPage, &str, NavIcon, &str); 9] = [
                             (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
                             (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
                             (DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
@@ -1720,6 +1931,7 @@ impl PalisadesApp {
                             (DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
                             (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
                             (DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
+                            (DashPage::Macros, "Macros", NavIcon::Macros, "MacrosBtn"),
                         ];
                         for (page, label, icon, key) in pages {
                             let tex = Self::nav_icon_tex(ui.ctx(), cache, key);
@@ -1955,6 +2167,7 @@ impl PalisadesApp {
                         DashPage::Themes => self.page_themes(ui),
                         DashPage::Plugins => self.page_plugins(ui, &remove_g),
                         DashPage::Island => self.page_island(ui),
+                        DashPage::Macros => self.page_macros(ui),
                         DashPage::AppSettings => self.page_app(ui),
                     }
                     // Localise le libellé exact du réglage ciblé dans les shapes
@@ -3948,7 +4161,15 @@ impl PalisadesApp {
             changed |= arctic_slider(ui, &mut self.config.settings.global_opacity, 0.0, 100.0, "Global opacity");
         });
         arctic_card_if(ui, "Widgets", |ui| {
-            changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
+            let mut island_on = self.config.settings.plugin_enabled(PLUGIN_ISLAND);
+            if arctic_switch(ui, &mut island_on, "Show Dynamic Island on desktop") {
+                self.config.settings.island_enabled = island_on;
+                self.config
+                    .settings
+                    .plugins_enabled
+                    .insert(PLUGIN_ISLAND.to_string(), island_on);
+                changed = true;
+            }
             changed |= arctic_switch(ui, &mut self.config.settings.now_playing_bar, "Pin Now Playing bar to taskbar");
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tr("Football league (ESPN slug):"));
@@ -4773,278 +4994,484 @@ impl PalisadesApp {
         }
     }
     fn page_plugins(&mut self, ui: &mut Ui, _remove_g: &std::cell::Cell<Option<usize>>) {
-        ui.label(egui::RichText::new(crate::i18n::tr("Plugins Manager")).size(28.0).strong().color(GUI_TEXT));
-        ui.add_space(8.0);
-        // (kind, nom plugin, version, auteur, description, nom du widget ajouté)
-        let kinds: [(GadgetKind, &str, &str, &str, &str, &str); 6] = [
-            (
-                GadgetKind::Clock,
-                "Digital Clock Gadget",
-                "1.0.0",
-                "Palisades Team",
-                "Adds a clean, glowing digital clock and date widget to your desktop overlay.",
-                "Digital Clock",
-            ),
-            (
-                GadgetKind::Sysmon,
-                "System Resource Monitor",
-                "1.0.0",
-                "Palisades Team",
-                "Displays live system-wide CPU and RAM utilization statistics.",
-                "System Monitor",
-            ),
-            (
-                GadgetKind::PostIt,
-                "Post-it Note Gadget",
-                "1.0.0",
-                "Palisades Team",
-                "A premium sticky note gadget supporting rich text formatting, alignment, custom text and background colors.",
-                "Post-it Note",
-            ),
-            (
-                GadgetKind::NowPlaying,
-                "Now Playing",
-                "1.0.0",
-                "Palisades Team",
-                "Displays the currently playing media with album art and playback controls.",
-                "Now Playing",
-            ),
-            (
-                GadgetKind::Radio,
-                "Radio",
-                "1.0.0",
-                "Palisades Team",
-                "Live web radio widget (Radio Browser, 40k+ stations, no key needed).",
-                "Radio",
-            ),
-            (
-                GadgetKind::Football,
-                "Football",
-                "1.0.0",
-                "Palisades Team",
-                "Live scores and upcoming matches for your favorite teams and leagues (ESPN, no key needed).",
-                "Football",
-            ),
-        ];
-        if let Some(i) = self.plugin_selected {
-            if i >= kinds.len() {
-                self.plugin_selected = None;
-            }
-        }
-        let mut changed = false;
-        arctic_card_named(ui, "Plugins Manager", |ui| {
-            let inner_w = ui.available_width();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(crate::i18n::tr("Plugins Manager")).font(semibold(16.0)).color(ACCENT));
-                if ui.button(crate::i18n::tr("Refresh Plugins")).clicked() {
-                    self.icons = IconCache::default();
+            ui.label(egui::RichText::new(crate::i18n::tr("Plugins Manager")).size(28.0).strong().color(GUI_TEXT));
+            ui.add_space(8.0);
+            let defs = plugin_defs();
+            if let Some(i) = self.plugin_selected {
+                if i >= defs.len() {
+                    self.plugin_selected = None;
                 }
-                if ui.button(crate::i18n::tr("Open Plugins Folder")).clicked() {
-                    let dir = std::env::var("APPDATA")
-                        .map(|a| std::path::PathBuf::from(a).join("Palisades").join("Plugins"))
-                        .unwrap_or_else(|_| std::path::PathBuf::from("Plugins"));
-                    let _ = std::fs::create_dir_all(&dir);
-                    shell::launch(&dir.to_string_lossy());
-                }
-            });
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(crate::i18n::tr("Extend Palisades with plugins and widgets. Enabled plugins will run and register gadgets."))
-                    .size(12.0)
-                    .color(GUI_TEXT),
-            );
-            ui.add_space(14.0);
-            let stacked = inner_w < 640.0;
-            let (left_w, right_w) = if stacked {
-                (inner_w, inner_w)
-            } else {
-                let lw = ((inner_w - 16.0) * (2.2 / 5.0)).max(220.0);
-                (lw, (inner_w - 16.0 - lw).max(220.0))
-            };
-            let mut add_kind: Option<(GadgetKind, String)> = None;
-            if stacked {
-                self.plugins_list_ui(ui, left_w, &kinds, &mut changed);
-                ui.add_space(12.0);
-                self.plugins_details_ui(ui, right_w, &kinds, &mut add_kind);
-            } else {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(left_w);
-                        ui.set_max_width(left_w);
-                        self.plugins_list_ui(ui, left_w, &kinds, &mut changed);
-                    });
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(right_w);
-                        ui.set_max_width(right_w);
-                        self.plugins_details_ui(ui, right_w, &kinds, &mut add_kind);
-                    });
-                });
             }
-            if let Some((kind, name)) = add_kind {
-                let n = self.config.gadgets.len() as f32;
-                let mut g = GadgetInstance::new(kind, &name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
-                match kind {
-                    GadgetKind::Clock => {
-                        g.custom = serde_json::json!({ "show_seconds": true, "is_24hour": true, "font_size": 36.0, "text_color": "#7DD3FC" });
-                        g.width = 260.0;
-                        g.height = 110.0;
-                    }
-                    GadgetKind::Sysmon => {
-                        g.width = 260.0;
-                        g.height = 140.0;
-                    }
-                    GadgetKind::PostIt => {
-                        g.custom = serde_json::json!({ "text": "", "font_size": 16.0, "bg_color": "#FFE39C", "text_color": "#000000" });
-                        g.width = 260.0;
-                        g.height = 200.0;
-                    }
-                    GadgetKind::NowPlaying => {
-                        g.width = 320.0;
-                        g.height = 130.0;
-                    }
-                    GadgetKind::Radio => {
-                        g.width = 320.0;
-                        g.height = 200.0;
-                    }
-                    GadgetKind::Football => {
-                        g.width = 320.0;
-                        g.height = 260.0;
-                    }
-                }
-                self.config.gadgets.push(g);
-                changed = true;
-            }
-        });
-        if changed {
-            self.mark_dirty();
-        }
-    }
-
-    /// Colonne gauche Plugins Manager : ListBox de cartes plugin (radius 6,
-    /// bordure, padding 10,8, margin 0,4, MinWidth 220) : nom 13 SemiBold +
-    /// version 10 #526475 à gauche, switch à droite.
-    fn plugins_list_ui(
-        &mut self,
-        ui: &mut Ui,
-        width: f32,
-        kinds: &[(GadgetKind, &str, &str, &str, &str, &str); 6],
-        changed: &mut bool,
-    ) {
-        for (idx, (kind, name, version, _author, _desc, _widget_name)) in kinds.iter().enumerate() {
-            let key = format!("{:?}", kind);
-            let mut enabled = *self.config.settings.plugins_enabled.get(&key).unwrap_or(&true);
-            let selected = self.plugin_selected == Some(idx);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
-            let card = Rect::from_min_max(
-                Pos2::new(rect.left(), rect.top() + 4.0),
-                Pos2::new(rect.right(), rect.bottom() - 4.0),
-            );
-            let p = ui.painter().clone();
-            p.rect_filled(card, CornerRadius::same(6), GUI_CARD);
-            p.rect_stroke(
-                card,
-                CornerRadius::same(6),
-                Stroke::new(1.0, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(0x3B, 0x53, 0x6B) } else { GUI_BORDER }),
-                egui::StrokeKind::Inside,
-            );
-            p.text(
-                Pos2::new(card.left() + 10.0, card.top() + 8.0),
-                egui::Align2::LEFT_TOP,
-                truncate_name(name, 32),
-                FontId::new(13.0, semibold_family()),
-                GUI_TEXT,
-            );
-            p.text(
-                Pos2::new(card.left() + 10.0, card.top() + 28.0),
-                egui::Align2::LEFT_TOP,
-                *version,
-                FontId::proportional(10.0),
-                SMALL,
-            );
-            // Switch compact à droite (36x20).
-            let sw_rect = Rect::from_center_size(Pos2::new(card.right() - 28.0, card.center().y), Vec2::new(36.0, 20.0));
-            arctic_toggle(ui.painter(), sw_rect, enabled, resp.hover_pos().map(|hp| sw_rect.contains(hp)).unwrap_or(false));
-            let sw_id = ui.id().with(("plugin_sw", idx));
-            let sw_resp = ui.interact(sw_rect, sw_id, Sense::click());
-            if resp.clicked() && !sw_rect.contains(resp.interact_pointer_pos().unwrap_or(Pos2::ZERO)) {
-                self.plugin_selected = Some(idx);
-            }
-            if sw_resp.clicked() {
-                enabled = !enabled;
-                self.config.settings.plugins_enabled.insert(key, enabled);
-                *changed = true;
-            }
-            if resp.hovered() || sw_resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        }
-    }
-
-    /// Colonne droite Plugins Manager : carte détails (radius 8, padding 16) :
-    /// placeholder ou nom 15 SemiBold accent, description 12 wrap, Author / Type
-    /// (label 60 px), séparateur, "Available Widgets:" + bouton "Add {Nom} to Desktop".
-    fn plugins_details_ui(
-        &mut self,
-        ui: &mut Ui,
-        width: f32,
-        kinds: &[(GadgetKind, &str, &str, &str, &str, &str); 6],
-        add_kind: &mut Option<(GadgetKind, String)>,
-    ) {
-        let inner = (width - 34.0).max(100.0);
-        Frame::new()
-            .fill(GUI_CARD)
-            .stroke(Stroke::new(1.0, GUI_BORDER))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_width(inner);
-                ui.set_max_width(inner);
-                let Some(idx) = self.plugin_selected else {
-                    ui.add_space(16.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::i18n::tr("Select a plugin to view details and add widgets."))
-                                .size(12.0)
-                                .color(SMALL),
-                        );
-                    });
-                    ui.add_space(16.0);
-                    return;
-                };
-                let &(kind, name, _version, author, desc, widget_name) = &kinds[idx];
-                ui.label(egui::RichText::new(name).font(semibold(15.0)).color(ACCENT));
-                ui.add_space(2.0);
-                ui.label(egui::RichText::new(desc).size(12.0).color(GUI_TEXT));
-                ui.add_space(12.0);
+            let mut changed = false;
+            arctic_card_named(ui, "Plugins Manager", |ui| {
+                let inner_w = ui.available_width();
                 ui.horizontal_wrapped(|ui| {
-                    ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.label(egui::RichText::new(crate::i18n::tr("Author")).size(11.0).color(SMALL));
-                    });
-                    ui.label(egui::RichText::new(author).size(11.0).color(GUI_TEXT));
+                    ui.label(egui::RichText::new(crate::i18n::tr("Plugins Manager")).font(semibold(16.0)).color(ACCENT));
+                    if ui.button(crate::i18n::tr("Refresh Plugins")).clicked() {
+                        self.icons = IconCache::default();
+                    }
+                    if ui.button(crate::i18n::tr("Open Plugins Folder")).clicked() {
+                        let dir = std::env::var("APPDATA")
+                            .map(|a| std::path::PathBuf::from(a).join("Palisades").join("Plugins"))
+                            .unwrap_or_else(|_| std::path::PathBuf::from("Plugins"));
+                        let _ = std::fs::create_dir_all(&dir);
+                        shell::launch(&dir.to_string_lossy());
+                    }
                 });
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        ui.label(egui::RichText::new(crate::i18n::tr("Type")).size(11.0).color(SMALL));
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr("Extend Palisades with plugins and widgets. Enabled plugins will run and register gadgets."))
+                        .size(12.0)
+                        .color(GUI_TEXT),
+                );
+                ui.add_space(14.0);
+                let stacked = inner_w < 640.0;
+                let (left_w, right_w) = if stacked {
+                    (inner_w, inner_w)
+                } else {
+                    let lw = ((inner_w - 16.0) * (2.2 / 5.0)).max(220.0);
+                    (lw, (inner_w - 16.0 - lw).max(220.0))
+                };
+                let mut add_kind: Option<(GadgetKind, String)> = None;
+                if stacked {
+                    self.plugins_list_ui(ui, left_w, &defs, &mut changed);
+                    ui.add_space(12.0);
+                    self.plugins_details_ui(ui, right_w, &defs, &mut add_kind);
+                } else {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(left_w);
+                            ui.set_max_width(left_w);
+                            self.plugins_list_ui(ui, left_w, &defs, &mut changed);
+                        });
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(right_w);
+                            ui.set_max_width(right_w);
+                            self.plugins_details_ui(ui, right_w, &defs, &mut add_kind);
+                        });
                     });
-                    ui.label(egui::RichText::new(crate::i18n::tr("Built-in Extension")).size(11.0).color(GUI_TEXT));
-                });
-                ui.add_space(12.0);
-                ui.separator();
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new(crate::i18n::tr("Available Widgets:")).font(semibold(12.0)).color(ACCENT));
-                ui.add_space(6.0);
-                let label = crate::i18n::tr_fmt("Add {} to Desktop", &[widget_name.to_string()]);
-                let btn = egui::Button::new(egui::RichText::new(label).color(ACCENT))
-                    .fill(GUI_CARD)
-                    .stroke(Stroke::new(1.0, GUI_BORDER))
-                    .min_size(Vec2::new(inner, 30.0));
-                if ui.add(btn).clicked() {
-                    *add_kind = Some((kind, widget_name.to_string()));
+                }
+                if let Some((kind, name)) = add_kind {
+                    let n = self.config.gadgets.len() as f32;
+                    let mut g = GadgetInstance::new(kind, &name, 120.0 + (n * 30.0) % 700.0, 140.0 + (n * 40.0) % 500.0);
+                    match kind {
+                        GadgetKind::Clock => {
+                            g.custom = serde_json::json!({ "show_seconds": true, "is_24hour": true, "font_size": 36.0, "text_color": "#7DD3FC" });
+                            g.width = 260.0;
+                            g.height = 110.0;
+                        }
+                        GadgetKind::Sysmon => {
+                            g.width = 260.0;
+                            g.height = 140.0;
+                        }
+                        GadgetKind::PostIt => {
+                            g.custom = serde_json::json!({ "text": "", "font_size": 16.0, "bg_color": "#FFE39C", "text_color": "#000000" });
+                            g.width = 260.0;
+                            g.height = 200.0;
+                        }
+                        GadgetKind::NowPlaying => {
+                            g.width = 320.0;
+                            g.height = 130.0;
+                        }
+                        GadgetKind::Radio => {
+                            g.width = 320.0;
+                            g.height = 200.0;
+                        }
+                        GadgetKind::Football => {
+                            g.width = 320.0;
+                            g.height = 260.0;
+                        }
+                    }
+                    self.config.gadgets.push(g);
+                    changed = true;
                 }
             });
-    }
+            if changed {
+                self.mark_dirty();
+            }
+        }
+
+        /// Colonne gauche Plugins Manager : ListBox de cartes plugin (radius 6,
+        /// bordure, padding 10,8, margin 0,4, MinWidth 220) : nom 13 SemiBold +
+        /// version 10 #526475 � gauche, switch � droite.
+        fn plugins_list_ui(
+            &mut self,
+            ui: &mut Ui,
+            width: f32,
+            defs: &[PluginDef],
+            changed: &mut bool,
+        ) {
+            for (idx, def) in defs.iter().enumerate() {
+                let key = def.key;
+                let mut enabled = self.config.settings.plugin_enabled(key);
+                let selected = self.plugin_selected == Some(idx);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
+                let card = Rect::from_min_max(
+                    Pos2::new(rect.left(), rect.top() + 4.0),
+                    Pos2::new(rect.right(), rect.bottom() - 4.0),
+                );
+                let p = ui.painter().clone();
+                p.rect_filled(card, CornerRadius::same(6), GUI_CARD);
+                p.rect_stroke(
+                    card,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(0x3B, 0x53, 0x6B) } else { GUI_BORDER }),
+                    egui::StrokeKind::Inside,
+                );
+                let name = crate::i18n::tr(def.name);
+                p.text(
+                    Pos2::new(card.left() + 10.0, card.top() + 8.0),
+                    egui::Align2::LEFT_TOP,
+                    truncate_name(&name, 32),
+                    FontId::new(13.0, semibold_family()),
+                    GUI_TEXT,
+                );
+                p.text(
+                    Pos2::new(card.left() + 10.0, card.top() + 28.0),
+                    egui::Align2::LEFT_TOP,
+                    def.version,
+                    FontId::proportional(10.0),
+                    SMALL,
+                );
+                // Switch compact � droite (36x20).
+                let sw_rect = Rect::from_center_size(Pos2::new(card.right() - 28.0, card.center().y), Vec2::new(36.0, 20.0));
+                arctic_toggle(ui.painter(), sw_rect, enabled, resp.hover_pos().map(|hp| sw_rect.contains(hp)).unwrap_or(false));
+                let sw_id = ui.id().with(("plugin_sw", idx));
+                let sw_resp = ui.interact(sw_rect, sw_id, Sense::click());
+                if resp.clicked() && !sw_rect.contains(resp.interact_pointer_pos().unwrap_or(Pos2::ZERO)) {
+                    self.plugin_selected = Some(idx);
+                }
+                if sw_resp.clicked() {
+                    enabled = !enabled;
+                    self.config.settings.plugins_enabled.insert(key.to_string(), enabled);
+                    if def.kind == PluginKind::Island {
+                        self.config.settings.island_enabled = enabled;
+                    }
+                    *changed = true;
+                }
+                if resp.hovered() || sw_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+            }
+        }
+
+        /// Colonne droite Plugins Manager : carte d�tails (radius 8, padding 16) :
+        /// placeholder ou nom 15 SemiBold accent, description 12 wrap, Author / Type
+        /// (label 60 px), s�parateur, "Available Widgets:" + bouton "Add {Nom} to Desktop".
+        fn plugins_details_ui(
+            &mut self,
+            ui: &mut Ui,
+            width: f32,
+            defs: &[PluginDef],
+            add_kind: &mut Option<(GadgetKind, String)>,
+        ) {
+            let inner = (width - 34.0).max(100.0);
+            Frame::new()
+                .fill(GUI_CARD)
+                .stroke(Stroke::new(1.0, GUI_BORDER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_width(inner);
+                    ui.set_max_width(inner);
+                    let Some(idx) = self.plugin_selected else {
+                        ui.add_space(16.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Select a plugin to view details and add widgets."))
+                                    .size(12.0)
+                                    .color(SMALL),
+                            );
+                        });
+                        ui.add_space(16.0);
+                        return;
+                    };
+                    let def = defs[idx];
+                    ui.label(egui::RichText::new(crate::i18n::tr(def.name)).font(semibold(15.0)).color(ACCENT));
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(crate::i18n::tr(def.desc)).size(12.0).color(GUI_TEXT));
+                    ui.add_space(12.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                            ui.label(egui::RichText::new(crate::i18n::tr("Author")).size(11.0).color(SMALL));
+                        });
+                        ui.label(egui::RichText::new(def.author).size(11.0).color(GUI_TEXT));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(60.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                            ui.label(egui::RichText::new(crate::i18n::tr("Type")).size(11.0).color(SMALL));
+                        });
+                        ui.label(egui::RichText::new(crate::i18n::tr("Built-in Extension")).size(11.0).color(GUI_TEXT));
+                    });
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    match def.kind {
+                        PluginKind::Gadget(kind) => {
+                            ui.label(egui::RichText::new(crate::i18n::tr("Available Widgets:")).font(semibold(12.0)).color(ACCENT));
+                            ui.add_space(6.0);
+                            let label = crate::i18n::tr_fmt("Add {} to Desktop", &[def.widget.to_string()]);
+                            let btn = egui::Button::new(egui::RichText::new(label).color(ACCENT))
+                                .fill(GUI_CARD)
+                                .stroke(Stroke::new(1.0, GUI_BORDER))
+                                .min_size(Vec2::new(inner, 30.0));
+                            if ui.add(btn).clicked() {
+                                *add_kind = Some((kind, def.widget.to_string()));
+                            }
+                        }
+                        PluginKind::Island => {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Each plugin has its own settings page in the sidebar."))
+                                    .size(11.0)
+                                    .color(SMALL),
+                            );
+                            ui.add_space(6.0);
+                            let btn = egui::Button::new(egui::RichText::new(crate::i18n::tr("Open Dynamic Island")).color(ACCENT))
+                                .fill(GUI_CARD)
+                                .stroke(Stroke::new(1.0, GUI_BORDER))
+                                .min_size(Vec2::new(inner, 30.0));
+                            if ui.add(btn).clicked() {
+                                self.dash_page = DashPage::Island;
+                                self.dash_page_search.clear();
+                                self.dash_match_key.clear();
+                            }
+                        }
+                        PluginKind::Macro => {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Each plugin has its own settings page in the sidebar."))
+                                    .size(11.0)
+                                    .color(SMALL),
+                            );
+                            ui.add_space(6.0);
+                            let btn = egui::Button::new(egui::RichText::new(crate::i18n::tr("Open Macros")).color(ACCENT))
+                                .fill(GUI_CARD)
+                                .stroke(Stroke::new(1.0, GUI_BORDER))
+                                .min_size(Vec2::new(inner, 30.0));
+                            if ui.add(btn).clicked() {
+                                self.dash_page = DashPage::Macros;
+                                self.dash_page_search.clear();
+                                self.dash_match_key.clear();
+                            }
+                        }
+                    }
+                });
+        }
+
+        fn page_macros(&mut self, ui: &mut Ui) {
+            ui.label(egui::RichText::new(crate::i18n::tr("Macros")).size(28.0).strong().color(GUI_TEXT));
+            ui.add_space(8.0);
+            if !self.config.settings.plugin_enabled(crate::core::config::PLUGIN_MACRO) {
+                arctic_card_named(ui, "Macro Plugin", |ui| {
+                    ui.label(egui::RichText::new(crate::i18n::tr("Macro plugin")).font(semibold(15.0)).color(ACCENT));
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr(
+                            "The Macro plugin is disabled. Enable it in Plugins Manager to record hotkeys and launch apps, shortcuts, folders, URLs or commands.",
+                        ))
+                        .size(12.0)
+                        .color(GUI_TEXT),
+                    );
+                    ui.add_space(8.0);
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new(crate::i18n::tr("Open Plugins Manager")).color(ACCENT))
+                                .fill(GUI_CARD)
+                                .stroke(Stroke::new(1.0, GUI_BORDER)),
+                        )
+                        .clicked()
+                    {
+                        self.dash_page = DashPage::Plugins;
+                        self.dash_page_search.clear();
+                        self.dash_match_key.clear();
+                    }
+                });
+                return;
+            }
+            let mut changed = false;
+            // Enregistrement du raccourci : la premiere touche non modificateur
+            // pressée dans le dashboard devient le declencheur (Echap annule).
+            if let Some(ri) = self.macro_recording {
+                if ri >= self.config.macros.len() {
+                    self.macro_recording = None;
+                } else {
+                    let captured = ui.input(|i| {
+                        for ev in &i.events {
+                            if let egui::Event::Key { key, pressed: true, modifiers, .. } = ev {
+                                if *key == egui::Key::Escape
+                                    && !modifiers.ctrl
+                                    && !modifiers.alt
+                                    && !modifiers.shift
+                                {
+                                    return Some(Err(()));
+                                }
+                                if let Some(kname) = macro_key_name(*key) {
+                                    return Some(Ok((*modifiers, kname)));
+                                }
+                            }
+                        }
+                        None
+                    });
+                    match captured {
+                        Some(Err(())) => {
+                            self.macro_recording = None;
+                            ui.ctx().request_repaint();
+                        }
+                        Some(Ok((mods, key))) => {
+                            self.config.macros[ri].hotkey = format_macro_hotkey(mods, &key);
+                            self.macro_recording = None;
+                            changed = true;
+                        }
+                        None => {
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+            }
+            arctic_card_named(ui, "Macros", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(crate::i18n::tr("Macros")).font(semibold(16.0)).color(ACCENT));
+                    if ui.button(crate::i18n::tr("Add Macro")).clicked() {
+                        let n = self.config.macros.len() + 1;
+                        let mut m = MacroEntry::default();
+                        m.name = crate::i18n::tr_fmt("Macro {}", &[n.to_string()]);
+                        self.config.macros.push(m);
+                        changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr(
+                        "Record a key combination (or a single key like F9) then choose what it launches: application, shortcut, folder, URL or command.",
+                    ))
+                    .size(12.0)
+                    .color(GUI_TEXT),
+                );
+                ui.add_space(10.0);
+                if self.config.macros.is_empty() {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr("No macros yet. Add one, record a hotkey, then choose what it launches."))
+                            .size(11.0)
+                            .color(SMALL),
+                    );
+                    return;
+                }
+                let mut remove: Option<usize> = None;
+                for i in 0..self.config.macros.len() {
+                    let is_recording = self.macro_recording == Some(i);
+                    let mut start_rec = false;
+                    let mut cancel_rec = false;
+                    let mut browse_clicked = false;
+                    ui.push_id(("macro_row", i), |ui| {
+                        Frame::new()
+                            .fill(Color32::from_rgb(0x0B, 0x0F, 0x13))
+                            .stroke(Stroke::new(1.0, GUI_BORDER))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                let m = &mut self.config.macros[i];
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::i18n::tr("Name"));
+                                    changed |= arctic_text_edit(ui, &mut m.name, 180.0, "Macro name");
+                                    changed |= ui.checkbox(&mut m.enabled, crate::i18n::tr("Enabled")).changed();
+                                    if ui.button(crate::i18n::tr("Delete")).clicked() {
+                                        remove = Some(i);
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::i18n::tr("Trigger"));
+                                    changed |= arctic_text_edit(ui, &mut m.hotkey, 180.0, "Ctrl+Alt+K");
+                                    if is_recording {
+                                        if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                                            cancel_rec = true;
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(crate::i18n::tr("Press a key combination... (Esc to cancel)"))
+                                                .size(11.0)
+                                                .color(ACCENT),
+                                        );
+                                    } else if ui.button(crate::i18n::tr("Record")).clicked() {
+                                        start_rec = true;
+                                    }
+                                    if !m.hotkey.trim().is_empty()
+                                        && crate::platform::hotkeys::parse_hotkey(&m.hotkey).is_none()
+                                    {
+                                        ui.label(
+                                            egui::RichText::new(crate::i18n::tr("Unsupported shortcut"))
+                                                .size(11.0)
+                                                .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
+                                        );
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::i18n::tr("Action"));
+                                    let cur_label = crate::i18n::tr(macro_action_label(&m.action));
+                                    egui::ComboBox::from_id_salt(("macro_action", i))
+                                        .width(190.0)
+                                        .selected_text(cur_label)
+                                        .show_ui(ui, |ui| {
+                                            for (key, label) in MACRO_ACTIONS {
+                                                if ui
+                                                    .selectable_value(&mut m.action, key.to_string(), crate::i18n::tr(label))
+                                                    .changed()
+                                                {
+                                                    changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::i18n::tr("Target"));
+                                    changed |= arctic_text_edit(
+                                        ui,
+                                        &mut m.target,
+                                        300.0,
+                                        macro_target_hint(&m.action),
+                                    );
+                                    if matches!(m.action.as_str(), "app" | "shortcut" | "folder")
+                                        && ui.button(crate::i18n::tr("Browse...")).clicked()
+                                    {
+                                        browse_clicked = true;
+                                    }
+                                });
+                                if m.action != "url" && m.action != "folder" {
+                                    changed |= ui
+                                        .checkbox(&mut m.run_as_admin, crate::i18n::tr("Run as administrator"))
+                                        .changed();
+                                }
+                            });
+                    });
+                    if browse_clicked {
+                        let action = self.config.macros[i].action.clone();
+                        let picked = if action == "folder" {
+                            dialogs::browse_folder(&crate::i18n::tr("Select folder"))
+                        } else {
+                            dialogs::open_file_any(&crate::i18n::tr("Select target"))
+                        };
+                        if let Some(p) = picked {
+                            self.config.macros[i].target = p.to_string_lossy().to_string();
+                            changed = true;
+                        }
+                    }
+                    if start_rec {
+                        self.macro_recording = Some(i);
+                    }
+                    if cancel_rec {
+                        self.macro_recording = None;
+                    }
+                }
+                if let Some(i) = remove {
+                    self.config.macros.remove(i);
+                    self.macro_recording = None;
+                    changed = true;
+                }
+            });
+            if changed {
+                self.mark_dirty();
+            }
+        }
+
     fn page_island(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new(crate::i18n::tr("Dynamic Island")).size(28.0).strong().color(GUI_TEXT));
         ui.add_space(8.0);
@@ -5054,12 +5481,20 @@ impl PalisadesApp {
         arctic_card_if(ui, "Dynamic Island", |ui| {
             ui.label(crate::i18n::tr("Floating pill hosting your widgets (Now Playing, Clock, System...). Scroll to switch, click to expand."));
             ui.add_space(4.0);
-            changed |= arctic_switch(ui, &mut self.config.settings.island_enabled, "Show Dynamic Island on desktop");
+            let mut island_on = self.config.settings.plugin_enabled(PLUGIN_ISLAND);
+            if arctic_switch(ui, &mut island_on, "Show Dynamic Island on desktop") {
+                self.config.settings.island_enabled = island_on;
+                self.config
+                    .settings
+                    .plugins_enabled
+                    .insert(PLUGIN_ISLAND.to_string(), island_on);
+                changed = true;
+            }
             changed |= arctic_switch(ui, &mut self.config.settings.island_pin_taskbar, "Pin in front of the taskbar");
             changed |= arctic_switch(
                 ui,
                 &mut self.config.settings.island_bar_hide_fullscreen,
-                "Hide pinned island in fullscreen",
+                "Hide island in fullscreen",
             );
             changed |= arctic_switch(ui, &mut self.config.settings.island_expand_up, "Expand upwards");
             changed |= arctic_switch(
