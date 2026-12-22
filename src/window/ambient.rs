@@ -58,37 +58,169 @@ pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
     Some((h, m))
 }
 
-/// La plage horaire autorise-t-elle la scene a `hour:minute` ? Gere le passage
-/// de minuit (ex. 20:00 -> 07:00) ; debut == fin = toute la journee.
-pub fn schedule_active(s: &Settings, hour: u32, minute: u32) -> bool {
-    if !s.ambient_schedule_enabled {
-        return true;
+/// Cle de scene speciale "aucune scene" (masque l'ambiance).
+pub const SCENE_NONE: &str = "none";
+
+pub fn is_none_scene(scene_ref: &str) -> bool {
+    let t = scene_ref.trim();
+    t.is_empty() || t.eq_ignore_ascii_case(SCENE_NONE) || t.eq_ignore_ascii_case("off")
+}
+
+/// Scene personnalisee designee par `custom:<id>`.
+pub fn custom_scene<'a>(
+    s: &'a Settings,
+    scene_ref: &str,
+) -> Option<&'a crate::core::config::CustomAmbientScene> {
+    let id = scene_ref.trim().strip_prefix("custom:")?;
+    s.ambient_custom_scenes.iter().find(|c| c.id == id)
+}
+
+pub fn custom_scene_index(s: &Settings, scene_ref: &str) -> Option<usize> {
+    let id = scene_ref.trim().strip_prefix("custom:")?;
+    s.ambient_custom_scenes.iter().position(|c| c.id == id)
+}
+
+/// Libelle lisible d'une reference de scene (integree, custom ou none).
+pub fn scene_ref_label(s: &Settings, scene_ref: &str) -> String {
+    if is_none_scene(scene_ref) {
+        return crate::i18n::tr("None").to_string();
     }
-    let start = parse_hhmm(&s.ambient_schedule_start).unwrap_or((0, 0));
-    let end = parse_hhmm(&s.ambient_schedule_end).unwrap_or((23, 59));
+    if let Some(c) = custom_scene(s, scene_ref) {
+        if c.name.trim().is_empty() {
+            return scene_label(&c.base).to_string();
+        }
+        return c.name.clone();
+    }
+    scene_label(scene_key(scene_ref)).to_string()
+}
+
+/// Scene active a `hour:minute` pour une liste de creneaux : dernier creneau
+/// dont l'heure est <= maintenant, sinon le dernier de la journee (report de
+/// la veille, donc un creneau `none` a 23:30 masque jusqu'au matin).
+pub fn resolve_schedule_scene(s: &Settings, hour: u32, minute: u32) -> String {
+    if s.ambient_schedule.is_empty() {
+        return s.ambient_scene.clone();
+    }
     let now = hour.saturating_mul(60).saturating_add(minute);
-    let a = start.0 * 60 + start.1;
-    let b = end.0 * 60 + end.1;
-    if a == b {
-        true
-    } else if a < b {
-        now >= a && now < b
+    let mut best: Option<(u32, &str)> = None;
+    let mut last: Option<(u32, &str)> = None;
+    for e in &s.ambient_schedule {
+        let Some((h, m)) = parse_hhmm(&e.time) else {
+            continue;
+        };
+        let mins = h * 60 + m;
+        let scene = e.scene.trim();
+        if last.map_or(true, |(lm, _)| mins >= lm) {
+            last = Some((mins, scene));
+        }
+        if mins <= now && best.map_or(true, |(bm, _)| mins >= bm) {
+            best = Some((mins, scene));
+        }
+    }
+    let chosen = best.or(last).map(|(_, sc)| sc).unwrap_or("");
+    if chosen.is_empty() {
+        return s.ambient_scene.clone();
+    }
+    if is_none_scene(chosen) {
+        SCENE_NONE.to_string()
     } else {
-        now >= a || now < b
+        chosen.to_string()
+    }
+}
+
+/// Reference de scene reellement active maintenant (planning ou selection
+/// manuelle de `ambient_scene`).
+pub fn resolve_active_scene(s: &Settings) -> String {
+    if s.ambient_schedule_enabled && !s.ambient_schedule.is_empty() {
+        let (h, m, _) = local_now_hms();
+        resolve_schedule_scene(s, h, m)
+    } else {
+        s.ambient_scene.clone()
+    }
+}
+
+/// Copie des reglages avec les surcharges de la scene custom demandee (ou la
+/// scene integree) pour le rendu.
+pub fn apply_scene_ref(base: &Settings, scene_ref: &str) -> Settings {
+    let mut eff = base.clone();
+    if let Some(c) = custom_scene(base, scene_ref) {
+        eff.ambient_scene = scene_key(&c.base).to_string();
+        eff.ambient_backdrop_color = c.backdrop_color.clone();
+        eff.ambient_backdrop_opacity = c.backdrop_opacity;
+        eff.ambient_intensity = c.intensity;
+        eff.ambient_speed = c.speed;
+        eff.ambient_wind = c.wind;
+        eff.ambient_tint_color = c.tint_color.clone();
+        eff.ambient_secondary_color = c.secondary_color.clone();
+        eff.ambient_show_clouds = c.show_clouds;
+        eff.ambient_show_stars = c.show_stars;
+        eff.ambient_transparent_bg = c.transparent_bg;
+        eff.ambient_aurora_ribbons = c.aurora_ribbons;
+        eff.ambient_vignette = c.vignette;
+        eff.ambient_fx_x = c.fx_x;
+        eff.ambient_fx_y = c.fx_y;
+        eff.ambient_fx_w = c.fx_w;
+        eff.ambient_fx_h = c.fx_h;
+    } else {
+        eff.ambient_scene = scene_key(scene_ref).to_string();
+    }
+    eff
+}
+
+/// Fondu enchaine entre la scene courante et la suivante : l'ancienne
+/// s'efface (1 -> 0) sur la premiere moitie, la nouvelle apparait (0 -> 1)
+/// sur la seconde. `none` (ou `SceneFade` vers/depuis None) passe par la
+/// transparence (bureau visible / noir en plein ecran).
+#[derive(Clone, Debug, Default)]
+pub struct AmbientFade {
+    target: String,
+    shown: String,
+    pending: Option<String>,
+    started: f64,
+}
+
+impl AmbientFade {
+    /// Avance le fondu jusqu'a `now` (secondes) vers `target`. Retourne
+    /// (scene a dessiner, opacite 0..1, fondu encore en cours).
+    pub fn step(&mut self, now: f64, target: &str, fade_secs: f32) -> (String, f32, bool) {
+        let fade = fade_secs.max(0.0) as f64;
+        if self.shown.is_empty() && self.pending.is_none() {
+            self.shown = target.to_string();
+            self.target = target.to_string();
+            return (self.shown.clone(), 1.0, false);
+        }
+        if target == self.target {
+            if let Some(pend) = self.pending.clone() {
+                let p = ((now - self.started) / fade.max(0.001)).clamp(0.0, 1.0);
+                if p < 0.5 {
+                    return (self.shown.clone(), (1.0 - p * 2.0) as f32, true);
+                } else if p < 1.0 {
+                    self.shown = pend;
+                    return (self.shown.clone(), ((p - 0.5) * 2.0) as f32, true);
+                } else {
+                    self.shown = pend;
+                    self.pending = None;
+                    return (self.shown.clone(), 1.0, false);
+                }
+            }
+            return (self.shown.clone(), 1.0, false);
+        }
+        // Nouvelle cible.
+        self.target = target.to_string();
+        if fade <= 0.0 || target == self.shown {
+            self.shown = target.to_string();
+            self.pending = None;
+            return (self.shown.clone(), 1.0, false);
+        }
+        self.pending = Some(target.to_string());
+        self.started = now;
+        (self.shown.clone(), 1.0, true)
     }
 }
 
 pub fn local_now_hms() -> (u32, u32, u32) {
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     (st.wHour as u32, st.wMinute as u32, st.wSecond as u32)
-}
-
-pub fn schedule_allows_now(s: &Settings) -> bool {
-    if !s.ambient_schedule_enabled {
-        return true;
-    }
-    let (h, m, _) = local_now_hms();
-    schedule_active(s, h, m)
 }
 
 pub fn seconds_until_next_minute() -> u64 {
@@ -1841,12 +1973,14 @@ pub fn draw_ambient(
     media: &MediaState,
     thumb: Option<&egui::TextureHandle>,
     cmd: Option<&Sender<MediaCmd>>,
+    opacity: f32,
     show_close: bool,
 ) -> bool {
     // Allocation pour que l'Area prenne bien toute la surface.
     let _ = ui.allocate_rect(screen, Sense::hover());
     let mut p = ui.painter().clone();
     p.set_clip_rect(screen);
+    p.set_opacity(opacity.clamp(0.0, 1.0));
     let t = ui.input(|i| i.time) as f32;
     let bg = theme::parse_color(&s.ambient_backdrop_color, (s.ambient_backdrop_opacity.clamp(0.0, 100.0) / 100.0) as f32);
     if s.ambient_transparent_bg {
@@ -1860,6 +1994,7 @@ pub fn draw_ambient(
     let v = (s.ambient_vignette / 100.0).clamp(0.0, 1.0);
     draw_smooth_vignette(&p, screen, v);
     draw_texts(&p, screen, &s.ambient_texts);
+    p.set_opacity(1.0);
     if s.ambient_media_enabled {
         let mr = media_rect(screen, s);
         draw_media_card(ui, mr, media, thumb, cmd, s);
@@ -1909,25 +2044,99 @@ mod tests {
 
     #[test]
     fn schedule_window_and_vignette_helpers() {
+        use crate::core::config::{AmbientScheduleEntry, CustomAmbientScene};
         let mut s = Settings::default();
-        assert!(schedule_active(&s, 3, 0), "desactivee = toujours visible");
-        s.ambient_schedule_enabled = true;
-        s.ambient_schedule_start = "20:00".into();
-        s.ambient_schedule_end = "07:00".into();
         assert_eq!(parse_hhmm("20:00"), Some((20, 0)));
         assert_eq!(parse_hhmm("7h05"), Some((7, 5)));
         assert_eq!(parse_hhmm("25:00"), None);
-        assert!(schedule_active(&s, 20, 0));
-        assert!(schedule_active(&s, 23, 59));
-        assert!(schedule_active(&s, 0, 0));
-        assert!(schedule_active(&s, 6, 59));
-        assert!(!schedule_active(&s, 7, 0));
-        assert!(!schedule_active(&s, 12, 30));
-        s.ambient_schedule_start = "08:00".into();
-        s.ambient_schedule_end = "18:00".into();
-        assert!(schedule_active(&s, 8, 0));
-        assert!(schedule_active(&s, 17, 59));
-        assert!(!schedule_active(&s, 18, 0));
-        assert!(!schedule_active(&s, 7, 59));
+        // Planning : plusieurs creneaux, passage de minuit et None.
+        s.ambient_schedule_enabled = true;
+        s.ambient_schedule = vec![
+            AmbientScheduleEntry {
+                time: "07:00".into(),
+                scene: "rain".into(),
+            },
+            AmbientScheduleEntry {
+                time: "20:00".into(),
+                scene: "custom:custom-1".into(),
+            },
+            AmbientScheduleEntry {
+                time: "23:30".into(),
+                scene: "none".into(),
+            },
+        ];
+        assert_eq!(resolve_schedule_scene(&s, 6, 59), "none");
+        assert_eq!(resolve_schedule_scene(&s, 7, 0), "rain");
+        assert_eq!(resolve_schedule_scene(&s, 19, 59), "rain");
+        assert_eq!(resolve_schedule_scene(&s, 20, 0), "custom:custom-1");
+        assert_eq!(resolve_schedule_scene(&s, 23, 29), "custom:custom-1");
+        assert_eq!(resolve_schedule_scene(&s, 23, 30), "none");
+        // Entrees invalides ignorees / liste vide = scene selectionnee.
+        s.ambient_schedule = vec![AmbientScheduleEntry {
+            time: "bad".into(),
+            scene: "rain".into(),
+        }];
+        s.ambient_scene = "fog".into();
+        assert_eq!(resolve_schedule_scene(&s, 12, 0), "fog");
+        s.ambient_schedule_enabled = false;
+        assert_eq!(resolve_active_scene(&s), "fog");
+        // Scenes custom : base + surcharges de couleurs/reglages.
+        let mut cs = CustomAmbientScene::default();
+        cs.id = "c1".into();
+        cs.name = "Blue Rain".into();
+        cs.base = "rain".into();
+        cs.tint_color = "#112233".into();
+        cs.intensity = 77.0;
+        s.ambient_custom_scenes.push(cs);
+        let eff = apply_scene_ref(&s, "custom:c1");
+        assert_eq!(eff.ambient_scene, "rain");
+        assert_eq!(eff.ambient_tint_color, "#112233");
+        assert!((eff.ambient_intensity - 77.0).abs() < 0.01);
+        assert_eq!(scene_ref_label(&s, "custom:c1"), "Blue Rain");
+        assert_eq!(scene_ref_label(&s, "none"), "None");
+        // Fondu enchaine : ancienne scene 1 -> 0, nouvelle 0 -> 1.
+        let mut f = AmbientFade::default();
+        assert_eq!(
+            f.step(0.0, "rain", 2.0),
+            ("rain".to_string(), 1.0, false)
+        );
+        let (sc, op, anim) = f.step(1.0, "fog", 2.0);
+        assert_eq!(sc, "rain");
+        assert!(anim);
+        assert!((op - 1.0).abs() < 0.01);
+        let (sc, op, anim) = f.step(1.5, "fog", 2.0);
+        assert_eq!(sc, "rain");
+        assert!(anim);
+        assert!((op - 0.5).abs() < 0.02);
+        let (sc, op, anim) = f.step(2.0, "fog", 2.0);
+        assert_eq!(sc, "fog");
+        assert!(anim);
+        assert!(op < 0.01);
+        let (sc, op, anim) = f.step(2.5, "fog", 2.0);
+        assert_eq!(sc, "fog");
+        assert!(anim);
+        assert!((op - 0.5).abs() < 0.02);
+        let (sc, op, anim) = f.step(3.0, "fog", 2.0);
+        assert_eq!(sc, "fog");
+        assert!(!anim);
+        assert!((op - 1.0).abs() < 0.01);
+        // Fondu 0 = changement instantane (dont None).
+        let mut f2 = AmbientFade::default();
+        f2.step(0.0, "rain", 0.0);
+        assert_eq!(
+            f2.step(0.1, "none", 0.0),
+            ("none".to_string(), 1.0, false)
+        );
+        // Migration ancien format (plage debut/fin 0.3.20) -> creneaux.
+        let mut old = Settings::default();
+        old.ambient_scene = "rain2".into();
+        old.ambient_schedule_enabled = true;
+        old.ambient_schedule_start = "20:00".into();
+        old.ambient_schedule_end = "07:00".into();
+        old.migrate_ambient_schedule();
+        assert_eq!(old.ambient_schedule.len(), 2);
+        assert_eq!(old.ambient_schedule[0].scene, "rain2");
+        assert_eq!(old.ambient_schedule[1].time, "07:00");
+        assert_eq!(old.ambient_schedule[1].scene, "none");
     }
 }

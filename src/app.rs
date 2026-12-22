@@ -174,6 +174,12 @@ fn run_hotkey_action(action: &HotkeyAction) {
             shell,
             ..
         } => {
+            if action == "text" {
+                // Coller du texte dans la fenetre active (sans couper le
+                // presse-papiers) via un worker SendInput Unicode.
+                crate::platform::input::type_text_async(target);
+                return;
+            }
             let target = target.trim();
             if target.is_empty() {
                 return;
@@ -199,6 +205,7 @@ fn macro_action_label_plain(action: &str) -> &'static str {
         "folder" => "Folder",
         "url" => "URL",
         "command" => "Command",
+        "text" => "Text",
         _ => "Action",
     }
 }
@@ -631,6 +638,8 @@ struct PalisadesApp {
     desktop_last_click: Option<(String, Instant)>,
     /// Derniere molette utilisee pour le double-clic molette (bascule bureau).
     desk_wheel_last: Option<(i8, Instant)>,
+    /// Fondu enchaine entre scenes Ambient (horaires / manuelles / None).
+    ambient_fade: crate::window::ambient::AmbientFade,
     /// Icône bureau à lancer au relâchement (mode « un seul clic »).
     desktop_press_launch: Option<String>,
     desktop_scan_at: Instant,
@@ -3008,6 +3017,7 @@ impl PalisadesApp {
     /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
     /// thread worker ni icône de tray n'est créé ; rien ne touche au bureau.
     fn build(mut config: AppConfig, path: PathBuf, runtime: bool) -> Self {
+        config.settings.migrate_ambient_schedule();
         crate::i18n::set_language(&config.settings.language);
         let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
         let (autosort_tx, autosort_rx) = channel::<String>();
@@ -3358,6 +3368,7 @@ impl PalisadesApp {
             desktop_drag: None,
             desktop_last_click: None,
             desk_wheel_last: None,
+            ambient_fade: Default::default(),
             desktop_press_launch: None,
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
@@ -5646,7 +5657,12 @@ impl PalisadesApp {
                     continue;
                 }
                 let text = m.hotkey.trim();
-                if text.is_empty() || m.target.trim().is_empty() {
+                let empty_target = if m.action == "text" {
+                    m.target.is_empty()
+                } else {
+                    m.target.trim().is_empty()
+                };
+                if text.is_empty() || empty_target {
                     continue;
                 }
                 if let Some(chord) = hotkeys::normalize_chord(text) {
@@ -5662,7 +5678,7 @@ impl PalisadesApp {
                         m.action,
                         m.run_as_admin,
                         shell_name,
-                        m.target.trim()
+                        m.target
                     );
                     bindings.push((
                         chord,
@@ -6470,16 +6486,27 @@ impl PalisadesApp {
         );
         let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
         // ---------- Plugin Ambient : mode plein ecran sur le moniteur choisi ----------
-        if self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
-            && self.config.settings.ambient_scene_enabled
-            && crate::window::ambient::schedule_allows_now(&self.config.settings)
+        let amb_time = ctx.input(|i| i.time);
+        let amb_base_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_scene_enabled;
+        let amb_target_ref = crate::window::ambient::resolve_active_scene(&self.config.settings);
+        let (amb_scene_ref, amb_opacity, amb_fading) = self.ambient_fade.step(
+            amb_time,
+            &amb_target_ref,
+            self.config.settings.ambient_fade_seconds,
+        );
+        let screen_scene_on = amb_base_on
             && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
-        {
+            && !crate::window::ambient::is_none_scene(&amb_scene_ref);
+        if screen_scene_on {
             let mons = dwm::monitors();
             let idx = self.config.settings.ambient_monitor.min(mons.len().saturating_sub(1));
             let (mx, my, mw, mh) = mons[idx];
             let ppp_amb = ctx.pixels_per_point().max(0.01);
+            let screen_scene = amb_scene_ref.clone();
+            let screen_opacity = amb_opacity;
+            let screen_fading = amb_fading;
             let ((mx, my, mw, mh), app) = (
                 (
                     mx as f32 / ppp_amb,
@@ -6500,7 +6527,10 @@ impl PalisadesApp {
                     .with_inner_size([mw, mh])
                     .with_position([mx, my]),
                 |ctx2, _class| {
-                    let settings = app.config.settings.clone();
+                    let settings = crate::window::ambient::apply_scene_ref(
+                        &app.config.settings,
+                        &screen_scene,
+                    );
                     let media = app.media.clone();
                     let tex = app.media_tex.clone();
                     let cmd = app.media_cmd.clone();
@@ -6517,6 +6547,7 @@ impl PalisadesApp {
                                 &media,
                                 tex.as_ref(),
                                 Some(&cmd),
+                                screen_opacity,
                                 true,
                             );
                             if closed || esc {
@@ -6526,7 +6557,8 @@ impl PalisadesApp {
                     let frame_us = (1_000_000.0
                         / settings.ambient_fps.clamp(10.0, 240.0))
                     .max(1000.0) as u64;
-                    ctx2.request_repaint_after(Duration::from_micros(frame_us));
+                    let wait_us = if screen_fading { 16_000 } else { frame_us };
+                    ctx2.request_repaint_after(Duration::from_micros(wait_us));
                 },
             );
             if close_ambient {
@@ -7020,19 +7052,35 @@ impl PalisadesApp {
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
-        let ambient_settings = &self.config.settings;
-        let ambient_schedule_ok = crate::window::ambient::schedule_allows_now(ambient_settings);
-        if ambient_settings.ambient_schedule_enabled {
+        if self.config.settings.ambient_schedule_enabled {
             ctx.request_repaint_after(Duration::from_secs(
                 crate::window::ambient::seconds_until_next_minute(),
             ));
         }
-        let ambient_overlay = ambient_settings.plugin_enabled(PLUGIN_AMBIENT)
-            && ambient_settings.ambient_scene_enabled
-            && ambient_schedule_ok
-            && ambient_settings.ambient_target.eq_ignore_ascii_case("overlay");
+        let amb_overlay_time = ctx.input(|i| i.time);
+        let amb_overlay_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_scene_enabled
+            && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
+        let amb_overlay_target =
+            crate::window::ambient::resolve_active_scene(&self.config.settings);
+        let (amb_overlay_scene, amb_overlay_opacity, amb_overlay_fading) =
+            self.ambient_fade.step(
+                amb_overlay_time,
+                &amb_overlay_target,
+                self.config.settings.ambient_fade_seconds,
+            );
+        let ambient_overlay = amb_overlay_on
+            && !crate::window::ambient::is_none_scene(&amb_overlay_scene);
+        let amb_fade_tick = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_scene_enabled;
+        if amb_overlay_fading && amb_fade_tick {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
         if ambient_overlay {
-            let settings = self.config.settings.clone();
+            let settings = crate::window::ambient::apply_scene_ref(
+                &self.config.settings,
+                &amb_overlay_scene,
+            );
             let media = self.media.clone();
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
@@ -7051,12 +7099,15 @@ impl PalisadesApp {
                         &media,
                         tex.as_ref(),
                         Some(&cmd),
+                        amb_overlay_opacity,
                         false,
                     );
                 });
-            ctx.request_repaint_after(Duration::from_micros(ambient_frame_us));
+            let wait_us = if amb_overlay_fading { 16_000 } else { ambient_frame_us };
+            ctx.request_repaint_after(Duration::from_micros(wait_us));
         }
         let ambient_media_hit = ambient_overlay
+            && amb_overlay_opacity > 0.5
             && self.config.settings.ambient_media_enabled
             && crate::window::ambient::media_rect(screen, &self.config.settings).contains(ui_ptr);
         self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy || ambient_media_hit, any_menu_open, pointer, sw, sh);
@@ -9988,6 +10039,19 @@ impl PalisadesApp {
                         )
                     })
                     .collect();
+                for c in &self.config.settings.ambient_custom_scenes {
+                    let id = format!("custom:{}", c.id);
+                    let label = if c.name.trim().is_empty() {
+                        crate::window::ambient::scene_label(&c.base).to_string()
+                    } else {
+                        c.name.trim().to_string()
+                    };
+                    items.push(menu::Entry::check(
+                        &format!("amb:{}", id),
+                        &label,
+                        self.config.settings.ambient_scene == id,
+                    ));
+                }
                 items.push(menu::Entry::sep());
                 let toggle_label = if self.config.settings.ambient_scene_enabled {
                     "Disable Ambient Scene"
@@ -11041,11 +11105,39 @@ mod tests {
                     &media,
                     None,
                     Some(&cmd),
+                    1.0,
                     true,
                 );
             });
             assert!(!out.shapes.is_empty(), "scene {} sans formes", scene);
         }
+        // Scene personnalisee (base + surcharges de couleurs) et opacite de fondu.
+        let mut custom = crate::core::config::CustomAmbientScene::from_settings(
+            &app.config.settings,
+            "t1",
+            "Test",
+        );
+        custom.base = "rain2".into();
+        custom.tint_color = "#FF00AA".into();
+        app.config.settings.ambient_custom_scenes.push(custom);
+        let eff = crate::window::ambient::apply_scene_ref(&app.config.settings, "custom:t1");
+        assert_eq!(eff.ambient_scene, "rain2");
+        assert_eq!(eff.ambient_tint_color, "#FF00AA");
+        let media = app.media.clone();
+        let cmd = app.media_cmd.clone();
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| {
+            crate::window::ambient::draw_ambient(
+                ui,
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
+                &eff,
+                &media,
+                None,
+                Some(&cmd),
+                0.5,
+                false,
+            );
+        });
+        assert!(!out.shapes.is_empty(), "scene custom sans formes");
         // Barre Now Playing stylee.
         let out = test_frame(&ctx, (760.0, 52.0), |ui| app.draw_nowplaying_bar(ui));
         assert!(!out.shapes.is_empty());

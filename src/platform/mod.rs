@@ -8,6 +8,7 @@ pub mod desktop;
 pub mod shellmenu;
 pub mod dialogs;
 pub mod hotkeys;
+pub mod input;
 pub mod notify;
 pub mod instance;
 pub mod screenshot;

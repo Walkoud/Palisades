@@ -1713,12 +1713,67 @@ fn plugin_defs() -> [PluginDef; 9] {
     ]
 }
 
-const MACRO_ACTIONS: [(&str, &str); 5] = [
+struct AmbientSceneParams<'a> {
+    backdrop_color: &'a mut String,
+    backdrop_opacity: &'a mut f32,
+    intensity: &'a mut f32,
+    speed: &'a mut f32,
+    wind: &'a mut f32,
+    tint_color: &'a mut String,
+    secondary_color: &'a mut String,
+    show_clouds: &'a mut bool,
+    show_stars: &'a mut bool,
+    transparent_bg: &'a mut bool,
+    aurora_ribbons: &'a mut f32,
+    vignette: &'a mut f32,
+    fx_x: &'a mut f32,
+    fx_y: &'a mut f32,
+    fx_w: &'a mut f32,
+    fx_h: &'a mut f32,
+}
+
+/// Reglages communs d'une scene (globaux ou scene custom).
+fn ambient_scene_options_ui(ui: &mut Ui, p: AmbientSceneParams<'_>) -> bool {
+    let mut changed = false;
+    let lbl = crate::i18n::tr("Backdrop color");
+    changed |= hex_field(ui, &lbl, p.backdrop_color);
+    changed |= arctic_slider(ui, p.backdrop_opacity, 0.0, 100.0, "Backdrop opacity");
+    changed |= arctic_slider(ui, p.intensity, 0.0, 100.0, "Intensity");
+    changed |= arctic_slider(ui, p.speed, 10.0, 300.0, "Speed");
+    changed |= arctic_slider(ui, p.wind, -100.0, 100.0, "Wind");
+    let lbl = crate::i18n::tr("Tint color");
+    changed |= hex_field(ui, &lbl, p.tint_color);
+    let lbl = crate::i18n::tr("Secondary color");
+    changed |= hex_field(ui, &lbl, p.secondary_color);
+    changed |= arctic_switch(ui, p.show_clouds, "Show clouds");
+    changed |= arctic_switch(ui, p.show_stars, "Show stars");
+    changed |= arctic_switch(
+        ui,
+        p.transparent_bg,
+        "Transparent background (keep wallpaper)",
+    );
+    changed |= arctic_slider(ui, p.aurora_ribbons, 1.0, 5.0, "Aurora ribbons");
+    changed |= arctic_slider(ui, p.vignette, 0.0, 100.0, "Vignette");
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(crate::i18n::tr("Effect area (% of screen)"))
+            .size(11.0)
+            .color(MUTED),
+    );
+    changed |= arctic_slider(ui, p.fx_x, 0.0, 90.0, "Effect X (%)");
+    changed |= arctic_slider(ui, p.fx_y, 0.0, 90.0, "Effect Y (%)");
+    changed |= arctic_slider(ui, p.fx_w, 5.0, 100.0, "Effect width (%)");
+    changed |= arctic_slider(ui, p.fx_h, 5.0, 100.0, "Effect height (%)");
+    changed
+}
+
+const MACRO_ACTIONS: [(&str, &str); 6] = [
         ("app", "Application"),
         ("shortcut", "Shortcut / File"),
         ("folder", "Folder"),
         ("url", "URL"),
         ("command", "Command"),
+        ("text", "Text to paste"),
     ];
 
     fn macro_action_label(key: &str) -> &'static str {
@@ -1735,6 +1790,7 @@ const MACRO_ACTIONS: [(&str, &str); 5] = [
             "folder" => "C:\\path\\folder",
             "url" => "https://example.com",
             "command" => "echo hello",
+            "text" => "Text to paste",
             _ => "C:\\path\\app.exe",
         }
     }
@@ -5460,14 +5516,32 @@ impl PalisadesApp {
                     );
                     ui.horizontal_wrapped(|ui| {
                         ui.label(crate::i18n::tr("Scene"));
-                        let cur_label = crate::window::ambient::scene_label(&s.ambient_scene);
+                        let scene_choices: Vec<(String, String)> =
+                            crate::window::ambient::SCENES
+                                .iter()
+                                .map(|(k, l)| (k.to_string(), crate::i18n::tr(l).to_string()))
+                                .chain(s.ambient_custom_scenes.iter().map(|c| {
+                                    let name = if c.name.trim().is_empty() {
+                                        crate::window::ambient::scene_label(&c.base).to_string()
+                                    } else {
+                                        c.name.trim().to_string()
+                                    };
+                                    (format!("custom:{}", c.id), name)
+                                }))
+                                .collect();
+                        let cur_label =
+                            crate::window::ambient::scene_ref_label(s, &s.ambient_scene);
                         egui::ComboBox::from_id_salt("ambient_scene_combo")
                             .width(190.0)
                             .selected_text(cur_label)
                             .show_ui(ui, |ui| {
-                                for (key, label) in crate::window::ambient::SCENES {
+                                for (key, label) in &scene_choices {
                                     if ui
-                                        .selectable_value(&mut s.ambient_scene, key.to_string(), label)
+                                        .selectable_value(
+                                            &mut s.ambient_scene,
+                                            key.clone(),
+                                            label.as_str(),
+                                        )
                                         .changed()
                                     {
                                         changed = true;
@@ -5584,63 +5658,330 @@ impl PalisadesApp {
                         }
                     }
                     ui.add_space(6.0);
-                    let lbl = crate::i18n::tr("Backdrop color");
-                    changed |= hex_field(ui, &lbl, &mut s.ambient_backdrop_color);
-                    changed |= arctic_slider(ui, &mut s.ambient_backdrop_opacity, 0.0, 100.0, "Backdrop opacity");
-                    changed |= arctic_slider(ui, &mut s.ambient_intensity, 0.0, 100.0, "Intensity");
-                    changed |= arctic_slider(ui, &mut s.ambient_speed, 10.0, 300.0, "Speed");
-                    changed |= arctic_slider(ui, &mut s.ambient_wind, -100.0, 100.0, "Wind");
-                    let lbl = crate::i18n::tr("Tint color");
-                    changed |= hex_field(ui, &lbl, &mut s.ambient_tint_color);
-                    let lbl = crate::i18n::tr("Secondary color");
-                    changed |= hex_field(ui, &lbl, &mut s.ambient_secondary_color);
-                    changed |= arctic_switch(ui, &mut s.ambient_show_clouds, "Show clouds");
-                    changed |= arctic_switch(ui, &mut s.ambient_show_stars, "Show stars");
-                    changed |= arctic_switch(
+                    changed |= arctic_slider(
                         ui,
-                        &mut s.ambient_transparent_bg,
-                        "Transparent background (keep wallpaper)",
+                        &mut s.ambient_fps,
+                        10.0,
+                        240.0,
+                        "Animation FPS (max 240)",
                     );
-                    changed |= arctic_slider(ui, &mut s.ambient_aurora_ribbons, 1.0, 5.0, "Aurora ribbons");
-                    changed |= arctic_slider(ui, &mut s.ambient_fps, 10.0, 240.0, "Animation FPS (max 240)");
-                    changed |= arctic_slider(ui, &mut s.ambient_vignette, 0.0, 100.0, "Vignette");
+                    let selected_ref = s.ambient_scene.clone();
+                    if let Some(idx) =
+                        crate::window::ambient::custom_scene_index(s, &selected_ref)
+                    {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr("Custom scene settings"))
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                        let c = &mut s.ambient_custom_scenes[idx];
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(crate::i18n::tr("Scene name"));
+                            changed |= arctic_text_edit(ui, &mut c.name, 180.0, "Custom scene");
+                            ui.label(crate::i18n::tr("Base scene"));
+                            let base_cur = crate::window::ambient::scene_label(&c.base);
+                            egui::ComboBox::from_id_salt("ambient_custom_base_combo")
+                                .width(150.0)
+                                .selected_text(base_cur)
+                                .show_ui(ui, |ui| {
+                                    for (k, l) in crate::window::ambient::SCENES {
+                                        if ui
+                                            .selectable_value(
+                                                &mut c.base,
+                                                k.to_string(),
+                                                crate::i18n::tr(l),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
+                        changed |= ambient_scene_options_ui(
+                            ui,
+                            AmbientSceneParams {
+                                backdrop_color: &mut c.backdrop_color,
+                                backdrop_opacity: &mut c.backdrop_opacity,
+                                intensity: &mut c.intensity,
+                                speed: &mut c.speed,
+                                wind: &mut c.wind,
+                                tint_color: &mut c.tint_color,
+                                secondary_color: &mut c.secondary_color,
+                                show_clouds: &mut c.show_clouds,
+                                show_stars: &mut c.show_stars,
+                                transparent_bg: &mut c.transparent_bg,
+                                aurora_ribbons: &mut c.aurora_ribbons,
+                                vignette: &mut c.vignette,
+                                fx_x: &mut c.fx_x,
+                                fx_y: &mut c.fx_y,
+                                fx_w: &mut c.fx_w,
+                                fx_h: &mut c.fx_h,
+                            },
+                        );
+                    } else {
+                        changed |= ambient_scene_options_ui(
+                            ui,
+                            AmbientSceneParams {
+                                backdrop_color: &mut s.ambient_backdrop_color,
+                                backdrop_opacity: &mut s.ambient_backdrop_opacity,
+                                intensity: &mut s.ambient_intensity,
+                                speed: &mut s.ambient_speed,
+                                wind: &mut s.ambient_wind,
+                                tint_color: &mut s.ambient_tint_color,
+                                secondary_color: &mut s.ambient_secondary_color,
+                                show_clouds: &mut s.ambient_show_clouds,
+                                show_stars: &mut s.ambient_show_stars,
+                                transparent_bg: &mut s.ambient_transparent_bg,
+                                aurora_ribbons: &mut s.ambient_aurora_ribbons,
+                                vignette: &mut s.ambient_vignette,
+                                fx_x: &mut s.ambient_fx_x,
+                                fx_y: &mut s.ambient_fx_y,
+                                fx_w: &mut s.ambient_fx_w,
+                                fx_h: &mut s.ambient_fx_h,
+                            },
+                        );
+                    }
                     ui.add_space(6.0);
                     changed |= arctic_switch(
                         ui,
                         &mut s.ambient_schedule_enabled,
-                        "Time schedule (show only between these hours)",
+                        "Time schedule (switch scenes at set times)",
                     );
+                    changed |= arctic_slider(
+                        ui,
+                        &mut s.ambient_fade_seconds,
+                        0.0,
+                        10.0,
+                        "Fade between scenes (seconds)",
+                    );
+                    let sched_choices: Vec<(String, String)> = std::iter::once((
+                        crate::window::ambient::SCENE_NONE.to_string(),
+                        crate::i18n::tr("None").to_string(),
+                    ))
+                    .chain(
+                        crate::window::ambient::SCENES
+                            .iter()
+                            .map(|(k, l)| (k.to_string(), crate::i18n::tr(l).to_string())),
+                    )
+                    .chain(s.ambient_custom_scenes.iter().map(|c| {
+                        let name = if c.name.trim().is_empty() {
+                            crate::window::ambient::scene_label(&c.base).to_string()
+                        } else {
+                            c.name.trim().to_string()
+                        };
+                        (format!("custom:{}", c.id), name)
+                    }))
+                    .collect();
                     if s.ambient_schedule_enabled {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(crate::i18n::tr("From (HH:MM)"));
-                            changed |= arctic_text_edit(ui, &mut s.ambient_schedule_start, 76.0, "20:00");
-                            ui.label(crate::i18n::tr("To (HH:MM)"));
-                            changed |= arctic_text_edit(ui, &mut s.ambient_schedule_end, 76.0, "07:00");
-                        });
-                        let start_ok = crate::window::ambient::parse_hhmm(&s.ambient_schedule_start).is_some();
-                        let end_ok = crate::window::ambient::parse_hhmm(&s.ambient_schedule_end).is_some();
-                        if !start_ok || !end_ok {
-                            ui.label(
-                                egui::RichText::new(crate::i18n::tr("Use HH:MM (for example 20:00 and 07:00)."))
-                                    .size(10.5)
-                                    .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
-                            );
+                        let mut remove_slot: Option<usize> = None;
+                        for i in 0..s.ambient_schedule.len() {
+                            let time_bad = crate::window::ambient::parse_hhmm(
+                                &s.ambient_schedule[i].time,
+                            )
+                            .is_none();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(crate::i18n::tr("At"));
+                                changed |= arctic_text_edit(
+                                    ui,
+                                    &mut s.ambient_schedule[i].time,
+                                    70.0,
+                                    "20:00",
+                                );
+                                ui.label("->");
+                                let cur = s.ambient_schedule[i].scene.clone();
+                                let cur_label = sched_choices
+                                    .iter()
+                                    .find(|(k, _)| *k == cur)
+                                    .map(|(_, l)| l.clone())
+                                    .unwrap_or(cur);
+                                egui::ComboBox::from_id_salt(("amb_sched_scene", i))
+                                    .width(170.0)
+                                    .selected_text(cur_label)
+                                    .show_ui(ui, |ui| {
+                                        for (k, l) in &sched_choices {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut s.ambient_schedule[i].scene,
+                                                    k.clone(),
+                                                    l.as_str(),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                if ui.button(crate::i18n::tr("Remove")).clicked() {
+                                    remove_slot = Some(i);
+                                }
+                                if time_bad {
+                                    ui.label(
+                                        egui::RichText::new(crate::i18n::tr("Use HH:MM"))
+                                            .size(10.0)
+                                            .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
+                                    );
+                                }
+                            });
+                        }
+                        if let Some(i) = remove_slot {
+                            s.ambient_schedule.remove(i);
+                            changed = true;
+                        }
+                        if ui.button(crate::i18n::tr("Add time slot")).clicked() {
+                            let next_time = s
+                                .ambient_schedule
+                                .iter()
+                                .rev()
+                                .find_map(|e| crate::window::ambient::parse_hhmm(&e.time))
+                                .map(|(h, m)| format!("{:02}:{:02}", (h + 1) % 24, m))
+                                .unwrap_or_else(|| "20:00".to_string());
+                            s.ambient_schedule
+                                .push(crate::core::config::AmbientScheduleEntry {
+                                    time: next_time,
+                                    scene: crate::window::ambient::SCENE_NONE.to_string(),
+                                });
+                            changed = true;
                         }
                         ui.label(
                             egui::RichText::new(crate::i18n::tr(
-                                "Overnight ranges are supported (start after end, e.g. 20:00 to 07:00). Outside the range the scene is hidden.",
+                                "At each time the chosen scene replaces the previous one. The last slot before the current time applies (including overnight); None hides the scene.",
                             ))
                             .size(10.5)
                             .color(SMALL),
                         );
+                        let resolved = crate::window::ambient::resolve_active_scene(s);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                crate::i18n::tr("Active now"),
+                                crate::window::ambient::scene_ref_label(s, &resolved)
+                            ))
+                            .size(11.0)
+                            .color(ACCENT),
+                        );
                     }
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(crate::i18n::tr("Effect area (% of screen)")).size(11.0).color(MUTED));
-                    changed |= arctic_slider(ui, &mut s.ambient_fx_x, 0.0, 90.0, "Effect X (%)");
-                    changed |= arctic_slider(ui, &mut s.ambient_fx_y, 0.0, 90.0, "Effect Y (%)");
-                    changed |= arctic_slider(ui, &mut s.ambient_fx_w, 5.0, 100.0, "Effect width (%)");
-                    changed |= arctic_slider(ui, &mut s.ambient_fx_h, 5.0, 100.0, "Effect height (%)");
                 });
+                let mut create_custom = false;
+                let mut custom_op: Option<(u8, usize)> = None;
+                arctic_card_if(ui, "Custom Scenes", |ui| {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr(
+                            "Create your own scene variants (same base with your colors and settings). Use them here or in the time schedule.",
+                        ))
+                        .size(11.0)
+                        .color(SMALL),
+                    );
+                    if ui.button(crate::i18n::tr("Create from current scene")).clicked() {
+                        create_custom = true;
+                    }
+                    ui.add_space(4.0);
+                    if s.ambient_custom_scenes.is_empty() {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr(
+                                "No custom scenes yet. Create one, then tweak its colors and settings.",
+                            ))
+                            .size(11.0)
+                            .color(SMALL),
+                        );
+                    }
+                    for (i, c) in s.ambient_custom_scenes.iter().enumerate() {
+                        let cid = format!("custom:{}", c.id);
+                        let active = s.ambient_scene == cid;
+                        ui.horizontal_wrapped(|ui| {
+                            let name = if c.name.trim().is_empty() {
+                                crate::window::ambient::scene_label(&c.base).to_string()
+                            } else {
+                                c.name.trim().to_string()
+                            };
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} ({})",
+                                    name,
+                                    crate::i18n::tr(crate::window::ambient::scene_label(&c.base))
+                                ))
+                                .color(if active { ACCENT } else { GUI_TEXT }),
+                            );
+                            if active {
+                                ui.label(
+                                    egui::RichText::new(crate::i18n::tr("Active"))
+                                        .size(10.0)
+                                        .color(ACCENT),
+                                );
+                            }
+                            if ui.button(crate::i18n::tr("Use")).clicked() {
+                                custom_op = Some((0, i));
+                            }
+                            if ui.button(crate::i18n::tr("Duplicate")).clicked() {
+                                custom_op = Some((1, i));
+                            }
+                            if ui.button(crate::i18n::tr("Delete")).clicked() {
+                                custom_op = Some((2, i));
+                            }
+                        });
+                    }
+                });
+                if create_custom {
+                    let cur_ref = s.ambient_scene.clone();
+                    let id = s.next_custom_scene_id();
+                    let num = id
+                        .rsplit('-')
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .unwrap_or((s.ambient_custom_scenes.len() + 1) as u32);
+                    let name = format!("{} {}", crate::i18n::tr("Custom scene"), num);
+                    let src_custom = crate::window::ambient::custom_scene(s, &cur_ref).cloned();
+                    let mut ns = match src_custom {
+                        Some(c) => {
+                            let mut n = c;
+                            n.id = id.clone();
+                            n.name = name;
+                            n
+                        }
+                        None => crate::core::config::CustomAmbientScene::from_settings(
+                            s,
+                            id.clone(),
+                            name,
+                        ),
+                    };
+                    ns.id = id.clone();
+                    s.ambient_custom_scenes.push(ns);
+                    s.ambient_scene = format!("custom:{}", id);
+                    changed = true;
+                }
+                if let Some((op, i)) = custom_op {
+                    if i < s.ambient_custom_scenes.len() {
+                        match op {
+                            0 => {
+                                let id = s.ambient_custom_scenes[i].id.clone();
+                                s.ambient_scene = format!("custom:{}", id);
+                                changed = true;
+                            }
+                            1 => {
+                                let mut n = s.ambient_custom_scenes[i].clone();
+                                let id = s.next_custom_scene_id();
+                                n.id = id;
+                                n.name = format!("{} copy", n.name.trim());
+                                s.ambient_custom_scenes.push(n);
+                                changed = true;
+                            }
+                            _ => {
+                                let removed = s.ambient_custom_scenes.remove(i);
+                                let rem_ref = format!("custom:{}", removed.id);
+                                if s.ambient_scene == rem_ref {
+                                    s.ambient_scene = "aurora".to_string();
+                                }
+                                for e in &mut s.ambient_schedule {
+                                    if e.scene == rem_ref {
+                                        e.scene = crate::window::ambient::SCENE_NONE.to_string();
+                                    }
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                }
                 arctic_card_if(ui, "Ambient Media", |ui| {
                     changed |= arctic_switch(ui, &mut s.ambient_media_enabled, "Show now playing");
                     changed |= arctic_switch(ui, &mut s.ambient_media_controls, "Show playback controls");
@@ -5960,21 +6301,35 @@ impl PalisadesApp {
                                             });
                                     }
                                 });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(crate::i18n::tr("Target"));
-                                    changed |= arctic_text_edit(
-                                        ui,
-                                        &mut m.target,
-                                        300.0,
-                                        macro_target_hint(&m.action),
-                                    );
-                                    if matches!(m.action.as_str(), "app" | "shortcut" | "folder")
-                                        && ui.button(crate::i18n::tr("Browse...")).clicked()
-                                    {
-                                        browse_clicked = true;
-                                    }
-                                });
-                                if m.action != "url" && m.action != "folder" {
+                                if m.action == "text" {
+                                    ui.label(crate::i18n::tr("Text to paste"));
+                                    changed |= ui
+                                        .add(
+                                            egui::TextEdit::multiline(&mut m.target)
+                                                .desired_rows(3)
+                                                .desired_width(380.0)
+                                                .hint_text(crate::i18n::tr(
+                                                    "Text typed into the active window",
+                                                )),
+                                        )
+                                        .changed();
+                                } else {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(crate::i18n::tr("Target"));
+                                        changed |= arctic_text_edit(
+                                            ui,
+                                            &mut m.target,
+                                            300.0,
+                                            macro_target_hint(&m.action),
+                                        );
+                                        if matches!(m.action.as_str(), "app" | "shortcut" | "folder")
+                                            && ui.button(crate::i18n::tr("Browse...")).clicked()
+                                        {
+                                            browse_clicked = true;
+                                        }
+                                    });
+                                }
+                                if m.action != "url" && m.action != "folder" && m.action != "text" {
                                     changed |= ui
                                         .checkbox(&mut m.run_as_admin, crate::i18n::tr("Run as administrator"))
                                         .changed();

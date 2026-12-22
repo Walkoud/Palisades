@@ -99,6 +99,130 @@ impl Default for AmbientText {
     }
 }
 
+/// Scene ambiante personnalisee : base sur une scene existante avec ses
+/// propres couleurs et reglages, pour avoir par ex. deux fois la meme scene
+/// avec des couleurs differentes.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CustomAmbientScene {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Cle de scene de base (`rain`, `aurora`, `thunderstorm2`...).
+    #[serde(default = "d_amb_scene")]
+    pub base: String,
+    #[serde(default = "d_amb_bg")]
+    pub backdrop_color: String,
+    #[serde(default = "d_amb_opacity")]
+    pub backdrop_opacity: f32,
+    #[serde(default = "d_amb_intensity")]
+    pub intensity: f32,
+    #[serde(default = "d_amb_speed")]
+    pub speed: f32,
+    #[serde(default)]
+    pub wind: f32,
+    #[serde(default = "d_amb_tint")]
+    pub tint_color: String,
+    #[serde(default = "d_amb_secondary")]
+    pub secondary_color: String,
+    #[serde(default = "dtrue2")]
+    pub show_clouds: bool,
+    #[serde(default = "dtrue2")]
+    pub show_stars: bool,
+    #[serde(default)]
+    pub transparent_bg: bool,
+    #[serde(default = "d_amb_ribbons")]
+    pub aurora_ribbons: f32,
+    #[serde(default = "d_amb_vignette")]
+    pub vignette: f32,
+    #[serde(default)]
+    pub fx_x: f32,
+    #[serde(default)]
+    pub fx_y: f32,
+    #[serde(default = "d_amb_fx_w")]
+    pub fx_w: f32,
+    #[serde(default = "d_amb_fx_h")]
+    pub fx_h: f32,
+}
+
+impl Default for CustomAmbientScene {
+    fn default() -> Self {
+        CustomAmbientScene {
+            id: String::new(),
+            name: "Custom".to_string(),
+            base: d_amb_scene(),
+            backdrop_color: d_amb_bg(),
+            backdrop_opacity: d_amb_opacity(),
+            intensity: d_amb_intensity(),
+            speed: d_amb_speed(),
+            wind: 0.0,
+            tint_color: d_amb_tint(),
+            secondary_color: d_amb_secondary(),
+            show_clouds: true,
+            show_stars: true,
+            transparent_bg: false,
+            aurora_ribbons: d_amb_ribbons(),
+            vignette: d_amb_vignette(),
+            fx_x: 0.0,
+            fx_y: 0.0,
+            fx_w: d_amb_fx_w(),
+            fx_h: d_amb_fx_h(),
+        }
+    }
+}
+
+impl CustomAmbientScene {
+    /// Capture les reglages globaux actuels dans une nouvelle scene custom.
+    pub fn from_settings(s: &Settings, id: impl Into<String>, name: impl Into<String>) -> Self {
+        CustomAmbientScene {
+            id: id.into(),
+            name: name.into(),
+            base: crate::window::ambient::scene_key(&s.ambient_scene).to_string(),
+            backdrop_color: s.ambient_backdrop_color.clone(),
+            backdrop_opacity: s.ambient_backdrop_opacity,
+            intensity: s.ambient_intensity,
+            speed: s.ambient_speed,
+            wind: s.ambient_wind,
+            tint_color: s.ambient_tint_color.clone(),
+            secondary_color: s.ambient_secondary_color.clone(),
+            show_clouds: s.ambient_show_clouds,
+            show_stars: s.ambient_show_stars,
+            transparent_bg: s.ambient_transparent_bg,
+            aurora_ribbons: s.ambient_aurora_ribbons,
+            vignette: s.ambient_vignette,
+            fx_x: s.ambient_fx_x,
+            fx_y: s.ambient_fx_y,
+            fx_w: s.ambient_fx_w,
+            fx_h: s.ambient_fx_h,
+        }
+    }
+}
+
+/// Entree de la planification Ambient : a `time` (HH:MM), afficher la scene
+/// `scene` (`none` pour masquer, `custom:<id>` pour une scene custom).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AmbientScheduleEntry {
+    #[serde(default = "d_amb_sched_start")]
+    pub time: String,
+    #[serde(default = "d_sched_scene")]
+    pub scene: String,
+}
+
+fn d_sched_scene() -> String {
+    "none".to_string()
+}
+
+impl Default for AmbientScheduleEntry {
+    fn default() -> Self {
+        AmbientScheduleEntry {
+            time: d_amb_sched_start(),
+            scene: d_sched_scene(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -344,13 +468,24 @@ pub struct Settings {
     pub ambient_media_seek: bool,
     #[serde(default = "d_amb_texts")]
     pub ambient_texts: Vec<AmbientText>,
-    // ---- Planification de la scene Ambient (plage horaire locale) ----
+    // ---- Planification de la scene Ambient ----
+    /// Active le planning horaire par creneaux (liste ci-dessous).
     #[serde(default)]
     pub ambient_schedule_enabled: bool,
+    /// Ancien format 0.3.20 (plage debut/fin), migre vers `ambient_schedule`.
     #[serde(default = "d_amb_sched_start")]
     pub ambient_schedule_start: String,
     #[serde(default = "d_amb_sched_end")]
     pub ambient_schedule_end: String,
+    /// Creneaux horaires : a chaque heure, la scene a afficher (ou `none`).
+    #[serde(default)]
+    pub ambient_schedule: Vec<AmbientScheduleEntry>,
+    /// Duree du fondu entre deux scenes (ou vers/depuis None), en secondes.
+    #[serde(default = "d_amb_fade")]
+    pub ambient_fade_seconds: f32,
+    /// Scenes ambiantes personnalisees (base + reglages propres).
+    #[serde(default)]
+    pub ambient_custom_scenes: Vec<CustomAmbientScene>,
     // ---- Bureau : masquer conteneurs/raccourcis + bouton de bascule ----
     #[serde(default)]
     pub desktop_overlay_hidden: bool,
@@ -368,6 +503,40 @@ fn d_amb_sched_start() -> String {
 }
 fn d_amb_sched_end() -> String {
     "07:00".to_string()
+}
+fn d_amb_fade() -> f32 {
+    1.5
+}
+
+impl Settings {
+    /// Convertit l'ancien format debut/fin (0.3.20) en creneaux horaires.
+    pub fn migrate_ambient_schedule(&mut self) {
+        if self.ambient_schedule.is_empty()
+            && self.ambient_schedule_enabled
+            && crate::window::ambient::parse_hhmm(&self.ambient_schedule_start).is_some()
+            && crate::window::ambient::parse_hhmm(&self.ambient_schedule_end).is_some()
+        {
+            self.ambient_schedule.push(AmbientScheduleEntry {
+                time: self.ambient_schedule_start.clone(),
+                scene: self.ambient_scene.clone(),
+            });
+            self.ambient_schedule.push(AmbientScheduleEntry {
+                time: self.ambient_schedule_end.clone(),
+                scene: "none".to_string(),
+            });
+        }
+    }
+    /// Prochain identifiant libre de scene custom (`custom-1`, `custom-2`...).
+    pub fn next_custom_scene_id(&self) -> String {
+        let mut n = self.ambient_custom_scenes.len() + 1;
+        loop {
+            let id = format!("custom-{}", n);
+            if !self.ambient_custom_scenes.iter().any(|c| c.id == id) {
+                return id;
+            }
+            n += 1;
+        }
+    }
 }
 fn d_desk_toggle_button() -> String {
     "Left".to_string()
@@ -610,6 +779,9 @@ impl Default for Settings {
             ambient_schedule_enabled: false,
             ambient_schedule_start: d_amb_sched_start(),
             ambient_schedule_end: d_amb_sched_end(),
+            ambient_schedule: Vec::new(),
+            ambient_fade_seconds: d_amb_fade(),
+            ambient_custom_scenes: Vec::new(),
             desktop_overlay_hidden: false,
             desktop_toggle_button: d_desk_toggle_button(),
             macro_notifications: true,
@@ -855,7 +1027,9 @@ impl AppConfig {
 
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&text).map_err(|e| e.to_string())
+        let mut cfg: Self = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        cfg.settings.migrate_ambient_schedule();
+        Ok(cfg)
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
