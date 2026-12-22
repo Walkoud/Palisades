@@ -1231,8 +1231,8 @@ impl PalisadesApp {
     }
     fn container_at_drop_pos_for_desktop(&self, pos: Pos2, sw: f32, sh: f32) -> Option<usize> {
         let wb = overlay_work_bottom(sh);
-        for (i, c) in self.config.containers.iter().enumerate() {
-            if !c.is_visible || c.is_curtain_mode {
+        for (i, c) in self.config.containers.iter().enumerate().rev() {
+            if !c.is_visible {
                 continue;
             }
             let r = if c.is_android_folder {
@@ -1241,10 +1241,9 @@ impl PalisadesApp {
                     Vec2::new(c.width.max(48.0), c.height.max(48.0)),
                 )
             } else {
-                let open = self.open_curtains.contains(&c.id);
+                let open = self.open_curtains.contains(&c.id) || c.is_curtain_pinned;
                 let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
-                let full_h = if c.is_expanded { c.height } else { rh };
-                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, full_h.max(rh)))
+                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh))
             };
             if r.contains(pos) {
                 return Some(i);
@@ -1836,9 +1835,9 @@ impl PalisadesApp {
                         .get(drag.source)
                         .and_then(|c| c.shortcuts.get(drag.indices[0]))
                         .map(|it| it.display_name())
-                        .unwrap_or_else(|| "1 item".to_string())
+                        .unwrap_or_else(|| crate::i18n::tr("1 item"))
                 } else {
-                    format!("{} items", n)
+                    crate::i18n::tr_fmt("{} items", &[n.to_string()])
                 };
                 let galley = p.layout_no_wrap(label, FontId::proportional(12.0), Color32::WHITE);
                 let size = Vec2::new(galley.size().x + 18.0, galley.size().y + 10.0);
@@ -2192,7 +2191,7 @@ impl PalisadesApp {
                                 .desired_width((text_rect.width() - 4.0).max(20.0))
                                 .font(FontId::proportional(13.0))
                                 .text_color(Color32::WHITE)
-                                .hint_text(egui::RichText::new("Search...").color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
+                                .hint_text(egui::RichText::new(crate::i18n::tr("Search...")).color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
                             let mut r = ui.put(text_rect, te);
                             if just_opened {
                                 r.request_focus();
@@ -2801,6 +2800,7 @@ impl PalisadesApp {
     /// Construit l'état de l'app. Avec `runtime = false` (tests headless), aucun
     /// thread worker ni icône de tray n'est créé ; rien ne touche au bureau.
     fn build(mut config: AppConfig, path: PathBuf, runtime: bool) -> Self {
+        crate::i18n::set_language(&config.settings.language);
         let (shell_menu_tx, shell_menu_rx) = channel::<shellmenu::ShellMenuOutcome>();
         let (autosort_tx, autosort_rx) = channel::<String>();
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
@@ -4984,7 +4984,7 @@ impl PalisadesApp {
         let (y, mo, d, h, mi, s, _) = clock::now_parts();
         let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
         let _ = s;
-        let default_name = format!("Snapshot {}", self.config.snapshots.len() + 1);
+        let default_name = crate::i18n::tr_fmt("Snapshot {}", &[(self.config.snapshots.len() + 1).to_string()]);
         let (scr_w, scr_h) = dwm::screen_size();
         let ppp = self.ui_ppp.max(0.01);
         let id = crate::core::container::new_id();
@@ -5463,16 +5463,29 @@ impl PalisadesApp {
             return;
         }
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let target_idx = (0..self.config.containers.len()).find(|&i| {
-            let c = &self.config.containers[i];
-            match pointer {
-                Some(p) => {
-                    let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
-                    p.x >= c.x && p.x <= c.x + c.width && p.y >= c.y && p.y <= c.y + ch
+        let scr = ctx.content_rect();
+        let (sw, sh) = (scr.width(), scr.height());
+        let wb = overlay_work_bottom(sh);
+        let target_idx = if let Some(p) = pointer {
+            (0..self.config.containers.len()).rev().find(|&i| {
+                let c = &self.config.containers[i];
+                if !c.is_visible {
+                    return false;
                 }
-                None => true,
-            }
-        });
+                if c.is_android_folder {
+                    let r = Rect::from_min_size(
+                        Pos2::new(c.x, c.y),
+                        Vec2::new(c.width.max(48.0), c.height.max(48.0)),
+                    );
+                    return r.contains(p);
+                }
+                let open = self.open_curtains.contains(&c.id) || c.is_curtain_pinned;
+                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
+                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh)).contains(p)
+            })
+        } else {
+            (0..self.config.containers.len()).next()
+        };
         let idx = match target_idx.or(Some(0)) {
             Some(i) if i < self.config.containers.len() => i,
             _ => {
@@ -5563,7 +5576,7 @@ impl PalisadesApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (del, f2, enter, alt, ctrl, z, c, x, v) = ctx.input(|i| {
+        let (del, f2, enter, alt, ctrl, z, kc, kx, kv, ev_copy, ev_cut, ev_paste) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::Delete),
                 i.key_pressed(egui::Key::F2),
@@ -5574,8 +5587,16 @@ impl PalisadesApp {
                 i.key_pressed(egui::Key::C),
                 i.key_pressed(egui::Key::X),
                 i.key_pressed(egui::Key::V),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
             )
         });
+        // Le pont presse-papiers transforme Ctrl+C/X/V en événements egui
+        // Copy/Cut/Paste (pour les champs texte) : l'overlay doit accepter les deux.
+        let c = (ctrl && kc) || ev_copy;
+        let x = (ctrl && kx) || ev_cut;
+        let v = (ctrl && kv) || ev_paste;
         let desktop_single: Option<String> = if self.desktop_selected.len() == 1 {
             self.desktop_selected.iter().next().cloned()
         } else {
@@ -5642,10 +5663,75 @@ impl PalisadesApp {
                 }
             }
         }
-        if ctrl && (c || x) {
-            if let Some((ci, ii)) = self.selected_item {
+        if c || x {
+            if !self.container_selected.is_empty() {
+                let mut copied: Vec<Item> = Vec::new();
+                let mut cis: Vec<usize> = self.container_selected.keys().cloned().collect();
+                cis.sort_unstable();
+                for ci in cis {
+                    if let Some(c) = self.config.containers.get(ci) {
+                        let mut idxs: Vec<usize> = self
+                            .container_selected
+                            .get(&ci)
+                            .map(|s| s.iter().cloned().collect())
+                            .unwrap_or_default();
+                        idxs.sort_unstable();
+                        for ii in idxs {
+                            if let Some(it) = c.shortcuts.get(ii) {
+                                copied.push(it.clone());
+                            }
+                        }
+                    }
+                }
+                if !copied.is_empty() {
+                    let paths: Vec<String> = copied
+                        .iter()
+                        .filter_map(|it| {
+                            let p = if !it.shortcut_path.is_empty() {
+                                it.shortcut_path.clone()
+                            } else if !it.target_path.is_empty() {
+                                it.target_path.clone()
+                            } else if it.is_url {
+                                it.url_target.clone()
+                            } else {
+                                it.launch_path()
+                            };
+                            if p.is_empty() || is_recycle_bin_path(&p) {
+                                None
+                            } else {
+                                Some(p)
+                            }
+                        })
+                        .collect();
+                    if !paths.is_empty() {
+                        let _ = shell::copy_files_to_clipboard(&paths, x);
+                    }
+                    self.clipboard = copied;
+                    if x {
+                        for (&ci, set) in &self.container_selected {
+                            if let Some(c) = self.config.containers.get_mut(ci) {
+                                let mut idxs: Vec<usize> = set.iter().cloned().collect();
+                                idxs.sort_unstable();
+                                for ii in idxs.into_iter().rev() {
+                                    if ii < c.shortcuts.len() {
+                                        c.shortcuts.remove(ii);
+                                    }
+                                }
+                            }
+                        }
+                        self.container_selected.clear();
+                        self.selected_item = None;
+                        self.undo_delete = None;
+                        self.mark_dirty();
+                    }
+                }
+            } else if let Some((ci, ii)) = self.selected_item {
                 if ci < self.config.containers.len() && ii < self.config.containers[ci].shortcuts.len() {
                     let item = self.config.containers[ci].shortcuts[ii].clone();
+                    let p = item.launch_path();
+                    if !p.is_empty() {
+                        let _ = shell::copy_files_to_clipboard(&[p], x);
+                    }
                     self.clipboard = vec![item];
                     if x {
                         let removed = self.config.containers[ci].shortcuts.remove(ii);
@@ -5663,36 +5749,85 @@ impl PalisadesApp {
                     .collect();
                 if !paths.is_empty() {
                     let _ = shell::copy_files_to_clipboard(&paths, x);
+                    self.clipboard.clear();
                 }
             }
         }
-        if ctrl && v {
+        if v {
             if let Some(p) = &desktop_single {
                 if std::path::Path::new(p).is_dir() && shell::clipboard_has_files() {
                     if shell::paste_files_into(p) {
                         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                     }
                 }
-            } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
-                let (cx, cy) = dwm::cursor_pos();
+            } else {
                 let ppp = ctx.pixels_per_point().max(0.01);
+                let (cx, cy) = dwm::cursor_pos();
                 let (px, py) = (cx / ppp, cy / ppp);
-                let _ = (sw, sh);
                 let target = (0..self.config.containers.len()).find(|&i| {
                     let c = &self.config.containers[i];
                     let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
                     c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + ch
-                })
-                .or_else(|| self.selected_item.map(|(ci, _)| ci))
-                .or(Some(0));
+                });
                 if let Some(t) = target {
-                    if t < self.config.containers.len() {
-                        let items = self.clipboard.clone();
-                        self.config.containers[t].shortcuts.extend(items);
-                        self.mark_dirty();
+                    if !self.clipboard.is_empty() {
+                        if t < self.config.containers.len() {
+                            let items = self.clipboard.clone();
+                            self.config.containers[t].shortcuts.extend(items);
+                            self.mark_dirty();
+                        }
+                    } else {
+                        let paths = shell::clipboard_file_paths();
+                        let mut added = 0usize;
+                        for p in paths {
+                            if p.trim().is_empty() || is_recycle_bin_path(&p) {
+                                continue;
+                            }
+                            let item = Self::item_from_path(&p);
+                            if t < self.config.containers.len() {
+                                self.config.containers[t].shortcuts.push(item);
+                                added += 1;
+                            }
+                        }
+                        if added > 0 {
+                            self.mark_dirty();
+                        }
+                    }
+                } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
+                    let fallback = self
+                        .selected_item
+                        .map(|(ci, _)| ci)
+                        .or(Some(0));
+                    if let Some(t) = fallback {
+                        if t < self.config.containers.len() {
+                            let items = self.clipboard.clone();
+                            self.config.containers[t].shortcuts.extend(items);
+                            self.mark_dirty();
+                        }
                     }
                 }
             }
+        }
+    }
+
+    fn item_from_path(path: &str) -> Item {
+        let p = std::path::Path::new(path);
+        let file_name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string());
+        let lower = file_name.to_lowercase();
+        let is_shortcut = lower.ends_with(".lnk") || lower.ends_with(".url");
+        let display = if is_shortcut && file_name.len() > 4 {
+            file_name[..file_name.len() - 4].to_string()
+        } else {
+            file_name
+        };
+        Item {
+            name: display,
+            target_path: path.to_string(),
+            shortcut_path: if is_shortcut { path.to_string() } else { String::new() },
+            ..Default::default()
         }
     }
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -7097,7 +7232,7 @@ impl PalisadesApp {
                                                     .desired_width((text_rect.width() - 4.0).max(20.0))
                                                     .font(FontId::proportional(13.0))
                                                     .text_color(Color32::WHITE)
-                                                    .hint_text(egui::RichText::new("Search...").color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
+                                                    .hint_text(egui::RichText::new(crate::i18n::tr("Search...")).color(Color32::from_rgba_unmultiplied(255, 255, 255, 120)));
                                                 let mut r = ui.put(text_rect, te);
                                                 if just_opened {
                                                     r.request_focus();
@@ -7234,15 +7369,15 @@ impl PalisadesApp {
                             if is_locked_screen {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space((layout_fh * 0.28).max(8.0));
-                                    ui.label(egui::RichText::new("This container is locked").color(labels_c));
+                                    ui.label(egui::RichText::new(crate::i18n::tr("This container is locked")).color(labels_c));
                                     ui.add_space(8.0);
                                     let _ = ui.add(egui::TextEdit::singleline(&mut lock_pw).password(true).desired_width(180.0));
                                     ui.add_space(6.0);
-                                    if ui.add(egui::Button::new(egui::RichText::new("Unlock").color(Color32::WHITE)).fill(Color32::from_rgb(46, 125, 50))).clicked() {
+                                    if ui.add(egui::Button::new(egui::RichText::new(crate::i18n::tr("Unlock")).color(Color32::WHITE)).fill(Color32::from_rgb(46, 125, 50))).clicked() {
                                         unlock_attempt = Some(lock_pw.clone());
                                     }
                                     if self.lock_failed.as_deref() == Some(c.id.as_str()) {
-                                        ui.label(egui::RichText::new("Incorrect password.").color(Color32::from_rgb(248, 113, 113)));
+                                        ui.label(egui::RichText::new(crate::i18n::tr("Incorrect password.")).color(Color32::from_rgb(248, 113, 113)));
                                     }
                                 });
                             } else if content_expanded {
@@ -8899,18 +9034,18 @@ impl PalisadesApp {
         // Confirmation de suppression d'un raccourci venant du menu shell natif.
         if let Some((ci, si, path)) = self.shell_delete_prompt.clone() {
             let mut choice: Option<bool> = None;
-            egui::Window::new("Delete Shortcut")
+            egui::Window::new(crate::i18n::tr("Delete Shortcut"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.label("Delete from container or from desktop?");
+                    ui.label(crate::i18n::tr("Delete from container or from desktop?"));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Yes").clicked() {
+                        if ui.button(crate::i18n::tr("Yes")).clicked() {
                             choice = Some(true);
                         }
-                        if ui.button("No").clicked() {
+                        if ui.button(crate::i18n::tr("No")).clicked() {
                             choice = Some(false);
                         }
                     });
@@ -9008,7 +9143,7 @@ impl PalisadesApp {
             let mut entries: Vec<menu::Entry> = Vec::new();
             if multi {
                 entries.push(
-                    menu::Entry::item("openall", &format!("Open all ({})", targets.len()))
+                    menu::Entry::item("openall", &crate::i18n::tr_fmt("Open all ({})", &[targets.len().to_string()]))
                         .with_icon("open"),
                 );
                 entries.push(
@@ -12204,6 +12339,55 @@ mod tests {
             .data(|d| d.get_temp(Id::new("dash_visible_sections")))
             .unwrap_or_default();
         assert!(visible.iter().any(|s| s == "android folder settings"));
+    }
+
+    #[test]
+    fn clipboard_multi_selection_cut_and_paste_and_curtain_drop_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        let item = |name: &str| Item {
+            name: name.to_string(),
+            target_path: format!("C:\\fake\\{name}.lnk"),
+            shortcut_path: format!("C:\\fake\\{name}.lnk"),
+            ..Default::default()
+        };
+        cfg.containers[0].shortcuts = vec![item("A"), item("B"), item("C")];
+        cfg.containers[0].x = 400.0;
+        cfg.containers[0].y = 80.0;
+        cfg.containers[0].width = 320.0;
+        cfg.containers[0].height = 240.0;
+        let mut curtain = Container::default();
+        curtain.id = "curtain-1".to_string();
+        curtain.name = "Curtain".to_string();
+        curtain.is_curtain_mode = true;
+        curtain.curtain_direction = "LeftToRight".to_string();
+        curtain.y = 100.0;
+        curtain.height = 400.0;
+        curtain.curtain_open_width = 280.0;
+        cfg.containers.push(curtain);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.container_selected.insert(0, [0usize, 2].into_iter().collect());
+        let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Cut], |ui| {
+            app.overlay_frame(ui.ctx());
+        });
+        assert_eq!(app.clipboard.len(), 2, "Ctrl+X copie la sélection multiple");
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[0].shortcuts[0].name, "B");
+        // Coller dans le conteneur sélectionné (fallback cible sans curseur dessus).
+        app.selected_item = Some((0, 0));
+        let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Paste(String::new())], |ui| {
+            app.overlay_frame(ui.ctx());
+        });
+        assert_eq!(app.config.containers[0].shortcuts.len(), 3, "Ctrl+V colle les éléments");
+        // Drag desktop vers un conteneur curtain ouvert.
+        app.open_curtains.insert("curtain-1".to_string());
+        let dragging: HashSet<String> = HashSet::new();
+        let target = app.desktop_drop_target_at(Pos2::new(150.0, 200.0), 1280.0, 720.0, &dragging);
+        assert!(
+            matches!(target, Some(DropTarget::Container(1))),
+            "un conteneur curtain ouvert accepte le drop"
+        );
     }
 
     #[test]

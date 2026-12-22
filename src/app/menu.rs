@@ -303,7 +303,7 @@ fn measure(ctx: &egui::Context, entries: &[Entry]) -> (f32, f32) {
                 } else if it.icon.is_some() {
                     iw += 18.0 + 8.0;
                 }
-                iw += text_width(ctx, &it.label, FONT_SIZE);
+                iw += text_width(ctx, &crate::i18n::tr(&it.label), FONT_SIZE);
                 if let Some(hint) = &it.hint {
                     iw += 28.0 + hint_width(ctx, hint);
                 }
@@ -423,7 +423,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                     p.text(
                                         Pos2::new(x, cy),
                                         egui::Align2::LEFT_CENTER,
-                                        &it.label,
+                                        crate::i18n::tr(&it.label),
                                         font.clone(),
                                         color,
                                     );

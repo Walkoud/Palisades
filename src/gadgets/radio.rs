@@ -130,9 +130,9 @@ impl RadioState {
             RadioEvent::Stations(list) => {
                 self.stations = list;
                 self.search_status = if self.last_query_empty {
-                    "Top stations".to_string()
+                    crate::i18n::tr("Top stations")
                 } else {
-                    format!("{} result(s)", self.stations.len())
+                    crate::i18n::tr_fmt("{} result(s)", &[self.stations.len().to_string()])
                 };
             }
             RadioEvent::Playing(name) => {
@@ -750,7 +750,7 @@ fn paint_main(
     );
     let r_search = ui
         .interact(search_rect, ui.scope_id().with("radio_search_btn"), Sense::click())
-        .on_hover_text("Find stations");
+        .on_hover_text(crate::i18n::tr("Find stations"));
     p.rect_filled(
         search_rect,
         CornerRadius::same(8),
@@ -1104,7 +1104,7 @@ fn paint_main(
         }
         parts.join(" · ")
     } else {
-        "Browse thousands of live stations".to_string()
+        crate::i18n::tr("Browse thousands of live stations")
     };
     let sub_font = FontId::proportional(10.0);
     if !sub.is_empty() {
@@ -1160,10 +1160,10 @@ fn paint_main(
     let next_r = Rect::from_center_size(next_c, Vec2::splat(24.0));
     let r_prev = ui
         .interact(prev_r, ui.scope_id().with("radio_prev"), Sense::click())
-        .on_hover_text("Previous favorite");
+        .on_hover_text(crate::i18n::tr("Previous favorite"));
     let r_next = ui
         .interact(next_r, ui.scope_id().with("radio_next"), Sense::click())
-        .on_hover_text("Next favorite");
+        .on_hover_text(crate::i18n::tr("Next favorite"));
     for (rr, resp, dir) in [(prev_r, &r_prev, -1.0f32), (next_r, &r_next, 1.0f32)] {
         if nav_enabled && resp.hovered() {
             p.circle_filled(rr.center(), 12.0, white(0x14));
@@ -1198,7 +1198,7 @@ fn paint_main(
         );
         let r_slider = ui
             .interact(slider, ui.scope_id().with("radio_volume"), Sense::click_and_drag())
-            .on_hover_text(format!("Volume {}%", (volume * 100.0).round() as i32));
+            .on_hover_text(crate::i18n::tr_fmt("Volume {}%", &[((volume * 100.0).round() as i32).to_string()]));
         let track = Rect::from_center_size(slider.center(), Vec2::new(slider.width(), 4.0));
         p.rect_filled(track, CornerRadius::same(2), white(0x22));
         let t = volume.clamp(0.0, 1.0);
@@ -1377,13 +1377,13 @@ fn paint_search(
                     // En-tête : titre + fermeture.
                     ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new("Find stations")
+                            egui::RichText::new(crate::i18n::tr("Find stations"))
                                 .font(FontId::new(14.0, egui::FontFamily::Name("semibold".into())))
                                 .color(TEXT),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (cr, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-                            let resp = resp.on_hover_text("Close (Esc)");
+                            let resp = resp.on_hover_text(crate::i18n::tr("Close (Esc)"));
                             let p = ui.painter();
                             if resp.hovered() {
                                 p.rect_filled(cr, CornerRadius::same(7), white(0x1C));
@@ -1415,7 +1415,7 @@ fn paint_search(
                                         .frame(egui::Frame::NONE)
                                         .text_color(TEXT)
                                         .desired_width(f32::INFINITY)
-                                        .hint_text("Search by name or tag..."),
+                                        .hint_text(&crate::i18n::tr("Search by name or tag...")),
                                 );
                                 if focus {
                                     resp.request_focus();
@@ -1572,7 +1572,7 @@ fn paint_search(
                                         .filter(|s| !s.trim().is_empty())
                                         .collect();
                                     let sub = if sub_parts.is_empty() {
-                                        "Radio station".to_string()
+                                        crate::i18n::tr("Radio station")
                                     } else {
                                         sub_parts.join(" · ")
                                     };

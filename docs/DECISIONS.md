@@ -418,3 +418,11 @@ Décision : egui 0.38 ne peint pas les widgets dont le rect est hors viewport (`
 Raison : clic sur un résultat « Search all » : la surbrillance fonctionnait mais l'utilisateur devait scroller manuellement jusqu'en bas pour la voir.
 
 Conséquence : aucune dépendance nouvelle ; 121 tests verts (nouveau test headless de scroll vers « Contributors ») ; version 0.3.11.
+
+## ADR-059 - Traductions FR/EN, presse-papiers overlay et drop dans les curtains (2026-12-22, accepté)
+
+Décision : (1) `src/i18n.rs` embarque `assets/localization/translations.en.json` + `translations.fr.json` (mappés valeur anglaise → française) et `extra_fr.json` pour les chaînes Rust ; `tr` / `tr_fmt` traduisent au rendu uniquement quand `FR_ACTIVE` est actif (`set_language` appelé depuis `settings.language`, mise à jour immédiate) et retombent sur l'anglais sinon. (2) `handle_keyboard` gère Ctrl+C/X/V (et les événements egui Copy/Cut/Paste du pont presse-papiers) : sélection multiple de conteneur, item sélectionné, icônes bureau, CF_HDROP Windows via `shell::copy_files_to_clipboard` / `clipboard_file_paths`, collage fichiers ou items internes. (3) `container_at_drop_pos_for_desktop` et `handle_dropped` utilisent `overlay::container_rect` pour tous les conteneurs visibles, curtains compris (ouverts ou bande fermée), au lieu d'une boîte `x/y/width/height` qui excluait `is_curtain_mode`.
+
+Raison : l'interface restait anglaise malgré Language = Français ; Ctrl+C/X/V manquait sur l'overlay ; impossible de déposer un raccourci ou un dossier dans un conteneur curtain.
+
+Conséquence : aucune dépendance nouvelle ; 123 tests verts (i18n + presse-papiers multi-sélection/curtain headless) ; version 0.3.12.

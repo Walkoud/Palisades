@@ -1,5 +1,11 @@
 # Changelog
 
+### Traductions FR/EN de l'interface, copier/couper/coller sur l'overlay et drop dans les curtains (2026-12-22, 0.3.12)
+- **Langue** : l'interface se traduit réellement en français quand Language = Français (dictionnaires .NET + compléments Rust), bascule immédiate ; l'anglais reste le défaut.
+- **Ctrl+C / Ctrl+X / Ctrl+V sur l'overlay** : copier/couper les raccourcis sélectionnés (y compris multi-sélection) vers le presse-papiers Windows, coller des éléments ou des fichiers dans un conteneur, copier/couper les icônes du bureau.
+- **Curtain** : dépôt (drag & drop) et collage de raccourcis/dossiers dans un conteneur curtain ouvert ou fermé, avec la géométrie réelle du conteneur.
+- Version 0.3.12 ; 123 tests verts, release buildée et relancée.
+
 ### Search all ramène directement au résultat et README vitrine (2026-12-21, 0.3.11)
 - **Search all (sidebar)** : le scroll cible d'abord la carte (rect connu même hors écran) puis affiné sur le réglage exact ; les widgets hors viewport n'étant pas peints par egui, la surbrillance seule ne déclenchait plus le scroll. Scroll instantané et répété jusqu'à visibilité réelle, avec la même surbrillance animée.
 - **README** : réécrit en anglais sur le modèle du README .NET (badges, hero, tableau des fonctionnalités, sections Containers / Radio / Football / Now Playing / Dynamic Island / Dashboard, quick start, build, crédits, star history), avec les médias du dépôt principal.

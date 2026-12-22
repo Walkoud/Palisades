@@ -583,13 +583,13 @@ fn format_short_date(lt: LocalTime, today: &str, cfg: &FootballConfig) -> String
     let k = date_key(lt);
     let hm = format!("{:02}:{:02}", lt.hh, lt.mm);
     if k == today {
-        return format!("Today {}", hm);
+        return crate::i18n::tr_fmt("Today {}", &[hm.clone()]);
     }
     if k == day_offset_key(now, 1) {
-        return format!("Tomorrow {}", hm);
+        return crate::i18n::tr_fmt("Tomorrow {}", &[hm.clone()]);
     }
     if k == day_offset_key(now, -1) {
-        return format!("Yesterday {}", hm);
+        return crate::i18n::tr_fmt("Yesterday {}", &[hm.clone()]);
     }
     match cfg.date_format.as_str() {
         "numeric" => format!("{:02}/{:02}/{:02}", lt.d, lt.m, lt.y % 100),
@@ -948,7 +948,7 @@ impl FootballState {
             if fin_total > 0 {
                 chips_date.push(Chip {
                     key: "__finished".to_string(),
-                    label: format!("Finished ({})", fin_total),
+                    label: crate::i18n::tr_fmt("Finished ({})", &[fin_total.to_string()]),
                     logo: String::new(),
                     active: self.filter_finished_only,
                 });
@@ -1155,9 +1155,9 @@ impl FootballState {
                                                 emitted_up = true;
                                             }
                                             let text = if is_fin {
-                                                format!("Finished ({})", shown_fin)
+                                                crate::i18n::tr_fmt("Finished ({})", &[shown_fin.to_string()])
                                             } else {
-                                                format!("Upcoming ({})", shown_up)
+                                                crate::i18n::tr_fmt("Upcoming ({})", &[shown_up.to_string()])
                                             };
                                             draw_section_header(ui, &text, accent);
                                         }
@@ -1205,9 +1205,9 @@ impl FootballState {
                                                 emitted_up = true;
                                             }
                                             let text = if is_fin {
-                                                format!("Finished ({})", shown_fin)
+                                                crate::i18n::tr_fmt("Finished ({})", &[shown_fin.to_string()])
                                             } else {
-                                                format!("Upcoming ({})", shown_up)
+                                                crate::i18n::tr_fmt("Upcoming ({})", &[shown_up.to_string()])
                                             };
                                             draw_section_header(ui, &text, accent);
                                         }
@@ -1421,7 +1421,7 @@ impl FootballState {
         let screen = ctx.content_rect();
         let accent = Color32::from_rgb(0x7D, 0xD3, 0xFC);
         let hint_c = Color32::from_rgba_unmultiplied(255, 255, 255, 0x80);
-        let win_resp = egui::Window::new("Follow teams")
+        let win_resp = egui::Window::new(crate::i18n::tr("Follow teams"))
             .collapsible(false)
             .resizable(false)
             .default_size([320.0, 420.0])
@@ -1440,7 +1440,7 @@ impl FootballState {
             .show(ctx, |ui| {
                 ui.set_width(296.0);
                 ui.label(
-                    egui::RichText::new("Search teams")
+                    egui::RichText::new(crate::i18n::tr("Search teams"))
                         .size(14.0)
                         .strong()
                         .color(Color32::WHITE),
@@ -1455,7 +1455,7 @@ impl FootballState {
                         ui.add(
                             egui::TextEdit::singleline(&mut search)
                                 .frame(egui::Frame::NONE)
-                                .hint_text("Search teams...")
+                                .hint_text(&crate::i18n::tr("Search teams..."))
                                 .desired_width(f32::INFINITY)
                                 .text_color(Color32::WHITE)
                                 .font(FontId::proportional(13.0)),
@@ -1480,7 +1480,7 @@ impl FootballState {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            egui::RichText::new("Leagues (follow = all its matches)")
+                            egui::RichText::new(crate::i18n::tr("Leagues (follow = all its matches)"))
                                 .size(11.0)
                                 .strong()
                                 .color(accent),
@@ -1502,7 +1502,7 @@ impl FootballState {
                         }
                         ui.add_space(8.0);
                         ui.label(
-                            egui::RichText::new("Teams")
+                            egui::RichText::new(crate::i18n::tr("Teams"))
                                 .size(11.0)
                                 .strong()
                                 .color(accent),
@@ -1540,20 +1540,20 @@ impl FootballState {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let status = if loading {
-                        "Loading teams...".to_string()
+                        crate::i18n::tr("Loading teams...")
                     } else {
-                        format!("{} teams worldwide.", teams.len())
+                        crate::i18n::tr_fmt("{} teams worldwide.", &[teams.len().to_string()])
                     };
                     ui.label(egui::RichText::new(status).size(10.0).color(hint_c));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Refresh").clicked() {
+                        if ui.small_button(crate::i18n::tr("Refresh")).clicked() {
                             refresh_clicked = true;
                         }
                     });
                 });
                 ui.add_space(6.0);
                 let close_btn = egui::Button::new(
-                    egui::RichText::new("Close").color(Color32::WHITE),
+                    egui::RichText::new(crate::i18n::tr("Close")).color(Color32::WHITE),
                 )
                 .fill(Color32::from_rgb(0x3B, 0x82, 0xF6))
                 .stroke(Stroke::NONE)

@@ -158,7 +158,7 @@ fn tb_button(ui: &mut Ui, r: Rect, glyph: &str, tip: &str) -> Response {
         p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 0x33));
     }
     p.text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(12.0), Color32::WHITE);
-    resp.on_hover_text(tip)
+    resp.on_hover_text(crate::i18n::tr(tip))
 }
 
 /// PostItView du .NET : note #FFE39C radius 10 bordure 1, texte padding

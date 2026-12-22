@@ -233,7 +233,7 @@ pub fn draw_styled(
         p.text(
             Pos2::new(rect.center().x, rect.center().y),
             Align2::CENTER_CENTER,
-            "No media playing",
+            &crate::i18n::tr("No media playing"),
             semibold(12.0),
             fg,
         );

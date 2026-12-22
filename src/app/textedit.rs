@@ -45,7 +45,7 @@ pub fn context_menu(
         let bmin = byte_index(buf, min_c);
         let bmax = byte_index(buf, max_c);
 
-        if ui.add_enabled(has_sel, egui::Button::new("Cut")).clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new(crate::i18n::tr("Cut"))).clicked() {
             let sel = buf[bmin..bmax].to_string();
             ui.ctx().copy_text(sel);
             buf.replace_range(bmin..bmax, "");
@@ -53,13 +53,13 @@ pub fn context_menu(
             changed = true;
             ui.close();
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Copy")).clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new(crate::i18n::tr("Copy"))).clicked() {
             let sel = buf[bmin..bmax].to_string();
             ui.ctx().copy_text(sel);
             apply_cursor(ui, id, &mut state, min_c);
             ui.close();
         }
-        if ui.button("Paste").clicked() {
+        if ui.button(crate::i18n::tr("Paste")).clicked() {
             if let Some(text) = shell::clipboard_get_text() {
                 let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
                 if !multiline {
@@ -73,7 +73,7 @@ pub fn context_menu(
             ui.close();
         }
         ui.separator();
-        if ui.button("Select All").clicked() {
+        if ui.button(crate::i18n::tr("Select All")).clicked() {
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(

@@ -7,6 +7,7 @@
 mod app;
 mod core;
 mod gadgets;
+mod i18n;
 mod icons;
 mod net;
 mod platform;

@@ -518,6 +518,11 @@ fn read_clipboard_files() -> (Vec<String>, bool) {
     }
 }
 
+/// Chemins fichiers actuellement dans le presse-papiers Windows (CF_HDROP).
+pub fn clipboard_file_paths() -> Vec<String> {
+    read_clipboard_files().0
+}
+
 /// Colle les fichiers du presse-papiers dans `target_dir` (copie ou déplacement).
 pub fn paste_files_into(target_dir: &str) -> bool {
     let (paths, cut) = read_clipboard_files();

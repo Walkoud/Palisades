@@ -113,7 +113,7 @@ impl SysmonState {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 ui.set_min_width((ui.available_width()).max(10.0));
                 if show_cpu {
-                    header(ui, "CPU Utilization", &format!("{:.0}%", self.cpu_percent), egui::Color32::from_rgb(0x7D, 0xD3, 0xFC));
+                    header(ui, &crate::i18n::tr("CPU Utilization"), &format!("{:.0}%", self.cpu_percent), egui::Color32::from_rgb(0x7D, 0xD3, 0xFC));
                     ui.add_space(4.0);
                     bar(ui, self.cpu_percent / 100.0, egui::Color32::from_rgb(0x02, 0x84, 0xC7));
                     ui.add_space(16.0);
