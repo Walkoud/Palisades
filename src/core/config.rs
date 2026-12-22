@@ -299,6 +299,21 @@ pub struct Settings {
     pub ambient_wind: f32,
     #[serde(default = "d_amb_tint")]
     pub ambient_tint_color: String,
+    /// Couleur secondaire des scenes (deuxieme voile d'aurore, nebuleuse...).
+    #[serde(default = "d_amb_secondary")]
+    pub ambient_secondary_color: String,
+    /// Afficher les bancs de nuages (pluie, orage, brouillard).
+    #[serde(default = "dtrue2")]
+    pub ambient_show_clouds: bool,
+    /// Afficher les etoiles (aurore, champ d'etoiles).
+    #[serde(default = "dtrue2")]
+    pub ambient_show_stars: bool,
+    /// Nombre de rideaux d'aurore (1..5).
+    #[serde(default = "d_amb_ribbons")]
+    pub ambient_aurora_ribbons: f32,
+    /// Cadence de rafraichissement de la scene (10..60 images/s).
+    #[serde(default = "d_amb_fps")]
+    pub ambient_fps: f32,
     #[serde(default = "d_amb_vignette")]
     pub ambient_vignette: f32,
     #[serde(default)]
@@ -333,6 +348,9 @@ fn d_amb_bg() -> String { "#050914".to_string() }
 fn d_amb_intensity() -> f32 { 65.0 }
 fn d_amb_speed() -> f32 { 100.0 }
 fn d_amb_tint() -> String { "#93C5FD".to_string() }
+fn d_amb_secondary() -> String { "#8B5CF6".to_string() }
+fn d_amb_ribbons() -> f32 { 3.0 }
+fn d_amb_fps() -> f32 { 30.0 }
 fn d_amb_vignette() -> f32 { 35.0 }
 fn d_amb_fx_w() -> f32 { 100.0 }
 fn d_amb_fx_h() -> f32 { 100.0 }
@@ -526,6 +544,11 @@ impl Default for Settings {
             ambient_speed: d_amb_speed(),
             ambient_wind: 0.0,
             ambient_tint_color: d_amb_tint(),
+            ambient_secondary_color: d_amb_secondary(),
+            ambient_show_clouds: true,
+            ambient_show_stars: true,
+            ambient_aurora_ribbons: d_amb_ribbons(),
+            ambient_fps: d_amb_fps(),
             ambient_vignette: d_amb_vignette(),
             ambient_fx_x: 0.0,
             ambient_fx_y: 0.0,

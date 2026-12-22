@@ -444,5 +444,10 @@
   "Disable Ambient Scene": "Désactiver la scène ambiante",
   "Enable Ambient Scene": "Activer la scène ambiante",
   "Disabling the scene keeps the Ambient plugin enabled. Use Plugins Manager to disable the plugin itself.": "Désactiver la scène garde le plugin Ambient actif. Utilisez Plugins Manager pour désactiver le plugin lui-même.",
-  "Ambient Scene is disabled. Enable it above to show the fullscreen window.": "La scène ambiante est désactivée. Activez-la ci-dessus pour afficher la fenêtre plein écran."
+  "Ambient Scene is disabled. Enable it above to show the fullscreen window.": "La scène ambiante est désactivée. Activez-la ci-dessus pour afficher la fenêtre plein écran.",
+  "Show clouds": "Afficher les nuages",
+  "Show stars": "Afficher les étoiles",
+  "Secondary color": "Couleur secondaire",
+  "Aurora ribbons": "Rubans d'aurore",
+  "Animation FPS": "Images par seconde (animation)"
 }

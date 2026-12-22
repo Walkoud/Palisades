@@ -5548,6 +5548,12 @@ impl PalisadesApp {
                     changed |= arctic_slider(ui, &mut s.ambient_wind, -100.0, 100.0, "Wind");
                     let lbl = crate::i18n::tr("Tint color");
                     changed |= hex_field(ui, &lbl, &mut s.ambient_tint_color);
+                    let lbl = crate::i18n::tr("Secondary color");
+                    changed |= hex_field(ui, &lbl, &mut s.ambient_secondary_color);
+                    changed |= arctic_switch(ui, &mut s.ambient_show_clouds, "Show clouds");
+                    changed |= arctic_switch(ui, &mut s.ambient_show_stars, "Show stars");
+                    changed |= arctic_slider(ui, &mut s.ambient_aurora_ribbons, 1.0, 5.0, "Aurora ribbons");
+                    changed |= arctic_slider(ui, &mut s.ambient_fps, 10.0, 60.0, "Animation FPS");
                     changed |= arctic_slider(ui, &mut s.ambient_vignette, 0.0, 100.0, "Vignette");
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new(crate::i18n::tr("Effect area (% of screen)")).size(11.0).color(MUTED));

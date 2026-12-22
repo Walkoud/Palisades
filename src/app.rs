@@ -123,6 +123,10 @@ fn egui_key_token(key: egui::Key) -> Option<String> {
         "Minus" => "-".to_string(),
         "Plus" | "Equals" => "=".to_string(),
         "Semicolon" => ";".to_string(),
+        "Colon" => ":".to_string(),
+        "Exclamationmark" => "!".to_string(),
+        "Questionmark" => "?".to_string(),
+        "Asterisk" => "*".to_string(),
         "Backslash" => "\\".to_string(),
         "Slash" => "/".to_string(),
         "OpenBracket" => "[".to_string(),
@@ -2948,7 +2952,17 @@ impl PalisadesApp {
     fn new() -> Self {
         let path = AppConfig::config_path();
         let mut config = if path.exists() {
-            AppConfig::load(&path).unwrap_or_else(|_| AppConfig::default_config())
+            match AppConfig::load(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    crate::platform::dwm::log_line(&format!(
+                        "config load failed ({}): {}",
+                        path.display(),
+                        e
+                    ));
+                    AppConfig::default_config()
+                }
+            }
         } else if let Some(legacy_local) = import_legacy::import_legacy_local_config() {
             // Ancien .NET installe : donnees vivantes dans %LOCALAPPDATA%\Palisades
             // (containers.json, plugingadgets.json, snapshots.json, defaults, notes).
@@ -6126,14 +6140,22 @@ impl PalisadesApp {
         self.handle_dropped(ctx);
         let ppp_now = ctx.pixels_per_point().max(0.01);
         self.ui_ppp = ppp_now;
+        // Les raccourcis/macros globaux restent actifs meme en mode Performance
+        // (app plein ecran au premier plan, ex. anime/jeu) : ils sont traites
+        // avant le retour anticipe qui masque les overlays.
+        self.sync_hotkeys(ctx);
         if self.suspended {
             // Retour anticipe : les viewports enfants ne sont pas appeles ce frame
             // et eframe ferme leurs fenetres (overlay, island, barre, dashboard).
             self.overlay_styled = false;
+            // La fenetre hote reste le point de reveil du hook clavier.
+            dwm::install_no_minimize("Palisades Host");
             // Aucun overlay affiche : le hook souris ne doit rien reveiller.
             self.passthrough = true;
             dwm::set_mouse_passthrough(true);
             dwm::set_interactive_rects(&[]);
+            // Reveil periodique pour detecter la sortie du plein ecran.
+            ctx.request_repaint_after(Duration::from_millis(HOUSEKEEPING_MS));
             return;
         }
         // Résultats du menu shell natif (thread worker COM).
@@ -6353,7 +6375,9 @@ impl PalisadesApp {
                                 close_ambient = true;
                             }
                         });
-                    ctx2.request_repaint_after(Duration::from_millis(33));
+                    let frame_ms =
+                        (1000.0 / settings.ambient_fps.clamp(10.0, 60.0)).max(16.0) as u64;
+                    ctx2.request_repaint_after(Duration::from_millis(frame_ms));
                 },
             );
             if close_ambient {
@@ -6595,7 +6619,6 @@ impl PalisadesApp {
             dwm::install_mouse_hook(ctx.clone());
             crate::platform::hotkeys::install_keyboard_hook();
         }
-        self.sync_hotkeys(ctx);
         if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
             // winit réapplique ses propres styles à chaque changement d'état :
             // on réaffirme le "vrai overlay de bureau" à chaque tick.
@@ -6844,6 +6867,9 @@ impl PalisadesApp {
             let media = self.media.clone();
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
+            let ambient_frame_ms = (1000.0
+                / self.config.settings.ambient_fps.clamp(10.0, 60.0))
+            .max(16.0) as u64;
             egui::Area::new(Id::new("ambient_overlay_layer"))
                 .fixed_pos(Pos2::ZERO)
                 .constrain(false)
@@ -6859,7 +6885,7 @@ impl PalisadesApp {
                         false,
                     );
                 });
-            ctx.request_repaint_after(Duration::from_millis(33));
+            ctx.request_repaint_after(Duration::from_millis(ambient_frame_ms));
         }
         let ambient_media_hit = ambient_overlay
             && self.config.settings.ambient_media_enabled

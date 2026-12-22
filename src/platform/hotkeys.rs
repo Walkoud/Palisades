@@ -6,7 +6,80 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW;
+
+/// Jetons de base des touches OEM/ponctuation selon la disposition clavier
+/// active (AZERTY, QWERTY...). Construit une seule fois via VkKeyScanW :
+/// chaque VK recoit le caractere non-Shift qu'il produit (ex. VK 0xBE -> ";" et
+/// VK 0xBF -> ":" en AZERTY, 0xDF -> "!"). Les lettres/chiffres gardent leurs
+/// jetons lisibles (A..Z, 0..9) pour rester stables entre dispositions.
+fn layout_vk_tokens() -> &'static HashMap<u32, String> {
+    static MAP: OnceLock<HashMap<u32, String>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map: HashMap<u32, String> = HashMap::new();
+        // Plage ASCII imprimable + Latin-1 (accents francais, §, £...).
+        for cp in 0x20u32..=0xFFu32 {
+            let Some(ch) = char::from_u32(cp) else {
+                continue;
+            };
+            let r = unsafe { VkKeyScanW(ch as u16) };
+            if r == -1 {
+                continue;
+            }
+            let vk = (r as u16 & 0xFF) as u32;
+            let shift = ((r as u16) >> 8) & 1 != 0;
+            // Les lettres/chiffres gardent le jeton fixe (A..Z / 0..9).
+            if (0x30..=0x39).contains(&vk) || (0x41..=0x5A).contains(&vk) {
+                continue;
+            }
+            if !shift {
+                map.insert(vk, ch.to_string());
+            } else {
+                map.entry(vk).or_insert_with(|| ch.to_string());
+            }
+        }
+        map
+    })
+}
+
+/// Jeton canonique d'une touche physique a partir de son VK. Les VK inconnus
+/// recoivent un jeton stable "KeyXX" pour ne jamais perdre une touche.
+fn key_token_from_vk(vk: u32) -> String {
+    if let Some(tok) = key_from_vk(vk) {
+        // 0xBA..0xC0, 0xDB..0xDE et 0xDF dependent de la disposition : le
+        // caractere produit par le clavier est prioritaire sur le nom US.
+        if matches!(vk, 0xBA..=0xC0 | 0xDB..=0xDF) {
+            if let Some(layout_tok) = layout_vk_tokens().get(&vk) {
+                return layout_tok.clone();
+            }
+        }
+        return tok;
+    }
+    if let Some(layout_tok) = layout_vk_tokens().get(&vk) {
+        return layout_tok.clone();
+    }
+    if matches!(vk, 0xBA..=0xC0 | 0xDB..=0xDF) {
+        return format!("Key{:02X}", vk);
+    }
+    format!("Key{:02X}", vk)
+}
+
+/// Traduit un caractere saisi dans un champ (":", "!", etc.) vers le jeton
+/// de la touche physique correspondante + Shift implicite si le caractere
+/// exige Shift sur la disposition active.
+fn char_to_key_token(ch: char) -> Option<(String, bool)> {
+    if ch.is_ascii_alphabetic() {
+        return Some((ch.to_ascii_uppercase().to_string(), false));
+    }
+    let r = unsafe { VkKeyScanW(ch as u16) };
+    if r == -1 {
+        return None;
+    }
+    let vk = (r as u16 & 0xFF) as u32;
+    let shift = ((r as u16) >> 8) & 1 != 0;
+    Some((key_token_from_vk(vk), shift))
+}
 
 #[derive(Default)]
 struct RecordState {
@@ -105,16 +178,28 @@ fn parse_lower_alias(lower: &str) -> Option<String> {
     Some(token.to_string())
 }
 
-fn parse_input_token(raw: &str) -> Option<(String, bool)> {
-    let lower = raw.trim().to_lowercase();
+fn parse_input_token(raw: &str) -> Option<(String, bool, bool)> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_lowercase();
     match lower.as_str() {
-        "ctrl" | "control" | "ctl" => Some(("Ctrl".to_string(), true)),
-        "alt" => Some(("Alt".to_string(), true)),
-        "altgr" | "alt-gr" | "ralt" => Some(("AltGr".to_string(), true)),
-        "shift" => Some(("Shift".to_string(), true)),
-        "win" | "windows" | "meta" | "super" => Some(("Win".to_string(), true)),
-        _ => parse_lower_alias(&lower).map(|k| (k, false)),
+        "ctrl" | "control" | "ctl" => return Some(("Ctrl".to_string(), true, false)),
+        "alt" => return Some(("Alt".to_string(), true, false)),
+        "altgr" | "alt-gr" | "ralt" => return Some(("AltGr".to_string(), true, false)),
+        "shift" => return Some(("Shift".to_string(), true, false)),
+        "win" | "windows" | "meta" | "super" => return Some(("Win".to_string(), true, false)),
+        _ => {}
     }
+    // Caractere unique (lettre, chiffre, ponctuation, symbole) : on resout
+    // via la disposition clavier active pour que ":", "!", etc. correspondent
+    // a la touche physique que le hook rapporte.
+    let mut chars = trimmed.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if let Some((tok, shift)) = char_to_key_token(ch) {
+            return Some((tok, false, shift));
+        }
+        return None;
+    }
+    parse_lower_alias(&lower).map(|k| (k, false, false))
 }
 
 fn format_chord(mods: &HashSet<String>, keys: &HashSet<String>) -> Option<String> {
@@ -143,17 +228,24 @@ pub fn normalize_chord(input: &str) -> Option<String> {
     }
     let mut mods: HashSet<String> = HashSet::new();
     let mut keys: HashSet<String> = HashSet::new();
+    let mut implicit_shift = false;
     for part in trimmed.split('+') {
         let part = part.trim();
         if part.is_empty() {
             continue;
         }
-        let (tok, is_mod) = parse_input_token(part)?;
+        let (tok, is_mod, shift) = parse_input_token(part)?;
+        if shift {
+            implicit_shift = true;
+        }
         if is_mod {
             mods.insert(tok);
         } else {
             keys.insert(tok);
         }
+    }
+    if implicit_shift {
+        mods.insert("Shift".to_string());
     }
     if mods.len() + keys.len() > 8 {
         return None;
@@ -338,9 +430,10 @@ fn key_identity(vk: u32, scan: u32, extended: bool) -> u64 {
 }
 
 fn derived_token(vk: u32, extended: bool, scan: u32) -> Option<(String, bool)> {
-    modifier_internal(vk, extended, scan)
-        .map(|s| (s.to_string(), true))
-        .or_else(|| key_from_vk(vk).map(|s| (s, false)))
+    Some(match modifier_internal(vk, extended, scan) {
+        Some(m) => (m.to_string(), true),
+        None => (key_token_from_vk(vk), false),
+    })
 }
 
 fn finish_record(rec: &mut RecordState, chord: String) {
@@ -703,5 +796,47 @@ mod tests {
         let chord = canonical_from_tokens(["LShift", "J", "K"]).unwrap();
         assert_eq!(chord, "Shift+J+K");
         assert_eq!(canonical_from_tokens(["LCtrl"]), None);
+    }
+
+    #[test]
+    fn punctuation_and_shifted_symbols_record_and_trigger() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key = |vk: u32, scan: u32, down: bool| {
+            handle_key_event(vk, scan, false, down);
+        };
+        for ch in [':', '!', ';'] {
+            let r = unsafe { VkKeyScanW(ch as u16) };
+            assert_ne!(r, -1, "caractere absent de la disposition: {}", ch);
+            let vk = (r as u16 & 0xFF) as u32;
+            let shift = ((r as u16) >> 8) & 1 != 0;
+            let expected = normalize_chord(&ch.to_string())
+                .unwrap_or_else(|| panic!("caractere non normalisable: {}", ch));
+
+            begin_record();
+            if shift {
+                key(0xA0, 0x2A, true);
+            }
+            key(vk, 0x33, true);
+            key(vk, 0x33, false);
+            if shift {
+                key(0xA0, 0x2A, false);
+            }
+            let rec = take_record_result().and_then(|r| r.ok());
+            assert_eq!(rec.as_deref(), Some(expected.as_str()), "capture de {:?}", ch);
+
+            set_bindings(vec![expected.clone()]);
+            let _ = take_triggers();
+            if shift {
+                key(0xA0, 0x2A, true);
+            }
+            key(vk, 0x33, true);
+            assert_eq!(take_triggers(), vec![expected.clone()], "declenchement de {:?}", ch);
+            key(vk, 0x33, false);
+            if shift {
+                key(0xA0, 0x2A, false);
+            }
+            set_bindings(Vec::new());
+            let _ = take_triggers();
+        }
     }
 }

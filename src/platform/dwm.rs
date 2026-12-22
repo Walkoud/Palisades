@@ -681,6 +681,8 @@ static HOOK_RECT: [[AtomicI32; 4]; NHOOK] =
     [const { [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)] }; NHOOK];
 /// HWND de l'overlay : seul lui recoit HTTRANSPARENT (l'ile et la barre restent cliquables).
 static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
+/// HWND de la fenetre hote (toujours vivante, meme en mode Performance).
+static HOST_HWND: AtomicIsize = AtomicIsize::new(0);
 
 /// Sous-classement : bloque la minimisation (Win+D/Win+M) sans detruire la
 /// surface GL, et renvoie HTTRANSPARENT sur l'overlay en mode passe-through.
@@ -834,6 +836,9 @@ pub fn install_no_minimize(title: &str) {
         if title == "Palisades Overlay" {
             OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         }
+        if title == "Palisades Host" {
+            HOST_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        }
         let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, minimize_watch_proc as *const () as isize);
     }
 }
@@ -943,11 +948,24 @@ unsafe extern "system" fn mouse_ll_proc(
 /// Reveille la boucle UI (depuis le hook clavier global ou un worker) sans
 /// toucher au Context egui : poste le meme message que le hook souris.
 pub fn wake_ui() {
-    let ov = OVERLAY_HWND.load(Ordering::Relaxed);
-    if ov != 0 {
-        unsafe {
+    unsafe {
+        let valid = |h: isize| {
+            h != 0
+                && windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(
+                    h as *mut core::ffi::c_void,
+                )))
+                .as_bool()
+        };
+        let mut target = OVERLAY_HWND.load(Ordering::Relaxed);
+        if !valid(target) {
+            target = HOST_HWND.load(Ordering::Relaxed);
+        }
+        if !valid(target) {
+            target = find_by_title("Palisades Host").map(|h| h.0 as isize).unwrap_or(0);
+        }
+        if valid(target) {
             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                Some(HWND(ov as *mut core::ffi::c_void)),
+                Some(HWND(target as *mut core::ffi::c_void)),
                 MOUSE_WAKE_MSG,
                 WPARAM(0),
                 LPARAM(0),

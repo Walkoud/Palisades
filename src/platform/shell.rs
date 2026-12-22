@@ -44,7 +44,16 @@ pub fn launch(path: &str) {
     }
     let lower = path.to_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        shell_execute("open", path, "");
+        // Ouvre l'URL via le gestionnaire de protocole Windows dans un
+        // processus separe (plus fiable que ShellExecuteW depuis la boucle UI
+        // quand Alt est encore enfonce au moment du declenchement du raccourci).
+        if std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", path])
+            .spawn()
+            .is_err()
+        {
+            shell_execute("open", path, "");
+        }
         return;
     }
     if lower.ends_with(".exe") {
