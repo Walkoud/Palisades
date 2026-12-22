@@ -227,10 +227,32 @@ pub fn create_shortcut_on_desktop(
 }
 
 pub fn run_command(command: &str, admin: bool) {
-    if command.trim().is_empty() {
+    run_command_shell(command, admin, "cmd");
+}
+
+/// Execute une commande via `cmd.exe /C` ou PowerShell (`-EncodedCommand`
+/// UTF-16LE base64 pour ne jamais casser les guillemets/espaces).
+pub fn run_command_shell(command: &str, admin: bool, shell_kind: &str) {
+    let command = command.trim();
+    if command.is_empty() {
         return;
     }
-    if admin {
+    if shell_kind.eq_ignore_ascii_case("powershell") || shell_kind.eq_ignore_ascii_case("pwsh") {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let utf16: Vec<u8> = command
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let encoded = STANDARD.encode(utf16);
+        let args = format!("-NoProfile -ExecutionPolicy Bypass -EncodedCommand {}", encoded);
+        if admin {
+            shell_execute("runas", "powershell.exe", &args);
+        } else {
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
+                .spawn();
+        }
+    } else if admin {
         shell_execute("runas", "cmd.exe", &format!("/C {}", command));
     } else {
         let _ = std::process::Command::new("cmd")

@@ -1,7 +1,7 @@
 mod dashboard;
 mod menu;
 pub(crate) mod textedit;
-use crate::core::config::{AppConfig, MacroEntry, PLUGIN_ISLAND, PLUGIN_MACRO};
+use crate::core::config::{AppConfig, MacroEntry, PLUGIN_AMBIENT, PLUGIN_ISLAND, PLUGIN_MACRO};
 use crate::core::container::{Container, GadgetInstance, GadgetKind, Item};
 use crate::core::{anim, autosort, framestats, import_legacy, theme};
 use crate::gadgets::{clock, football as football_g, nowplaying, postit, radio as radio_g, sysmon};
@@ -26,6 +26,7 @@ enum DashPage {
     Plugins,
     Island,
     Macros,
+    Ambient,
     AppSettings,}
 #[derive(Clone)]
 enum HotkeyAction {
@@ -34,6 +35,7 @@ enum HotkeyAction {
         action: String,
         target: String,
         run_as_admin: bool,
+        shell: String,
     },
 }
 fn run_hotkey_action(action: &HotkeyAction) {
@@ -43,13 +45,18 @@ fn run_hotkey_action(action: &HotkeyAction) {
             action,
             target,
             run_as_admin,
+            shell,
         } => {
             let target = target.trim();
             if target.is_empty() {
                 return;
             }
             if action == "command" {
-                shell::run_command(target, *run_as_admin);
+                shell::run_command_shell(
+                    target,
+                    *run_as_admin,
+                    if shell.is_empty() { "cmd" } else { shell },
+                );
             } else if *run_as_admin {
                 shell::launch_admin(target);
             } else {
@@ -122,6 +129,8 @@ fn island_menu_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_island_menu"))}
 fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))}
+fn ambient_vp_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_ambient_screen"))}
 fn radio_search_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_radio_search"))}
 fn football_fav_id() -> egui::ViewportId {
@@ -425,11 +434,9 @@ struct PalisadesApp {
     last_backup: Instant,
     config_io_path: String,
     config_io_msg: String,
-    /// Hotkeys globaux enregistrés sur la fenêtre overlay.
+    /// Hotkeys globaux (hook clavier) : chord normalisé -> action.
     hotkey_sig: String,
-    hotkey_hwnd: isize,
-    hotkey_targets: HashMap<u32, HotkeyAction>,
-    hotkey_ids: Vec<i32>,
+    hotkey_targets: HashMap<String, HotkeyAction>,
     /// Macro en cours d'enregistrement de raccourci (index dans config.macros).
     macro_recording: Option<usize>,
     /// Dernier rafraîchissement automatique des scores ESPN.
@@ -3154,9 +3161,7 @@ impl PalisadesApp {
             config_io_path,
             config_io_msg: String::new(),
             hotkey_sig: String::new(),
-            hotkey_hwnd: 0,
             hotkey_targets: HashMap::new(),
-            hotkey_ids: Vec::new(),
             macro_recording: None,
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
@@ -5249,35 +5254,25 @@ impl PalisadesApp {
             ctx.request_repaint_after(rem);
         }
     }
-    /// Synchronise les hotkeys globaux (RegisterHotKey sur l'overlay) avec les
-    /// raccourcis configurés, et lance l'élément dont l'id WM_HOTKEY est reçu.
+    /// Synchronise les raccourcis globaux (hook clavier WH_KEYBOARD_LL) avec
+    /// les raccourcis configurés et lance l'action déclenchée.
     fn sync_hotkeys(&mut self, ctx: &egui::Context) {
-        for id in dwm::take_hotkey_events() {
-            if let Some(action) = self.hotkey_targets.get(&id) {
-                run_hotkey_action(action);
+        for chord in hotkeys::take_triggers() {
+            if let Some(action) = self.hotkey_targets.get(&chord).cloned() {
+                run_hotkey_action(&action);
             }
         }
-        let hwnd_raw = hotkeys::overlay_hwnd_raw().unwrap_or(0);
-        if hwnd_raw == 0 {
-            return;
-        }
-        let mut bindings: Vec<(u32, u32, String, HotkeyAction)> = Vec::new();
+        let mut bindings: Vec<(String, String, HotkeyAction)> = Vec::new();
         for c in &self.config.containers {
             for it in &c.shortcuts {
                 let text = it.hotkey.trim();
                 if text.is_empty() {
                     continue;
                 }
-                if let Some((mods, vk)) = hotkeys::parse_hotkey(text) {
+                if let Some(chord) = hotkeys::normalize_chord(text) {
                     let path = it.launch_path();
-                    let token = format!(
-                        "{}:{}:{}:shortcut:{}",
-                        text.to_lowercase(),
-                        mods,
-                        vk,
-                        path
-                    );
-                    bindings.push((mods, vk, token, HotkeyAction::Launch(path)));
+                    let token = format!("shortcut:{}:{}", chord, path);
+                    bindings.push((chord, token, HotkeyAction::Launch(path)));
                 }
             }
         }
@@ -5292,52 +5287,48 @@ impl PalisadesApp {
                 if text.is_empty() || m.target.trim().is_empty() {
                     continue;
                 }
-                if let Some((mods, vk)) = hotkeys::parse_hotkey(text) {
+                if let Some(chord) = hotkeys::normalize_chord(text) {
+                    let shell_name = if m.shell.is_empty() {
+                        "cmd".to_string()
+                    } else {
+                        m.shell.clone()
+                    };
                     let token = format!(
-                        "{}:{}:{}:macro:{}:{}:{}",
-                        text.to_lowercase(),
-                        mods,
-                        vk,
+                        "macro:{}:{}:{}:{}:{}",
+                        chord,
                         m.action,
                         m.run_as_admin,
+                        shell_name,
                         m.target.trim()
                     );
                     bindings.push((
-                        mods,
-                        vk,
+                        chord,
                         token,
                         HotkeyAction::Macro {
                             action: m.action.clone(),
                             target: m.target.clone(),
                             run_as_admin: m.run_as_admin,
+                            shell: shell_name,
                         },
                     ));
                 }
             }
         }
-        let sig = format!(
-            "{}|{}",
-            hwnd_raw,
-            bindings.iter().map(|b| b.2.clone()).collect::<Vec<_>>().join(",")
-        );
+        let sig = bindings
+            .iter()
+            .map(|b| b.1.clone())
+            .collect::<Vec<_>>()
+            .join(",");
         if sig == self.hotkey_sig {
             return;
         }
-        if self.hotkey_hwnd != 0 {
-            for id in self.hotkey_ids.drain(..) {
-                hotkeys::unregister(self.hotkey_hwnd, id);
-            }
-        }
-        self.hotkey_targets.clear();
         self.hotkey_sig = sig;
-        self.hotkey_hwnd = hwnd_raw;
-        for (i, (mods, vk, _token, action)) in bindings.into_iter().enumerate() {
-            let id = i as i32 + 1;
-            if hotkeys::register(hwnd_raw, id, mods, vk) {
-                self.hotkey_ids.push(id);
-                self.hotkey_targets.insert(id as u32, action);
-            }
+        self.hotkey_targets.clear();
+        let chords: Vec<String> = bindings.iter().map(|b| b.0.clone()).collect();
+        for (chord, _token, action) in bindings {
+            self.hotkey_targets.entry(chord).or_insert(action);
         }
+        hotkeys::set_bindings(chords);
         ctx.request_repaint();
     }
     fn poll_channels(&mut self, ctx: &egui::Context) {
@@ -6087,6 +6078,68 @@ impl PalisadesApp {
             },
         );
         let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
+        // ---------- Plugin Ambient : mode plein ecran sur le moniteur choisi ----------
+        if self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
+        {
+            let mons = dwm::monitors();
+            let idx = self.config.settings.ambient_monitor.min(mons.len().saturating_sub(1));
+            let (mx, my, mw, mh) = mons[idx];
+            let ppp_amb = ctx.pixels_per_point().max(0.01);
+            let ((mx, my, mw, mh), app) = (
+                (
+                    mx as f32 / ppp_amb,
+                    my as f32 / ppp_amb,
+                    mw as f32 / ppp_amb,
+                    mh as f32 / ppp_amb,
+                ),
+                &mut *self,
+            );
+            let mut close_ambient = false;
+            ctx.show_viewport_immediate(
+                ambient_vp_id(),
+                with_logo_icon(egui::ViewportBuilder::default())
+                    .with_title("Palisades Ambient")
+                    .with_decorations(false)
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_inner_size([mw, mh])
+                    .with_position([mx, my]),
+                |ctx2, _class| {
+                    let settings = app.config.settings.clone();
+                    let media = app.media.clone();
+                    let tex = app.media_tex.clone();
+                    let cmd = app.media_cmd.clone();
+                    let esc = ctx2.input(|i| i.key_pressed(egui::Key::Escape));
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(Color32::BLACK))
+                        .show(ctx2, |ui| {
+                            let screen =
+                                Rect::from_min_size(Pos2::ZERO, Vec2::new(mw, mh));
+                            let closed = crate::window::ambient::draw_ambient(
+                                ui,
+                                screen,
+                                &settings,
+                                &media,
+                                tex.as_ref(),
+                                Some(&cmd),
+                                true,
+                            );
+                            if closed || esc {
+                                close_ambient = true;
+                            }
+                        });
+                    ctx2.request_repaint_after(Duration::from_millis(33));
+                },
+            );
+            if close_ambient {
+                self.config
+                    .settings
+                    .plugins_enabled
+                    .insert(PLUGIN_AMBIENT.to_string(), false);
+                self.mark_dirty();
+            }
+        }
         let prof_t_dash = Instant::now();
         let mut prof_dash_ms = 0.0;
         // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
@@ -6311,6 +6364,7 @@ impl PalisadesApp {
             dwm::enforce_tool_window("Palisades Now Playing");
             dwm::set_mouse_passthrough(self.passthrough);
             dwm::install_mouse_hook(ctx.clone());
+            crate::platform::hotkeys::install_keyboard_hook();
         }
         self.sync_hotkeys(ctx);
         if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
@@ -6550,7 +6604,34 @@ impl PalisadesApp {
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
-        self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy, any_menu_open, pointer, sw, sh);
+        let ambient_overlay = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
+        if ambient_overlay {
+            let settings = self.config.settings.clone();
+            let media = self.media.clone();
+            let tex = self.media_tex.clone();
+            let cmd = self.media_cmd.clone();
+            egui::Area::new(Id::new("ambient_overlay_layer"))
+                .fixed_pos(Pos2::ZERO)
+                .constrain(false)
+                .order(egui::Order::Background)
+                .show(ctx, |ui| {
+                    crate::window::ambient::draw_ambient(
+                        ui,
+                        screen,
+                        &settings,
+                        &media,
+                        tex.as_ref(),
+                        Some(&cmd),
+                        false,
+                    );
+                });
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        let ambient_media_hit = ambient_overlay
+            && self.config.settings.ambient_media_enabled
+            && crate::window::ambient::media_rect(screen, &self.config.settings).contains(ui_ptr);
+        self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy || ambient_media_hit, any_menu_open, pointer, sw, sh);
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
         let global_alpha = (self.config.settings.global_opacity.clamp(0.0, 100.0) / 100.0) as f32;
@@ -9353,7 +9434,30 @@ impl PalisadesApp {
         // suivi des entrées du menu bureau du .NET (ShowDesktopContextMenu).
         if let Some((mpos, rect)) = self.draw_rect_menu {
             let entries = vec![
+                menu::Entry::sep(),
                 menu::Entry::item("palisades", "Palisades"),
+                menu::Entry::sep(),
+                menu::Entry::sub(
+                    "Ambient Scene",
+                    {
+                        let mut items: Vec<menu::Entry> = crate::window::ambient::SCENES
+                            .iter()
+                            .map(|(k, l)| {
+                                menu::Entry::check(
+                                    &format!("amb:{}", k),
+                                    &crate::i18n::tr(l),
+                                    self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+                                        && crate::window::ambient::scene_key(&self.config.settings.ambient_scene) == *k,
+                                )
+                            })
+                            .collect();
+                        items.push(menu::Entry::sep());
+                        items.push(menu::Entry::item("amb_toggle", if self.config.settings.plugin_enabled(PLUGIN_AMBIENT) { "Turn off Ambient" } else { "Turn on Ambient" }));
+                        items
+                    },
+                )
+                .with_icon("open"),
+                menu::Entry::item("amb_settings", "Ambient Settings..."),
                 menu::Entry::sep(),
                 menu::Entry::item("std", "Standard Container"),
                 menu::Entry::item("svg", "SVG Button Container"),
@@ -9394,6 +9498,30 @@ impl PalisadesApp {
                         self.dashboard_focus = 3;
                     }
                     "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
+                    "amb_settings" => {
+                        self.dash_page = DashPage::Ambient;
+                        self.dashboard_open = true;
+                        self.dashboard_focus = 3;
+                    }
+                    "amb_toggle" => {
+                        let now = !self.config.settings.plugin_enabled(PLUGIN_AMBIENT);
+                        self.config
+                            .settings
+                            .plugins_enabled
+                            .insert(PLUGIN_AMBIENT.to_string(), now);
+                        self.mark_dirty();
+                        ctx.request_repaint();
+                    }
+                    other if other.starts_with("amb:") => {
+                        let scene = other.trim_start_matches("amb:").to_string();
+                        self.config.settings.ambient_scene = scene;
+                        self.config
+                            .settings
+                            .plugins_enabled
+                            .insert(PLUGIN_AMBIENT.to_string(), true);
+                        self.mark_dirty();
+                        ctx.request_repaint();
+                    }
                     "new:txt" => self.create_desktop_new("txt", mpos, sw, sh),
                     "new:zip" => self.create_desktop_new("zip", mpos, sw, sh),
                     "desk_display" => shell::launch("ms-settings:display"),
@@ -10152,6 +10280,78 @@ mod tests {
         assert!(!app.android_closing);
     }
     #[test]
+    fn plugin_pages_are_hidden_until_plugin_enabled() {
+        let mut app = PalisadesApp::for_test(AppConfig::default_config());
+        // Par defaut Island, Macro et Ambient sont desactives : pas d'onglet.
+        assert!(!app.page_visible(DashPage::Island));
+        assert!(!app.page_visible(DashPage::Macros));
+        assert!(!app.page_visible(DashPage::Ambient));
+        assert!(app.page_visible(DashPage::Dashboard));
+        assert!(app.page_visible(DashPage::Plugins));
+        app.config
+            .settings
+            .plugins_enabled
+            .insert(PLUGIN_AMBIENT.to_string(), true);
+        assert!(app.page_visible(DashPage::Ambient));
+        assert!(!app.page_visible(DashPage::Macros));
+        app.config
+            .settings
+            .plugins_enabled
+            .insert(PLUGIN_MACRO.to_string(), true);
+        assert!(app.page_visible(DashPage::Macros));
+        // Si la page courante est masquee, le dashboard redirige vers Plugins.
+        let ctx = test_ctx();
+        app.dash_page = DashPage::Macros;
+        app.config
+            .settings
+            .plugins_enabled
+            .insert(PLUGIN_MACRO.to_string(), false);
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert_eq!(app.dash_page, DashPage::Plugins);
+    }
+
+    #[test]
+    fn ambient_scenes_and_styled_nowplaying_render_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.settings
+            .plugins_enabled
+            .insert(PLUGIN_AMBIENT.to_string(), true);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.media = MediaState {
+            title: "Midnight City".into(),
+            artist: "M83".into(),
+            album: "Hurry Up".into(),
+            app: "Spotify".into(),
+            playing: true,
+            position_s: 63.0,
+            duration_s: 243.0,
+            ..Default::default()
+        };
+        for (scene, _) in crate::window::ambient::SCENES {
+            app.config.settings.ambient_scene = scene.to_string();
+            let s = app.config.settings.clone();
+            let media = app.media.clone();
+            let cmd = app.media_cmd.clone();
+            let out = test_frame(&ctx, (1280.0, 720.0), |ui| {
+                crate::window::ambient::draw_ambient(
+                    ui,
+                    Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
+                    &s,
+                    &media,
+                    None,
+                    Some(&cmd),
+                    true,
+                );
+            });
+            assert!(!out.shapes.is_empty(), "scene {} sans formes", scene);
+        }
+        // Barre Now Playing stylee.
+        let out = test_frame(&ctx, (760.0, 52.0), |ui| app.draw_nowplaying_bar(ui));
+        assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
     fn dashboard_pages_render_headless() {
         let ctx = test_ctx();
         let pages = [
@@ -10164,6 +10364,7 @@ mod tests {
             DashPage::Plugins,
             DashPage::Island,
             DashPage::Macros,
+            DashPage::Ambient,
             DashPage::AppSettings,
         ];
         for page in pages {

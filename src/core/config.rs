@@ -7,6 +7,7 @@ use std::path::PathBuf;
 /// Plugin keys for the built-in non-gadget plugins (disabled by default).
 pub const PLUGIN_ISLAND: &str = "Island";
 pub const PLUGIN_MACRO: &str = "Macro";
+pub const PLUGIN_AMBIENT: &str = "Ambient";
 
 /// Action declenchee par un raccourci du plugin Macro.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,6 +25,9 @@ pub struct MacroEntry {
     pub target: String,
     #[serde(default)]
     pub run_as_admin: bool,
+    /// `cmd` ou `powershell` pour l'action `command`.
+    #[serde(default = "d_macro_shell")]
+    pub shell: String,
     #[serde(default = "dtrue2")]
     pub enabled: bool,
 }
@@ -31,7 +35,9 @@ pub struct MacroEntry {
 fn d_macro_action() -> String {
     "app".to_string()
 }
-
+fn d_macro_shell() -> String {
+    "cmd".to_string()
+}
 impl Default for MacroEntry {
     fn default() -> Self {
         MacroEntry {
@@ -40,7 +46,55 @@ impl Default for MacroEntry {
             action: d_macro_action(),
             target: String::new(),
             run_as_admin: false,
+            shell: d_macro_shell(),
             enabled: true,
+        }
+    }
+}
+
+/// Texte libre affiche par-dessus la scene ambiante (plugin Ambient).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AmbientText {
+    #[serde(default)]
+    pub text: String,
+    /// Position en pourcentage de l'ecran (0..100).
+    #[serde(default = "d_amb_x")]
+    pub x: f32,
+    #[serde(default = "d_amb_y")]
+    pub y: f32,
+    #[serde(default = "d_amb_size")]
+    pub size: f32,
+    #[serde(default = "d_amb_color")]
+    pub color: String,
+    /// `proportional`, `semibold`, `light` ou `monospace`.
+    #[serde(default = "d_amb_font")]
+    pub font: String,
+    #[serde(default = "d_amb_opacity")]
+    pub opacity: f32,
+    #[serde(default = "dtrue2")]
+    pub shadow: bool,
+    #[serde(default)]
+    pub uppercase: bool,
+}
+
+fn d_amb_x() -> f32 { 8.0 }
+fn d_amb_y() -> f32 { 10.0 }
+fn d_amb_size() -> f32 { 42.0 }
+fn d_amb_color() -> String { "#F8FAFC".to_string() }
+fn d_amb_font() -> String { "semibold".to_string() }
+fn d_amb_opacity() -> f32 { 92.0 }
+impl Default for AmbientText {
+    fn default() -> Self {
+        AmbientText {
+            text: "Ambient".to_string(),
+            x: d_amb_x(),
+            y: d_amb_y(),
+            size: d_amb_size(),
+            color: d_amb_color(),
+            font: d_amb_font(),
+            opacity: d_amb_opacity(),
+            shadow: true,
+            uppercase: false,
         }
     }
 }
@@ -216,6 +270,80 @@ pub struct Settings {
     pub gui_bg: String,
     #[serde(default = "d_gui_text")]
     pub gui_text: String,
+    // ---- Plugin Ambient Scene ----
+    #[serde(default = "d_amb_scene")]
+    pub ambient_scene: String,
+    /// `overlay` (couche bureau, derriere les icones/containers) ou `screen` (fenetre plein ecran).
+    #[serde(default = "d_amb_target")]
+    pub ambient_target: String,
+    /// Index du moniteur cible en mode `screen`.
+    #[serde(default)]
+    pub ambient_monitor: usize,
+    #[serde(default = "d_amb_bg")]
+    pub ambient_backdrop_color: String,
+    #[serde(default = "d_amb_opacity")]
+    pub ambient_backdrop_opacity: f32,
+    #[serde(default = "d_amb_intensity")]
+    pub ambient_intensity: f32,
+    #[serde(default = "d_amb_speed")]
+    pub ambient_speed: f32,
+    #[serde(default)]
+    pub ambient_wind: f32,
+    #[serde(default = "d_amb_tint")]
+    pub ambient_tint_color: String,
+    #[serde(default = "d_amb_vignette")]
+    pub ambient_vignette: f32,
+    #[serde(default)]
+    pub ambient_fx_x: f32,
+    #[serde(default)]
+    pub ambient_fx_y: f32,
+    #[serde(default = "d_amb_fx_w")]
+    pub ambient_fx_w: f32,
+    #[serde(default = "d_amb_fx_h")]
+    pub ambient_fx_h: f32,
+    #[serde(default = "dtrue2")]
+    pub ambient_media_enabled: bool,
+    #[serde(default = "d_amb_media_x")]
+    pub ambient_media_x: f32,
+    #[serde(default = "d_amb_media_y")]
+    pub ambient_media_y: f32,
+    #[serde(default = "d_amb_media_w")]
+    pub ambient_media_width: f32,
+    #[serde(default = "d_amb_media_opacity")]
+    pub ambient_media_opacity: f32,
+    #[serde(default = "dtrue2")]
+    pub ambient_media_controls: bool,
+    #[serde(default = "dtrue2")]
+    pub ambient_media_seek: bool,
+    #[serde(default = "d_amb_texts")]
+    pub ambient_texts: Vec<AmbientText>,
+}
+
+fn d_amb_scene() -> String { "aurora".to_string() }
+fn d_amb_target() -> String { "overlay".to_string() }
+fn d_amb_bg() -> String { "#050914".to_string() }
+fn d_amb_intensity() -> f32 { 65.0 }
+fn d_amb_speed() -> f32 { 100.0 }
+fn d_amb_tint() -> String { "#93C5FD".to_string() }
+fn d_amb_vignette() -> f32 { 35.0 }
+fn d_amb_fx_w() -> f32 { 100.0 }
+fn d_amb_fx_h() -> f32 { 100.0 }
+fn d_amb_media_x() -> f32 { 6.0 }
+fn d_amb_media_y() -> f32 { 82.0 }
+fn d_amb_media_w() -> f32 { 420.0 }
+fn d_amb_media_opacity() -> f32 { 88.0 }
+fn d_amb_texts() -> Vec<AmbientText> {
+    vec![AmbientText {
+        text: "Palisades".to_string(),
+        x: 6.0,
+        y: 8.0,
+        size: 52.0,
+        color: "#F8FAFC".to_string(),
+        font: "semibold".to_string(),
+        opacity: 90.0,
+        shadow: true,
+        uppercase: true,
+    }]
 }
 
 fn d08() -> f32 { 0.8 }
@@ -293,7 +421,9 @@ impl Settings {
     /// Dynamic Island et Macro sont des plugins desactives par defaut.
     pub fn plugin_enabled(&self, key: &str) -> bool {
         match key {
-            PLUGIN_ISLAND | PLUGIN_MACRO => self.plugins_enabled.get(key).copied().unwrap_or(false),
+            PLUGIN_ISLAND | PLUGIN_MACRO | PLUGIN_AMBIENT => {
+                self.plugins_enabled.get(key).copied().unwrap_or(false)
+            }
             _ => self.plugins_enabled.get(key).copied().unwrap_or(true),
         }
     }
@@ -376,6 +506,28 @@ impl Default for Settings {
             gui_accent: d_gui_accent(),
             gui_bg: d_gui_bg(),
             gui_text: d_gui_text(),
+            ambient_scene: d_amb_scene(),
+            ambient_target: d_amb_target(),
+            ambient_monitor: 0,
+            ambient_backdrop_color: d_amb_bg(),
+            ambient_backdrop_opacity: d_amb_opacity(),
+            ambient_intensity: d_amb_intensity(),
+            ambient_speed: d_amb_speed(),
+            ambient_wind: 0.0,
+            ambient_tint_color: d_amb_tint(),
+            ambient_vignette: d_amb_vignette(),
+            ambient_fx_x: 0.0,
+            ambient_fx_y: 0.0,
+            ambient_fx_w: d_amb_fx_w(),
+            ambient_fx_h: d_amb_fx_h(),
+            ambient_media_enabled: true,
+            ambient_media_x: d_amb_media_x(),
+            ambient_media_y: d_amb_media_y(),
+            ambient_media_width: d_amb_media_w(),
+            ambient_media_opacity: d_amb_media_opacity(),
+            ambient_media_controls: true,
+            ambient_media_seek: true,
+            ambient_texts: d_amb_texts(),
         }
     }
 }

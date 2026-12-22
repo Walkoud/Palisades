@@ -87,7 +87,7 @@ fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum BtnKind {
     Prev,
     Play,
@@ -136,7 +136,10 @@ fn draw_transport(
             }
         }
         if resp.hovered() {
-            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_white_alpha(28));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        } else if kind != BtnKind::Play {
+            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.46, Color32::from_white_alpha(12));
         }
         match kind {
             BtnKind::Prev => {
@@ -154,7 +157,9 @@ fn draw_transport(
                 p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx - s, cy - s), Pos2::new(cx - s, cy + s)], btn_c, Stroke::NONE));
             }
             BtnKind::Play => {
-                p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, accent);
+                let cr = rect.width().min(rect.height()) * 0.5;
+                p.circle_filled(rect.center(), cr + 3.0 * scale, with_alpha(accent, 0.22));
+                p.circle_filled(rect.center(), cr, accent);
                 let cx = rect.center().x;
                 let cy = rect.center().y;
                 let s = 5.5 * scale;
@@ -177,35 +182,78 @@ fn draw_transport(
 
 fn draw_art(ui: &mut Ui, state: &MediaState, thumb: Option<&egui::TextureHandle>, rect: Rect, accent: Color32, fg: Color32) {
     let p = ui.painter().clone();
-    p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(255, 255, 255, 0x30));
+    let rr = CornerRadius::same((rect.width() * 0.2).clamp(6.0, 14.0) as u8);
+    // Halo accent + ombre portee.
+    p.rect_filled(
+        Rect::from_min_size(rect.min + Vec2::new(1.5, 3.0), rect.size()),
+        rr,
+        Color32::from_black_alpha(70),
+    );
+    p.circle_filled(
+        Pos2::new(rect.center().x, rect.center().y + rect.height() * 0.18),
+        rect.width() * 0.62,
+        with_alpha(accent, 0.18),
+    );
+    p.rect_filled(rect, rr, with_alpha(fg, 0.08));
     if let Some(t) = thumb {
         let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
-            .fit_to_exact_size(rect.size());
+            .fit_to_exact_size(rect.size())
+            .corner_radius(rr);
         ui.put(rect, img);
     } else {
-        p.text(rect.center(), Align2::CENTER_CENTER, "♪", FontId::proportional((rect.width() * 0.42).clamp(12.0, 28.0)), with_alpha(if accent.a() > 0 { fg } else { fg }, 0.25));
-        let _ = state;
+        // Pochette degradee stylisee + initiale.
+        let top = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120);
+        let mut mid = rect;
+        mid.set_height(rect.height() * 0.55);
+        p.rect_filled(rect, rr, Color32::from_rgba_unmultiplied(20, 26, 38, 190));
+        p.rect_filled(mid, rr, top);
+        p.circle_filled(
+            Pos2::new(rect.center().x + rect.width() * 0.18, rect.center().y - rect.height() * 0.16),
+            rect.width() * 0.34,
+            with_alpha(accent, 0.28),
+        );
+        let init = state.title.chars().next().unwrap_or('?').to_uppercase().to_string();
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            init,
+            semibold((rect.width() * 0.42).clamp(11.0, 30.0)),
+            with_alpha(fg, 0.92),
+        );
     }
+    p.rect_stroke(rect, rr, Stroke::new(1.0, with_alpha(fg, 0.20)), egui::StrokeKind::Inside);
 }
 
-fn draw_seek(ui: &mut Ui, state: &MediaState, left: f32, right: f32, center_y: f32, accent: Color32, fg: Color32, h: f32, labels: bool) {
+fn draw_seek(ui: &mut Ui, state: &MediaState, cmd: &Sender<MediaCmd>, left: f32, right: f32, center_y: f32, accent: Color32, fg: Color32, h: f32, labels: bool) {
     let p = ui.painter().clone();
-    let pos_c = with_alpha(fg, 96.0 / 255.0);
-    let text_c = with_alpha(fg, 96.0 / 255.0);
+    let pos_c = with_alpha(fg, 0.82);
+    let text_c = with_alpha(fg, 0.42);
     let (bar_l, bar_r) = if labels {
-        p.text(Pos2::new(left, center_y), Align2::LEFT_CENTER, fmt_time(state.position_s), FontId::proportional(10.0), pos_c);
-        p.text(Pos2::new(right, center_y), Align2::RIGHT_CENTER, fmt_time(state.duration_s), FontId::proportional(10.0), text_c);
-        (left + 40.0, right - 40.0)
+        p.text(Pos2::new(left, center_y), Align2::LEFT_CENTER, fmt_time(state.position_s), semibold(9.5), pos_c);
+        p.text(Pos2::new(right, center_y), Align2::RIGHT_CENTER, fmt_time(state.duration_s), FontId::proportional(9.5), text_c);
+        (left + 44.0, right - 44.0)
     } else {
         (left, right)
     };
     let bar = Rect::from_min_max(Pos2::new(bar_l, center_y - h * 0.5), Pos2::new(bar_r, center_y + h * 0.5));
-    p.rect_filled(bar, CornerRadius::same((h * 0.5) as u8), Color32::from_rgba_unmultiplied(255, 255, 255, 0x30));
+    p.rect_filled(bar, CornerRadius::same((h * 0.5) as u8), with_alpha(fg, 0.14));
     let frac = if state.duration_s > 0.0 { (state.position_s / state.duration_s).clamp(0.0, 1.0) as f32 } else { 0.0 };
     if frac > 0.0 {
         let mut filled = bar;
-        filled.set_width(bar.width() * frac);
+        filled.set_width((bar.width() * frac).max(h));
+        p.rect_filled(filled.expand2(Vec2::new(0.0, 1.5)), CornerRadius::same((h * 0.5 + 1.5) as u8), with_alpha(accent, 0.22));
         p.rect_filled(filled, CornerRadius::same((h * 0.5) as u8), accent);
+        let dot = Pos2::new(bar_l + bar.width() * frac, center_y);
+        p.circle_filled(dot, (h * 2.4).max(4.0), with_alpha(accent, 0.30));
+        p.circle_filled(dot, (h * 0.55).max(1.6), Color32::WHITE);
+    }
+    let hit = Rect::from_min_max(Pos2::new(bar_l, center_y - 8.0), Pos2::new(bar_r, center_y + 8.0));
+    let resp = ui.interact(hit, ui.id().with(("np_seek", left as i32, center_y as i32)), Sense::click_and_drag());
+    if (resp.clicked() || resp.dragged()) && state.duration_s > 0.0 {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let f = ((pos.x - bar_l) / bar.width().max(1.0)).clamp(0.0, 1.0) as f64;
+            let _ = cmd.send(MediaCmd::Seek(f * state.duration_s));
+        }
     }
 }
 
@@ -218,7 +266,7 @@ pub fn draw_styled(
     thumb: Option<&egui::TextureHandle>,
     _bar_enabled: &mut bool,
     layout: &str,
-    _bg: Color32,
+    bg: Color32,
     fg: Color32,
     accent: Color32,
     opts: &NpOptions,
@@ -226,16 +274,37 @@ pub fn draw_styled(
     let rect = ui.available_rect_before_wrap();
     let _ = ui.allocate_rect(rect, Sense::hover());
     let p = ui.painter().clone();
-    let artist_c = with_alpha(fg, 0.5);
-    let app_c = with_alpha(fg, 80.0 / 255.0);
+    // Carte verre : fond translucide, liseré accent et reflet haut.
+    let card = rect.shrink(1.5);
+    if bg.a() > 0 {
+        p.rect_filled(card.translate(Vec2::new(0.0, 1.5)), CornerRadius::same(16), Color32::from_black_alpha(60));
+        p.rect_filled(card, CornerRadius::same(16), with_alpha(bg, 0.80));
+        let mut gloss = card;
+        gloss.set_height((card.height() * 0.45).max(1.0));
+        p.rect_filled(gloss, CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 }, Color32::from_white_alpha(9));
+    }
+    p.rect_stroke(card, CornerRadius::same(16), Stroke::new(1.0, with_alpha(accent, 0.32)), egui::StrokeKind::Inside);
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(card.left() + 10.0, card.top()), Vec2::new((card.width() - 20.0).max(4.0), 2.0)),
+        CornerRadius::same(1),
+        with_alpha(accent, 0.75),
+    );
+    let artist_c = with_alpha(fg, 0.62);
+    let app_c = with_alpha(accent, 0.85);
     let dim = with_alpha(fg, 0.5);
     if state.is_empty() {
+        // Pochette fantome + message.
+        let art_sz = 44.0f32.min((rect.height() - 20.0).max(24.0));
+        let art = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.center().y - art_sz * 0.5), Vec2::new(art_sz, art_sz));
+        p.rect_filled(art, CornerRadius::same(10), with_alpha(fg, 0.07));
+        p.circle_stroke(art.center(), art_sz * 0.24, Stroke::new(1.6, with_alpha(accent, 0.6)));
+        p.circle_filled(art.center(), art_sz * 0.07, with_alpha(accent, 0.8));
         p.text(
-            Pos2::new(rect.center().x, rect.center().y),
-            Align2::CENTER_CENTER,
+            Pos2::new(art.right() + 12.0, rect.center().y),
+            Align2::LEFT_CENTER,
             &crate::i18n::tr("No media playing"),
             semibold(12.0),
-            fg,
+            with_alpha(fg, 0.85),
         );
         return;
     }
@@ -294,7 +363,7 @@ pub fn draw_styled(
                 }
             }
             if opts.show_seek_bar {
-                draw_seek(ui, state, left, right, rect.bottom() - 16.0, accent, fg, 4.0, true);
+                draw_seek(ui, state, cmd, left, right, rect.bottom() - 16.0, accent, fg, 4.0, true);
             }
         }
         "Taskbar" | "TaskbarSlim" => {
@@ -318,7 +387,7 @@ pub fn draw_styled(
             p.text(Pos2::new(info_left, cy + asz * 0.8 + 1.0), Align2::LEFT_CENTER, truncate(&state.artist, chars), FontId::proportional(asz), artist_c);
             draw_transport(ui, state, cmd, opts, right, cy, scale, accent, fg, if slim { "slim" } else { "taskbar" });
             if opts.show_seek_bar {
-                draw_seek(ui, state, rect.left(), rect.right(), rect.bottom() - 1.0, accent, fg, 2.0, false);
+                draw_seek(ui, state, cmd, rect.left(), rect.right(), rect.bottom() - 1.0, accent, fg, 2.0, false);
             }
         }
         _ => {
@@ -351,7 +420,7 @@ pub fn draw_styled(
             }
             if opts.show_seek_bar {
                 let sy = rect.bottom() - 8.0 - 7.0;
-                draw_seek(ui, state, left, right, sy, accent, fg, 4.0, true);
+                draw_seek(ui, state, cmd, left, right, sy, accent, fg, 4.0, true);
             }
             let _ = dim;
         }
@@ -384,14 +453,19 @@ fn draw_one_control(
         }
     }
     if resp.hovered() {
-        p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+        p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_white_alpha(28));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else if kind != 1 {
+        p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.46, Color32::from_white_alpha(12));
     }
     let cx = rect.center().x;
     let cy = rect.center().y;
     let btn_c = if buttons.a() == 0 { Color32::WHITE } else { buttons };
     match kind {
         1 => {
-            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, accent);
+            let cr = rect.width().min(rect.height()) * 0.5;
+            p.circle_filled(rect.center(), cr + 3.0, with_alpha(accent, 0.22));
+            p.circle_filled(rect.center(), cr, accent);
             if state.playing {
                 p.rect_filled(Rect::from_center_size(Pos2::new(cx - 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
                 p.rect_filled(Rect::from_center_size(Pos2::new(cx + 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));

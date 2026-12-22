@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "palisades"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "aes",
  "base64 0.23.1",

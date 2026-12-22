@@ -449,6 +449,41 @@ pub fn work_area_bottom() -> i32 {
 
 /// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),
 /// identique aux clés `ResolutionPositions` du JSON importé (ex. "2560x1440+0+0").
+/// Liste des moniteurs (x, y, largeur, hauteur en pixels physiques).
+pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    unsafe extern "system" fn cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let out = &mut *(lparam.0 as *mut Vec<(i32, i32, i32, i32)>);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            let r = mi.rcMonitor;
+            out.push((r.left, r.top, r.right - r.left, r.bottom - r.top));
+        }
+        BOOL(1)
+    }
+    let mut out: Vec<(i32, i32, i32, i32)> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    if out.is_empty() {
+        let (w, h) = screen_size();
+        out.push((0, 0, w, h));
+    }
+    out
+}
+
 pub fn screen_signature() -> String {
     use windows::core::BOOL;
     use windows::Win32::Foundation::RECT;
@@ -806,6 +841,22 @@ unsafe extern "system" fn mouse_ll_proc(
         }
     }
     CallNextHookEx(None, code, wp, lp)
+}
+
+/// Reveille la boucle UI (depuis le hook clavier global ou un worker) sans
+/// toucher au Context egui : poste le meme message que le hook souris.
+pub fn wake_ui() {
+    let ov = OVERLAY_HWND.load(Ordering::Relaxed);
+    if ov != 0 {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(ov as *mut core::ffi::c_void)),
+                MOUSE_WAKE_MSG,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
 }
 
 pub fn install_mouse_hook(ctx: egui::Context) {

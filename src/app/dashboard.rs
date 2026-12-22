@@ -205,6 +205,20 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::Macros, "Macro", "Trigger", "macro hotkey key record"),
     (DashPage::Macros, "Macro", "Action", "macro open app shortcut folder url command run"),
     (DashPage::Macros, "Macro", "Target", "macro path command url target"),
+    (DashPage::Macros, "Macro", "Shell", "macro command cmd powershell shell"),
+    // --- Ambient Scene (plugin Ambient) ---
+    (DashPage::Ambient, "Ambient Scene", "Scene", "ambient scene rain thunderstorm fog aurora snow starfield embers wallpaper background"),
+    (DashPage::Ambient, "Ambient Scene", "Target", "ambient overlay screen monitor display"),
+    (DashPage::Ambient, "Ambient Scene", "Backdrop color", "ambient backdrop color background"),
+    (DashPage::Ambient, "Ambient Scene", "Backdrop opacity", "ambient opacity"),
+    (DashPage::Ambient, "Ambient Scene", "Intensity", "ambient intensity"),
+    (DashPage::Ambient, "Ambient Scene", "Speed", "ambient speed animation"),
+    (DashPage::Ambient, "Ambient Scene", "Wind", "ambient wind direction"),
+    (DashPage::Ambient, "Ambient Scene", "Tint color", "ambient tint color"),
+    (DashPage::Ambient, "Ambient Scene", "Vignette", "ambient vignette dark edges"),
+    (DashPage::Ambient, "Ambient Texts", "Ambient Texts", "ambient text texts font size color position shadow uppercase"),
+    (DashPage::Ambient, "Ambient Media", "Show now playing", "ambient media music now playing"),
+    (DashPage::Ambient, "Ambient Media", "Opacity", "ambient media opacity"),
     // --- Dynamic Island ---
     (DashPage::Island, "Dynamic Island", "Show Dynamic Island on desktop", "island"),
     (DashPage::Island, "Dynamic Island", "Pin in front of the taskbar", "island pin taskbar bar"),
@@ -246,6 +260,16 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::AppSettings, "Contributors", "Contributors", "github coffee buy me a coffee walkoud xstoudi contributors"),
 ];
 
+/// Un onglet de plugin n'est visible que si son plugin est actif.
+fn page_visible_with(page: DashPage, island: bool, mac: bool, amb: bool) -> bool {
+    match page {
+        DashPage::Island => island,
+        DashPage::Macros => mac,
+        DashPage::Ambient => amb,
+        _ => true,
+    }
+}
+
 fn dash_page_title(page: DashPage) -> &'static str {
     match page {
         DashPage::Dashboard => "Dashboard",
@@ -257,6 +281,7 @@ fn dash_page_title(page: DashPage) -> &'static str {
         DashPage::Plugins => "Plugins Manager",
         DashPage::Island => "Dynamic Island",
         DashPage::Macros => "Macros",
+        DashPage::Ambient => "Ambient Scene",
         DashPage::AppSettings => "App Settings",
     }
 }
@@ -501,6 +526,7 @@ enum NavIcon {
     Plugins,
     Island,
     Macros,
+    Ambient,
     Reboot,
     AppSettings,
 }
@@ -558,6 +584,22 @@ fn paint_nav_icon(p: &egui::Painter, r: Rect, icon: NavIcon, c: Color32) {
         NavIcon::Island => {
             p.rect_filled(rr(2.0, 2.0, 20.0, 10.0), CornerRadius::same(5), c);
             p.rect_filled(rr(2.0, 14.0, 9.0, 8.0), CornerRadius::same(4), c);
+        }
+        NavIcon::Ambient => {
+            // Aurore / vagues.
+            p.line_segment([pt(3.0, 16.0), pt(21.0, 16.0)], Stroke::new(1.6, c));
+            let wave = |y0: f32, amp: f32, ph: f32| {
+                let mut prev = pt(2.0, y0);
+                for i in 1..=10 {
+                    let u = i as f32 / 10.0;
+                    let cur = pt(2.0 + u * 20.0, y0 + (u * 6.0 + ph).sin() * amp);
+                    p.line_segment([prev, cur], Stroke::new(1.6, c));
+                    prev = cur;
+                }
+            };
+            wave(11.0, 3.0, 0.0);
+            wave(7.0, 2.4, 1.4);
+            p.circle_filled(pt(17.5, 4.5), 1.4, c);
         }
         NavIcon::Macros => {
             // Touche de clavier / raccourci.
@@ -848,6 +890,10 @@ impl ThemeStyle {
         }
         c.container_theme_name = self.name.clone();
     }
+}
+
+fn theme_targets_container(c: &Container) -> bool {
+    !c.is_curtain_mode
 }
 
 fn all_theme_styles() -> Vec<ThemeStyle> {
@@ -1567,6 +1613,7 @@ enum PluginKind {
     Gadget(GadgetKind),
     Island,
     Macro,
+    Ambient,
 }
 
 #[derive(Clone, Copy)]
@@ -1580,7 +1627,7 @@ struct PluginDef {
     widget: &'static str,
 }
 
-fn plugin_defs() -> [PluginDef; 8] {
+fn plugin_defs() -> [PluginDef; 9] {
     [
         PluginDef {
             kind: PluginKind::Gadget(GadgetKind::Clock),
@@ -1652,6 +1699,15 @@ fn plugin_defs() -> [PluginDef; 8] {
             version: "1.0.0",
             author: "Palisades Team",
             desc: "Record a hotkey (key combination or single key) to open an app, shortcut, folder, URL or run a command. Disabled by default.",
+            widget: "",
+        },
+        PluginDef {
+            kind: PluginKind::Ambient,
+            key: crate::core::config::PLUGIN_AMBIENT,
+            name: "Ambient Scene",
+            version: "1.0.0",
+            author: "Palisades Team",
+            desc: "Full-screen procedural ambience (rain, thunderstorm, fog, aurora, snow, starfield, embers) with custom texts and a now playing card. Overlay background or fullscreen on the monitor of your choice. Disabled by default.",
             widget: "",
         },
     ]
@@ -1818,6 +1874,16 @@ impl PalisadesApp {
         }
     }
 
+    pub(super) fn page_visible(&self, page: DashPage) -> bool {
+        let s = &self.config.settings;
+        page_visible_with(
+            page,
+            s.plugin_enabled(PLUGIN_ISLAND),
+            s.plugin_enabled(PLUGIN_MACRO),
+            s.plugin_enabled(PLUGIN_AMBIENT),
+        )
+    }
+
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
 
         if ui.ctx().input(|i| i.viewport().close_requested()) {
@@ -1825,6 +1891,13 @@ impl PalisadesApp {
         }
 
         arctic_style(ui);
+        // Un onglet de plugin desactive n'existe pas : si la page courante
+        // vient d'etre masquee (plugin coupe), on revient sur Plugins Manager.
+        if !self.page_visible(self.dash_page) {
+            self.dash_page = DashPage::Plugins;
+            self.dash_page_search.clear();
+            self.dash_match_key.clear();
+        }
 
         // Ferme le menu New + si clic en dehors.
         if self.new_menu.is_some() && ui.ctx().input(|i| i.pointer.any_click()) {
@@ -1850,6 +1923,23 @@ impl PalisadesApp {
         let mut nav_section: Option<&'static str> = None;
         let mut nav_label: Option<&'static str> = None;
         let mut do_reboot = false;
+        let nav_enabled = (
+            self.config.settings.plugin_enabled(PLUGIN_ISLAND),
+            self.config.settings.plugin_enabled(PLUGIN_MACRO),
+            self.config.settings.plugin_enabled(PLUGIN_AMBIENT),
+        );
+        let nav_pages: [(DashPage, &str, NavIcon, &str); 10] = [
+            (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
+            (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
+            (DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
+            (DashPage::DeskSettings, "Desk Settings", NavIcon::Desk, "DeskBtn"),
+            (DashPage::Snapshots, "Snapshots", NavIcon::Snapshots, "SnapshotsBtn"),
+            (DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
+            (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
+            (DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
+            (DashPage::Macros, "Macros", NavIcon::Macros, "MacrosBtn"),
+            (DashPage::Ambient, "Ambient Scene", NavIcon::Ambient, "AmbientBtn"),
+        ];
         egui::Panel::left("dash_nav")
             .exact_size(220.0)
             .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
@@ -1908,13 +1998,19 @@ impl PalisadesApp {
                         if !query.is_empty() {
                             let results = dash_search_results(&query, true, dash_page);
                             for (page, section, label) in &results {
+                                if !page_visible_with(*page, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
+                                    continue;
+                                }
                                 if search_result_row(ui, dash_page_title(*page), label) {
                                     nav_pick = Some(*page);
                                     nav_section = Some(section);
                                     nav_label = Some(label);
                                 }
                             }
-                            if results.is_empty() {
+                            let any_visible = results.iter().any(|(p, _, _)| {
+                                page_visible_with(*p, nav_enabled.0, nav_enabled.1, nav_enabled.2)
+                            });
+                            if !any_visible {
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     ui.add_space(24.0);
@@ -1922,18 +2018,10 @@ impl PalisadesApp {
                                 });
                             }
                         } else {
-                        let pages: [(DashPage, &str, NavIcon, &str); 9] = [
-                            (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
-                            (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
-                            (DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
-                            (DashPage::DeskSettings, "Desk Settings", NavIcon::Desk, "DeskBtn"),
-                            (DashPage::Snapshots, "Snapshots", NavIcon::Snapshots, "SnapshotsBtn"),
-                            (DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
-                            (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
-                            (DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
-                            (DashPage::Macros, "Macros", NavIcon::Macros, "MacrosBtn"),
-                        ];
-                        for (page, label, icon, key) in pages {
+                        for (page, label, icon, key) in nav_pages {
+                            if !page_visible_with(page, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
+                                continue;
+                            }
                             let tex = Self::nav_icon_tex(ui.ctx(), cache, key);
                             ui.add_space(4.0);
                             if sidebar_button(ui, label, tex.as_ref(), icon, dash_page == page) {
@@ -2168,6 +2256,7 @@ impl PalisadesApp {
                         DashPage::Plugins => self.page_plugins(ui, &remove_g),
                         DashPage::Island => self.page_island(ui),
                         DashPage::Macros => self.page_macros(ui),
+                        DashPage::Ambient => self.page_ambient(ui),
                         DashPage::AppSettings => self.page_app(ui),
                     }
                     // Localise le libellé exact du réglage ciblé dans les shapes
@@ -4856,6 +4945,7 @@ impl PalisadesApp {
             .config
             .containers
             .iter()
+            .filter(|c| theme_targets_container(c))
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
         if containers.is_empty() {
@@ -4913,11 +5003,25 @@ impl PalisadesApp {
             .stroke(Stroke::new(1.0, GUI_BORDER))
             .min_size(Vec2::new(btn_w, 30.0));
             if ui.add_enabled(selected_n > 0, apply_btn).clicked() {
+                let mut applied = 0usize;
                 for c in self.config.containers.iter_mut() {
+                    // Le mode curtain garde son style : on ne l'ecrase pas.
+                    if !theme_targets_container(c) {
+                        continue;
+                    }
                     if self.theme_checked.contains(&c.id) {
                         cur.apply_to(c);
+                        applied += 1;
                     }
                 }
+                self.theme_status = crate::i18n::tr_fmt(
+                    "Applied '{}' to {} container(s)",
+                    &[cur.name.clone(), applied.to_string()],
+                );
+                if let Some(octx) = self.overlay_ctx.as_ref() {
+                    octx.request_repaint();
+                }
+                ui.ctx().request_repaint();
                 *changed = true;
             }
         }
@@ -5255,8 +5359,245 @@ impl PalisadesApp {
                                 self.dash_match_key.clear();
                             }
                         }
+                        PluginKind::Ambient => {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Each plugin has its own settings page in the sidebar."))
+                                    .size(11.0)
+                                    .color(SMALL),
+                            );
+                            ui.add_space(6.0);
+                            let btn = egui::Button::new(egui::RichText::new(crate::i18n::tr("Open Ambient Settings")).color(ACCENT))
+                                .fill(GUI_CARD)
+                                .stroke(Stroke::new(1.0, GUI_BORDER))
+                                .min_size(Vec2::new(inner, 30.0));
+                            if ui.add(btn).clicked() {
+                                self.dash_page = DashPage::Ambient;
+                                self.dash_page_search.clear();
+                                self.dash_match_key.clear();
+                            }
+                        }
                     }
                 });
+        }
+
+        fn page_ambient(&mut self, ui: &mut Ui) {
+            ui.label(egui::RichText::new(crate::i18n::tr("Ambient Scene")).size(28.0).strong().color(GUI_TEXT));
+            ui.add_space(8.0);
+            let mut changed = false;
+            {
+                let s = &mut self.config.settings;
+                arctic_card_if(ui, "Ambient Scene", |ui| {
+                    let mut on = s.plugin_enabled(PLUGIN_AMBIENT);
+                    if arctic_switch(ui, &mut on, "Enable Ambient Scene") {
+                        s.plugins_enabled.insert(PLUGIN_AMBIENT.to_string(), on);
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(crate::i18n::tr("Scene"));
+                        let cur_label = crate::window::ambient::scene_label(&s.ambient_scene);
+                        egui::ComboBox::from_id_salt("ambient_scene_combo")
+                            .width(190.0)
+                            .selected_text(cur_label)
+                            .show_ui(ui, |ui| {
+                                for (key, label) in crate::window::ambient::SCENES {
+                                    if ui
+                                        .selectable_value(&mut s.ambient_scene, key.to_string(), label)
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        let key_now = crate::window::ambient::scene_key(&s.ambient_scene);
+                        ui.label(
+                            egui::RichText::new(format!("#{}", key_now))
+                                .size(10.0)
+                                .color(SMALL),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(crate::i18n::tr("Target"));
+                        let target_label = if s.ambient_target.eq_ignore_ascii_case("overlay") {
+                            "Overlay (desktop background)"
+                        } else {
+                            "Fullscreen window"
+                        };
+                        egui::ComboBox::from_id_salt("ambient_target_combo")
+                            .width(220.0)
+                            .selected_text(crate::i18n::tr(target_label))
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_value(
+                                        &mut s.ambient_target,
+                                        "overlay".to_string(),
+                                        crate::i18n::tr("Overlay (desktop background)"),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                if ui
+                                    .selectable_value(
+                                        &mut s.ambient_target,
+                                        "screen".to_string(),
+                                        crate::i18n::tr("Fullscreen window"),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            });
+                    });
+                    if s.ambient_target.eq_ignore_ascii_case("screen") {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(crate::i18n::tr("Monitor"));
+                            let mons = crate::platform::dwm::monitors();
+                            if s.ambient_monitor >= mons.len() {
+                                s.ambient_monitor = 0;
+                            }
+                            let cur = mons
+                                .get(s.ambient_monitor)
+                                .map(|(x, y, w, h)| format!("Monitor {} ({}x{} @ {}, {})", s.ambient_monitor + 1, w, h, x, y))
+                                .unwrap_or_else(|| "Monitor 1".to_string());
+                            egui::ComboBox::from_id_salt("ambient_monitor_combo")
+                                .width(300.0)
+                                .selected_text(cur)
+                                .show_ui(ui, |ui| {
+                                    for (i, (x, y, w, h)) in mons.iter().enumerate() {
+                                        if ui
+                                            .selectable_value(
+                                                &mut s.ambient_monitor,
+                                                i,
+                                                format!("Monitor {} ({}x{} @ {}, {})", i + 1, w, h, x, y),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Esc or the X button closes it"))
+                                    .size(10.0)
+                                    .color(SMALL),
+                            );
+                        });
+                    }
+                    ui.add_space(6.0);
+                    let lbl = crate::i18n::tr("Backdrop color");
+                    changed |= hex_field(ui, &lbl, &mut s.ambient_backdrop_color);
+                    changed |= arctic_slider(ui, &mut s.ambient_backdrop_opacity, 0.0, 100.0, "Backdrop opacity");
+                    changed |= arctic_slider(ui, &mut s.ambient_intensity, 0.0, 100.0, "Intensity");
+                    changed |= arctic_slider(ui, &mut s.ambient_speed, 10.0, 300.0, "Speed");
+                    changed |= arctic_slider(ui, &mut s.ambient_wind, -100.0, 100.0, "Wind");
+                    let lbl = crate::i18n::tr("Tint color");
+                    changed |= hex_field(ui, &lbl, &mut s.ambient_tint_color);
+                    changed |= arctic_slider(ui, &mut s.ambient_vignette, 0.0, 100.0, "Vignette");
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(crate::i18n::tr("Effect area (% of screen)")).size(11.0).color(MUTED));
+                    changed |= arctic_slider(ui, &mut s.ambient_fx_x, 0.0, 90.0, "Effect X (%)");
+                    changed |= arctic_slider(ui, &mut s.ambient_fx_y, 0.0, 90.0, "Effect Y (%)");
+                    changed |= arctic_slider(ui, &mut s.ambient_fx_w, 5.0, 100.0, "Effect width (%)");
+                    changed |= arctic_slider(ui, &mut s.ambient_fx_h, 5.0, 100.0, "Effect height (%)");
+                });
+                arctic_card_if(ui, "Ambient Media", |ui| {
+                    changed |= arctic_switch(ui, &mut s.ambient_media_enabled, "Show now playing");
+                    changed |= arctic_switch(ui, &mut s.ambient_media_controls, "Show playback controls");
+                    changed |= arctic_switch(ui, &mut s.ambient_media_seek, "Allow click to seek");
+                    changed |= arctic_slider(ui, &mut s.ambient_media_x, 0.0, 95.0, "Media X (%)");
+                    changed |= arctic_slider(ui, &mut s.ambient_media_y, 0.0, 95.0, "Media Y (%)");
+                    changed |= arctic_slider(ui, &mut s.ambient_media_width, 240.0, 900.0, "Media width");
+                    changed |= arctic_slider(ui, &mut s.ambient_media_opacity, 0.0, 100.0, "Media opacity");
+                    if ui.button(crate::i18n::tr("Place at bottom")).clicked() {
+                        s.ambient_media_x = 6.0;
+                        s.ambient_media_y = 82.0;
+                        s.ambient_media_width = 420.0;
+                        changed = true;
+                    }
+                });
+                let mut remove_text: Option<usize> = None;
+                arctic_card_if(ui, "Ambient Texts", |ui| {
+                    if ui.button(crate::i18n::tr("Add Text")).clicked() {
+                        let mut t = crate::core::config::AmbientText::default();
+                        t.text = crate::i18n::tr("Text");
+                        s.ambient_texts.push(t);
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    if s.ambient_texts.is_empty() {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr("No ambient texts. Add one and place it anywhere on screen."))
+                                .size(11.0)
+                                .color(SMALL),
+                        );
+                    }
+                    for (i, t) in s.ambient_texts.iter_mut().enumerate() {
+                        ui.push_id(("ambient_text", i), |ui| {
+                            Frame::new()
+                                .fill(Color32::from_rgb(0x0B, 0x0F, 0x13))
+                                .stroke(Stroke::new(1.0, GUI_BORDER))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(crate::i18n::tr("Text"));
+                                        changed |= arctic_text_edit(ui, &mut t.text, 220.0, "Ambient");
+                                        if ui.button(crate::i18n::tr("Delete")).clicked() {
+                                            remove_text = Some(i);
+                                        }
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(crate::i18n::tr("Font"));
+                                        let cur = match t.font.to_ascii_lowercase().as_str() {
+                                            "light" => "Light",
+                                            "monospace" => "Monospace",
+                                            "proportional" => "Regular",
+                                            _ => "Semibold",
+                                        };
+                                        egui::ComboBox::from_id_salt("amb_text_font")
+                                            .width(120.0)
+                                            .selected_text(cur)
+                                            .show_ui(ui, |ui| {
+                                                for (k, l) in [
+                                                    ("semibold", "Semibold"),
+                                                    ("proportional", "Regular"),
+                                                    ("light", "Light"),
+                                                    ("monospace", "Monospace"),
+                                                ] {
+                                                    if ui
+                                                        .selectable_value(&mut t.font, k.to_string(), l)
+                                                        .changed()
+                                                    {
+                                                        changed = true;
+                                                    }
+                                                }
+                                            });
+                                        let lbl = crate::i18n::tr("Color");
+                                        changed |= hex_field(ui, &lbl, &mut t.color);
+                                    });
+                                    changed |= arctic_slider(ui, &mut t.x, -10.0, 100.0, "Position X (%)");
+                                    changed |= arctic_slider(ui, &mut t.y, -10.0, 100.0, "Position Y (%)");
+                                    changed |= arctic_slider(ui, &mut t.size, 8.0, 220.0, "Font size");
+                                    changed |= arctic_slider(ui, &mut t.opacity, 0.0, 100.0, "Opacity");
+                                    ui.horizontal_wrapped(|ui| {
+                                        changed |= ui.checkbox(&mut t.shadow, crate::i18n::tr("Shadow")).changed();
+                                        changed |= ui.checkbox(&mut t.uppercase, crate::i18n::tr("Uppercase")).changed();
+                                    });
+                                });
+                        });
+                    }
+                });
+                if let Some(i) = remove_text {
+                    if i < s.ambient_texts.len() {
+                        s.ambient_texts.remove(i);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                self.mark_dirty();
+            }
         }
 
         fn page_macros(&mut self, ui: &mut Ui) {
@@ -5290,43 +5631,23 @@ impl PalisadesApp {
                 return;
             }
             let mut changed = false;
-            // Enregistrement du raccourci : la premiere touche non modificateur
-            // pressée dans le dashboard devient le declencheur (Echap annule).
+            // Enregistrement via le hook clavier global : capture toutes les
+            // touches jusqu'au relachement complet (combinaisons arbitraires,
+            // AltGr, Win, deux touches, touche seule ; Echap annule).
             if let Some(ri) = self.macro_recording {
                 if ri >= self.config.macros.len() {
                     self.macro_recording = None;
-                } else {
-                    let captured = ui.input(|i| {
-                        for ev in &i.events {
-                            if let egui::Event::Key { key, pressed: true, modifiers, .. } = ev {
-                                if *key == egui::Key::Escape
-                                    && !modifiers.ctrl
-                                    && !modifiers.alt
-                                    && !modifiers.shift
-                                {
-                                    return Some(Err(()));
-                                }
-                                if let Some(kname) = macro_key_name(*key) {
-                                    return Some(Ok((*modifiers, kname)));
-                                }
-                            }
-                        }
-                        None
-                    });
-                    match captured {
-                        Some(Err(())) => {
-                            self.macro_recording = None;
-                            ui.ctx().request_repaint();
-                        }
-                        Some(Ok((mods, key))) => {
-                            self.config.macros[ri].hotkey = format_macro_hotkey(mods, &key);
-                            self.macro_recording = None;
-                            changed = true;
-                        }
-                        None => {
-                            ui.ctx().request_repaint();
-                        }
+                    crate::platform::hotkeys::cancel_record();
+                } else if let Some(res) = crate::platform::hotkeys::take_record_result() {
+                    if let Ok(chord) = res {
+                        self.config.macros[ri].hotkey = chord;
+                        changed = true;
                     }
+                    self.macro_recording = None;
+                } else if crate::platform::hotkeys::record_active() {
+                    ui.ctx().request_repaint();
+                } else {
+                    self.macro_recording = None;
                 }
             }
             arctic_card_named(ui, "Macros", |ui| {
@@ -5395,7 +5716,7 @@ impl PalisadesApp {
                                         start_rec = true;
                                     }
                                     if !m.hotkey.trim().is_empty()
-                                        && crate::platform::hotkeys::parse_hotkey(&m.hotkey).is_none()
+                                        && !crate::platform::hotkeys::is_valid_chord(&m.hotkey)
                                     {
                                         ui.label(
                                             egui::RichText::new(crate::i18n::tr("Unsupported shortcut"))
@@ -5420,6 +5741,34 @@ impl PalisadesApp {
                                                 }
                                             }
                                         });
+                                    if m.action == "command" {
+                                        ui.label(crate::i18n::tr("Shell"));
+                                        let cur_shell = if m.shell.eq_ignore_ascii_case("powershell") {
+                                            "PowerShell"
+                                        } else {
+                                            "CMD"
+                                        };
+                                        egui::ComboBox::from_id_salt(("macro_shell", i))
+                                            .width(130.0)
+                                            .selected_text(cur_shell)
+                                            .show_ui(ui, |ui| {
+                                                let mut v = if m.shell.eq_ignore_ascii_case("powershell") {
+                                                    "powershell".to_string()
+                                                } else {
+                                                    "cmd".to_string()
+                                                };
+                                                if ui.selectable_value(&mut v, "cmd".to_string(), "CMD").changed() {
+                                                    m.shell = v;
+                                                    changed = true;
+                                                } else if ui
+                                                    .selectable_value(&mut v, "powershell".to_string(), "PowerShell")
+                                                    .changed()
+                                                {
+                                                    m.shell = v;
+                                                    changed = true;
+                                                }
+                                            });
+                                    }
                                 });
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(crate::i18n::tr("Target"));
@@ -5456,9 +5805,12 @@ impl PalisadesApp {
                     }
                     if start_rec {
                         self.macro_recording = Some(i);
+                        crate::platform::hotkeys::begin_record();
+                        ui.ctx().request_repaint();
                     }
                     if cancel_rec {
                         self.macro_recording = None;
+                        crate::platform::hotkeys::cancel_record();
                     }
                 }
                 if let Some(i) = remove {
@@ -8483,6 +8835,9 @@ impl PalisadesApp {
 
     pub(super) fn draw_nowplaying_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let media = self.media.clone();
+        let cmd = self.media_cmd.clone();
+        let tex = self.media_tex.clone();
         let st = &self.config.settings;
         let show_cover = st.nowplaying_show_cover;
         let show_controls = st.nowplaying_show_controls;
@@ -8495,6 +8850,7 @@ impl PalisadesApp {
         } else {
             theme::parse_color(&st.nowplaying_bg_color, 0.95)
         };
+        let bar_bg = Color32::from_rgba_unmultiplied(bar_bg.r(), bar_bg.g(), bar_bg.b(), 238);
         let bar_fg = if dark {
             Color32::WHITE
         } else {
@@ -8503,76 +8859,219 @@ impl PalisadesApp {
         let bar_accent = theme::parse_color(&st.nowplaying_accent_color, 1.0);
         let bar_buttons = theme::parse_color(&st.nowplaying_buttons_color, 1.0);
         let layout = st.nowplaying_layout.to_lowercase();
+        let slim = layout == "taskbarslim" || layout == "compact";
+        let mut close_bar = false;
+        let mut seek_to: Option<f64> = None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
-                Frame::new()
-                    .fill(bar_bg)
-                    .stroke(Stroke::new(1.0, bar_accent))
-                    .corner_radius(CornerRadius::same(26))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if show_cover {
-                                match &self.media_tex {
-                                    Some(t) => {
-                                        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
-                                            .fit_to_exact_size(Vec2::new(34.0, 34.0));
-                                        ui.add(img);
-                                    }
-                                    None => {
-                                        ui.label(egui::RichText::new(self.media.title.chars().next().unwrap_or('?').to_string()).size(18.0).strong().color(bar_fg));
-                                    }
-                                }
+                let full = ui.max_rect();
+                let area = full.shrink2(Vec2::new(4.0, 3.0));
+                let p = ui.painter().clone();
+                // Ombre portee + verre.
+                p.rect_filled(
+                    area.translate(Vec2::new(0.0, 2.0)),
+                    CornerRadius::same(24),
+                    Color32::from_black_alpha(90),
+                );
+                p.rect_filled(area, CornerRadius::same(24), bar_bg);
+                // Reflet superieur doux.
+                let mut gloss = area;
+                gloss.set_height((area.height() * 0.5).max(1.0));
+                p.rect_filled(
+                    gloss,
+                    CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 },
+                    Color32::from_white_alpha(10),
+                );
+                // Halo accent derriere la jaquette.
+                let cover_sz = if slim { 28.0 } else { 36.0 };
+                let cover_x = area.left() + 14.0;
+                let cover_rect = Rect::from_min_size(
+                    Pos2::new(cover_x, area.center().y - cover_sz * 0.5),
+                    Vec2::new(cover_sz, cover_sz),
+                );
+                if show_cover {
+                    p.circle_filled(
+                        Pos2::new(cover_rect.center().x, cover_rect.center().y + 1.0),
+                        cover_sz * 0.72,
+                        Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 46),
+                    );
+                }
+                // Contour lumineux.
+                p.rect_stroke(
+                    area,
+                    CornerRadius::same(24),
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 120)),
+                    egui::StrokeKind::Inside,
+                );
+                // Rappel accent a gauche.
+                p.rect_filled(
+                    Rect::from_min_size(Pos2::new(area.left() + 3.0, area.top() + 12.0), Vec2::new(2.0, area.height() - 24.0)),
+                    CornerRadius::same(1),
+                    Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 200),
+                );
+                let mut text_left = area.left() + 20.0;
+                if show_cover {
+                    if let Some(t) = &tex {
+                        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
+                            .fit_to_exact_size(cover_rect.size())
+                            .corner_radius(CornerRadius::same(10));
+                        ui.put(cover_rect, img);
+                    } else {
+                        p.rect_filled(cover_rect, CornerRadius::same(10), Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 60));
+                        let init = media.title.chars().next().unwrap_or('?').to_uppercase().to_string();
+                        p.text(cover_rect.center(), Align2::CENTER_CENTER, init, semibold(cover_sz * 0.46), bar_fg);
+                    }
+                    p.rect_stroke(
+                        cover_rect,
+                        CornerRadius::same(10),
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+                        egui::StrokeKind::Inside,
+                    );
+                    text_left = cover_rect.right() + 10.0;
+                }
+                // Droite : X, poignee, controles.
+                let xr = Rect::from_center_size(Pos2::new(area.right() - 16.0, area.center().y), Vec2::new(22.0, 22.0));
+                let x_resp = ui.interact(xr, ui.id().with("npbar_close"), Sense::click());
+                if x_resp.hovered() {
+                    p.circle_filled(xr.center(), 11.0, Color32::from_rgba_unmultiplied(220, 70, 80, 200));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let xc = if x_resp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(150) };
+                p.line_segment([xr.center() + Vec2::new(-4.0, -4.0), xr.center() + Vec2::new(4.0, 4.0)], Stroke::new(1.6, xc));
+                p.line_segment([xr.center() + Vec2::new(4.0, -4.0), xr.center() + Vec2::new(-4.0, 4.0)], Stroke::new(1.6, xc));
+                if x_resp.clicked() {
+                    close_bar = true;
+                }
+                let mut right_limit = xr.left() - 6.0;
+                if show_resize {
+                    let hr = Rect::from_center_size(Pos2::new(right_limit - 7.0, area.center().y), Vec2::new(12.0, 26.0));
+                    for i in 0..3 {
+                        let y = hr.center().y - 6.0 + i as f32 * 6.0;
+                        p.circle_filled(Pos2::new(hr.center().x, y), 1.4, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 160));
+                    }
+                    right_limit = hr.left() - 6.0;
+                }
+                let mut controls_left = right_limit;
+                if show_controls && !media.is_empty() {
+                    let play_r = if slim { 14.0 } else { 15.0 };
+                    let side_r = if slim { 12.0 } else { 13.0 };
+                    let gap = 4.0;
+                    let play_c = Pos2::new(right_limit - play_r, area.center().y);
+                    let next_c = Pos2::new(play_c.x - play_r - gap - side_r, area.center().y);
+                    let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, area.center().y);
+                    for (kind, center, radius) in [
+                        (0u8, prev_c, side_r),
+                        (1u8, play_c, play_r + 1.0),
+                        (2u8, next_c, side_r),
+                    ] {
+                        let r = Rect::from_center_size(center, Vec2::new(radius * 2.0, radius * 2.0));
+                        let resp = ui.interact(r, ui.id().with(("npbar_ctrl", kind)), Sense::click());
+                        if kind == 1 {
+                            p.circle_filled(center, radius + 3.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 42));
+                            p.circle_filled(center, radius, if resp.hovered() { Color32::from_rgb(bar_accent.r().saturating_add(18), bar_accent.g().saturating_add(14), bar_accent.b().saturating_add(10)) } else { bar_accent });
+                            let ink = Color32::from_rgb(10, 16, 24);
+                            if media.playing {
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-3.2, 0.0), Vec2::new(3.0, 11.0)), CornerRadius::same(1), ink);
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(3.2, 0.0), Vec2::new(3.0, 11.0)), CornerRadius::same(1), ink);
+                            } else {
+                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-4.0, -6.5), center + Vec2::new(6.5, 0.0), center + Vec2::new(-4.0, 6.5)], ink, Stroke::NONE));
                             }
-                            ui.vertical(|ui| {
-                                if self.media.is_empty() {
-                                    ui.label(egui::RichText::new(crate::i18n::tr("No media")).color(Color32::from_rgb(180, 195, 210)));
-                                } else {
-                                    ui.label(egui::RichText::new(truncate_name(&self.media.title, 30)).strong().color(bar_fg));
-                                    if layout != "taskbarslim" && layout != "compact" {
-                                        ui.label(egui::RichText::new(truncate_name(&self.media.artist, 30)).small().color(Color32::from_rgb(160, 175, 190)));
-                                    }
-                                    if show_seek && self.media.duration_s > 0.0 {
-                                        let frac = (self.media.position_s / self.media.duration_s).clamp(0.0, 1.0) as f32;
-                                        ui.add(egui::ProgressBar::new(frac).fill(bar_accent).desired_width(220.0));
-                                    }
-                                    if show_app && !self.media.app.is_empty() {
-                                        ui.label(egui::RichText::new(&self.media.app).small().color(bar_accent));
-                                    }
-                                }
-                            });
-                            if show_controls && !self.media.is_empty() {
-                                let mc = self.media_cmd.clone();
-                                if ui.add(egui::Button::new(egui::RichText::new(crate::i18n::tr("<<")).color(bar_buttons)).fill(bar_accent)).clicked() {
-                                    let _ = mc.send(nowplaying::MediaCmd::Previous);
-                                }
-                                let lbl = if self.media.playing { "II" } else { ">" };
-                                if ui.add(egui::Button::new(egui::RichText::new(lbl).color(bar_buttons)).fill(bar_accent)).clicked() {
-                                    let _ = mc.send(nowplaying::MediaCmd::Toggle);
-                                }
-                                if ui.add(egui::Button::new(egui::RichText::new(crate::i18n::tr(">>")).color(bar_buttons)).fill(bar_accent)).clicked() {
-                                    let _ = mc.send(nowplaying::MediaCmd::Next);
-                                }
+                        } else {
+                            let bg_a = if resp.hovered() { 44 } else { 18 };
+                            p.circle_filled(center, radius, Color32::from_white_alpha(bg_a));
+                            let ic = if bar_buttons.a() == 0 { bar_fg } else { Color32::from_rgba_unmultiplied(bar_buttons.r(), bar_buttons.g(), bar_buttons.b(), 235) };
+                            if kind == 0 {
+                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-4.5, 0.0), center + Vec2::new(1.5, -5.0), center + Vec2::new(1.5, 5.0)], ic, Stroke::NONE));
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-5.0, 0.0), Vec2::new(1.8, 9.5)), CornerRadius::ZERO, ic);
+                            } else {
+                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(4.5, 0.0), center + Vec2::new(-1.5, -5.0), center + Vec2::new(-1.5, 5.0)], ic, Stroke::NONE));
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(5.0, 0.0), Vec2::new(1.8, 9.5)), CornerRadius::ZERO, ic);
                             }
-                            if show_resize {
-                                let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 24.0), Sense::hover());
-                                let p = ui.painter();
-                                for i in 0..3 {
-                                    let y = r.center().y - 6.0 + i as f32 * 6.0;
-                                    p.line_segment(
-                                        [Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)],
-                                        Stroke::new(1.5, bar_accent),
-                                    );
-                                }
+                        }
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            let _ = match kind {
+                                0 => cmd.send(nowplaying::MediaCmd::Previous),
+                                1 => cmd.send(nowplaying::MediaCmd::Toggle),
+                                _ => cmd.send(nowplaying::MediaCmd::Next),
+                            };
+                        }
+                    }
+                    controls_left = prev_c.x - side_r - 8.0;
+                }
+                let info_right = controls_left.max(text_left + 20.0);
+                let info_w = (info_right - text_left).max(20.0);
+                if media.is_empty() {
+                    p.text(
+                        Pos2::new(text_left, area.center().y),
+                        Align2::LEFT_CENTER,
+                        &crate::i18n::tr("No media playing"),
+                        semibold(12.0),
+                        Color32::from_white_alpha(150),
+                    );
+                } else {
+                    let chars = ((info_w / (if slim { 5.8 } else { 6.7 })) as usize).clamp(8, 48);
+                    let title = truncate_name(&media.title, chars);
+                    let show_bar = show_seek && media.duration_s > 0.0;
+                    let title_y = if show_bar {
+                        area.center().y - if slim { 3.0 } else { 7.0 }
+                    } else if !slim {
+                        area.center().y - 5.0
+                    } else {
+                        area.center().y
+                    };
+                    p.text(Pos2::new(text_left, title_y), Align2::LEFT_CENTER, &title, semibold(if slim { 11.5 } else { 13.0 }), bar_fg);
+                    if !slim {
+                        p.text(
+                            Pos2::new(text_left, title_y + 15.0),
+                            Align2::LEFT_CENTER,
+                            truncate_name(&media.artist, chars),
+                            FontId::proportional(10.5),
+                            Color32::from_white_alpha(140),
+                        );
+                    }
+                    if show_app && !media.app.is_empty() && !slim {
+                        let chip_txt = media.app.to_uppercase();
+                        let chip_w = (chip_txt.chars().count() as f32 * 5.4 + 12.0).min((info_w * 0.32).max(30.0));
+                        let chip = Rect::from_min_size(
+                            Pos2::new(info_right - chip_w, area.top() + 7.0),
+                            Vec2::new(chip_w, 13.0),
+                        );
+                        p.rect_filled(chip, CornerRadius::same(6), Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 46));
+                        p.text(chip.center(), Align2::CENTER_CENTER, truncate_name(&chip_txt, 12), semibold(7.5), bar_accent);
+                    }
+                    if show_bar {
+                        let frac = (media.position_s / media.duration_s).clamp(0.0, 1.0) as f32;
+                        let bar_y = area.bottom() - if slim { 6.5 } else { 8.5 };
+                        let bar = Rect::from_min_max(Pos2::new(text_left, bar_y - 1.5), Pos2::new(info_right, bar_y + 1.5));
+                        p.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(38));
+                        let mut fill = bar;
+                        fill.set_width(bar.width() * frac);
+                        p.rect_filled(fill, CornerRadius::same(2), bar_accent);
+                        let dot = Pos2::new(bar.left() + bar.width() * frac, bar_y);
+                        p.circle_filled(dot, 5.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 70));
+                        p.circle_filled(dot, 2.6, Color32::WHITE);
+                        let hit = Rect::from_min_max(Pos2::new(bar.left(), bar_y - 8.0), Pos2::new(bar.right(), bar_y + 8.0));
+                        let resp = ui.interact(hit, ui.id().with("npbar_seek"), Sense::click_and_drag());
+                        if resp.clicked() || resp.dragged() {
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                let f = ((pos.x - bar.left()) / bar.width().max(1.0)).clamp(0.0, 1.0) as f64;
+                                seek_to = Some(f * media.duration_s);
                             }
-                            if ui.small_button(crate::i18n::tr("X")).clicked() {
-                                self.config.settings.now_playing_bar = false;
-                                self.mark_dirty();
-                            }
-                        });
-                    });
+                        }
+                    }
+                }
             });
+        if let Some(target) = seek_to {
+            let _ = cmd.send(nowplaying::MediaCmd::Seek(target));
+        }
+        if close_bar {
+            self.config.settings.now_playing_bar = false;
+            self.mark_dirty();
+        }
         // Clic droit : menu de la barre (dessiné dans l'overlay plein écran).
         if ctx.input(|i| i.pointer.secondary_pressed()) {
             let (cx, cy) = crate::platform::dwm::cursor_pos();
@@ -8590,6 +9089,23 @@ impl PalisadesApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_apply_skips_curtain_containers() {
+        let mut normal = crate::core::container::Container::default();
+        normal.header_color = "#111111".into();
+        let mut curtain = crate::core::container::Container::default();
+        curtain.is_curtain_mode = true;
+        curtain.header_color = "#222222".into();
+        assert!(theme_targets_container(&normal));
+        assert!(!theme_targets_container(&curtain));
+        let style = ThemeStyle::from_preset(&crate::core::theme::by_name("Dark"));
+        style.apply_to(&mut normal);
+        assert_eq!(normal.header_color, style.header);
+        // Le curtain n'est jamais cible par l'application de theme.
+        let before = curtain.header_color.clone();
+        assert_eq!(before, "#222222");
+    }
 
     #[test]
     fn dashboard_search_filters_all_or_current_page() {
