@@ -10,10 +10,11 @@ use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::sync::mpsc::Sender;
 
-pub const SCENES: [(&str, &str); 8] = [
+pub const SCENES: [(&str, &str); 9] = [
     ("rain", "Rain"),
     ("rain2", "Rain 2"),
     ("thunderstorm", "Thunderstorm"),
+    ("thunderstorm2", "Thunderstorm 2"),
     ("fog", "Fog"),
     ("aurora", "Aurora"),
     ("snow", "Snow"),
@@ -504,7 +505,7 @@ fn aurora_ribbon(
     seed: u32,
     alpha: f32,
 ) {
-    const N: usize = 64;
+    const N: usize = 96;
     const STOPS: [f32; 5] = [0.0, 0.14, 0.36, 0.68, 1.0];
     const PROF: [f32; 5] = [1.0, 0.88, 0.56, 0.26, 0.015];
     let d = t * speed;
@@ -811,6 +812,150 @@ fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
                         Stroke::new(1.0, fade(col, (1.0 - f) * 0.35 * (0.4 + k * 0.6))),
                     ));
                 }
+            }
+        }
+        "thunderstorm2" => {
+            let top = rgba(3, 6, 14, 0.97);
+            let bottom = mix(rgba(26, 38, 56, 0.94), tint, 0.16);
+            if !transparent {
+                vgrad(&p, r, top, bottom, 26);
+            }
+            // Lueur lointaine a l'horizon.
+            soft_ellipse(
+                &p,
+                Pos2::new(r.center().x, r.top() + r.height() * 0.76),
+                Vec2::new(r.width() * 0.68, r.height() * 0.22),
+                mix(Color32::from_rgb(86, 120, 160), tint, 0.38),
+                if transparent { 0.08 } else { 0.16 } * (0.4 + k),
+                4,
+            );
+            if show_clouds {
+                let far_dark = mix(Color32::from_rgb(54, 70, 94), tint, 0.22);
+                let far_light = mix(Color32::from_rgb(138, 162, 192), secondary, 0.14);
+                draw_cloud_deck(
+                    &p, r, t, speed, wind, k, 8200, 14, (0.0, 0.26), (0.24, 0.11),
+                    far_dark, far_light, 0.24, 0.011,
+                );
+                let mid_dark = mix(Color32::from_rgb(26, 36, 52), secondary, 0.14);
+                let mid_light = mix(Color32::from_rgb(108, 132, 164), tint, 0.28);
+                draw_cloud_deck(
+                    &p, r, t, speed, wind, k, 8400, 16, (-0.02, 0.27), (0.31, 0.14),
+                    mid_dark, mid_light, 0.40, 0.017,
+                );
+                let near_dark = mix(Color32::from_rgb(10, 15, 25), secondary, 0.16);
+                let near_light = mix(Color32::from_rgb(62, 82, 110), tint, 0.24);
+                draw_cloud_deck(
+                    &p, r, t, speed, wind, k, 8600, 12, (-0.03, 0.24), (0.39, 0.17),
+                    near_dark, near_light, 0.56, 0.024,
+                );
+                // Franges de pluie sous les nuages proches.
+                for i in 0..10 {
+                    let seed = 8800 + i as u32 * 43;
+                    let x = r.left()
+                        + (((hash(seed + 1) + t * speed * 0.009 * if i % 2 == 0 { 1.0 } else { -1.0 }) % 1.2 + 1.2) % 1.2 - 0.1)
+                            * r.width();
+                    let y = r.top() + r.height() * (0.24 + hash(seed + 2) * 0.24);
+                    soft_ellipse(
+                        &p,
+                        Pos2::new(x, y),
+                        Vec2::new(r.width() * 0.10, r.height() * 0.21),
+                        mix(Color32::from_rgb(48, 66, 92), tint, 0.22),
+                        0.11 * (0.4 + k),
+                        4,
+                    );
+                }
+            }
+            // Eclair : cycle rapide, double flash, fourche ramifiee.
+            let cyc = t * speed * 0.62 + 4.2;
+            let slot = cyc.floor() as u32;
+            let frac = cyc - cyc.floor();
+            let at = 0.10 + hash(slot * 47 + 3) * 0.55;
+            let dur = 0.16;
+            if frac > at && frac < at + dur {
+                let f = (frac - at) / dur;
+                let flick = (0.45 + 0.55 * (f * 33.0).sin().abs()) * (1.0 - f * 0.55);
+                let flash = flick * (0.55 + 0.45 * k);
+                let ox = 0.14 + hash(slot * 53 + 5) * 0.72;
+                // Lueur d'orage dans les nuages + flash plein ecran.
+                soft_ellipse(
+                    &p,
+                    Pos2::new(r.left() + r.width() * ox, r.top() + r.height() * 0.18),
+                    Vec2::new(r.width() * 0.48, r.height() * 0.30),
+                    Color32::from_rgb(196, 220, 255),
+                    0.24 * flash,
+                    3,
+                );
+                if !transparent {
+                    p.rect_filled(r, CornerRadius::ZERO, rgba(205, 224, 255, 0.17 * flash));
+                }
+                if hash(slot * 59 + 1) > 0.18 {
+                    let mut x = r.left() + r.width() * ox;
+                    let mut y = r.top() + r.height() * 0.05;
+                    let mut pts = vec![Pos2::new(x, y)];
+                    for step in 0..11 {
+                        let seed_i = slot * 151 + step * 19;
+                        x += (hash(seed_i + 1) - 0.5) * r.width() * 0.07;
+                        y += r.height() * 0.064 * (0.72 + hash(seed_i + 2) * 0.55);
+                        pts.push(Pos2::new(x, y));
+                    }
+                    let draw_seg = |a: Pos2, b: Pos2, scale: f32, a0: f32| {
+                        p.line_segment([a, b], Stroke::new(8.0 * scale, rgba(140, 175, 255, 0.16 * a0)));
+                        p.line_segment([a, b], Stroke::new(2.6 * scale, rgba(225, 238, 255, 0.62 * a0)));
+                        p.line_segment([a, b], Stroke::new(1.0 * scale, rgba(255, 255, 255, 0.88 * a0)));
+                    };
+                    for w in 0..pts.len().saturating_sub(1) {
+                        draw_seg(pts[w], pts[w + 1], 1.0, flash);
+                    }
+                    // Branches secondaires depuis plusieurs noeuds de l'axe.
+                    for br in 0..3usize {
+                        let node = 2 + br * 3;
+                        if let Some(&a) = pts.get(node) {
+                            let side = if (slot as usize + br) % 2 == 0 { 1.0 } else { -1.0 };
+                            let mut bx = a.x;
+                            let mut by = a.y;
+                            let mut prev = a;
+                            for step in 0..4 {
+                                let seed_i = slot * 211 + br as u32 * 71 + step * 23;
+                                bx += side * (0.25 + hash(seed_i + 1) * 0.65) * r.width() * 0.062;
+                                by += r.height() * 0.050 * (0.7 + hash(seed_i + 2) * 0.5);
+                                let np = Pos2::new(bx, by);
+                                p.line_segment([prev, np], Stroke::new(4.5, rgba(140, 175, 255, 0.12 * flash)));
+                                p.line_segment([prev, np], Stroke::new(1.5, rgba(215, 232, 255, 0.48 * flash)));
+                                prev = np;
+                            }
+                        }
+                    }
+                }
+            }
+            draw_rain2_precip(&p, r, t, speed * 1.08, wind * 1.25, tint, k);
+            // Sol mouille avec reflets froids.
+            let ground = Rect::from_min_max(
+                Pos2::new(r.left(), r.top() + r.height() * 0.78),
+                r.max,
+            );
+            let ground_alpha = if transparent { 0.10 + k * 0.04 } else { 0.32 + k * 0.13 };
+            vgrad(
+                &p,
+                ground,
+                rgba(34, 52, 72, 0.0),
+                fade(mix(rgba(14, 24, 38, 1.0), tint, 0.14), ground_alpha),
+                10,
+            );
+            for i in 0..20 {
+                let seed = 8900 + i as u32 * 29;
+                let x = r.left()
+                    + (((hash(seed + 1) + t * speed * 0.005 * if i % 2 == 0 { 1.0 } else { -1.0 }) % 1.0 + 1.0) % 1.0)
+                        * r.width();
+                let y = r.top() + r.height() * (0.80 + hash(seed + 2) * 0.17);
+                let shimmer = 0.5 + 0.5 * (t * speed * 1.1 + seed as f32).sin();
+                soft_ellipse(
+                    &p,
+                    Pos2::new(x, y),
+                    Vec2::new(r.width() * (0.06 + hash(seed + 3) * 0.13), r.height() * 0.011),
+                    mix(Color32::from_rgb(170, 200, 238), tint, 0.30),
+                    0.10 * shimmer * (0.35 + k * 0.75),
+                    4,
+                );
             }
         }
         "rain2" => {

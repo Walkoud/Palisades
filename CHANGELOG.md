@@ -1,5 +1,13 @@
 # Changelog
 
+### Menus/sous-menus, renommage des curtains, Thunderstorm 2 et lissage MSAA (2026-12-22, 0.3.19)
+- **Menus clic droit** : les sous-menus (ex. Ambient Scene) ne restent plus ouverts en permanence : leur état est oublié quand le menu n'est plus affiché, et ils se referment dès que le pointeur quitte le panneau parent et le sous-menu. Plus de liste de scènes qui réapparaît ouverte à chaque clic droit.
+- **Renommage des conteneurs en rideau (collés au bord)** : double-clic sur la bande latérale (curtain gauche/droite) ouvre un champ de renommage flottant à côté de la bande (Entrée valide, Échap annule), et l'entrée « Rename » est ajoutée au menu clic droit des conteneurs. Plus besoin de passer par Edit Properties.
+- **Nouvelle scène Thunderstorm 2** : orage réaliste avec ciel d'orage, 3 couches de nuages volumiques, rideaux de pluie et 4 plans de gouttes, éclairs ramifiés (3 branches secondaires), double flash nuageux, ombre/reflets au sol ; compatible fond d'écran transparent et options de scène.
+- **Lissage (anti-aliasing)** : MSAA 4x activé sur le contexte de rendu (bords des rubans d'aurore, pluie et formes douces) et aurore portée à 96 segments.
+- **Macros** : capture AltGr terminée dès le relâchement des touches finales même si un relâchement de modificateur synthétique manque ; ouverture des URL fiabilisée (`ShellExecuteW`, repli `cmd start`, puis `rundll32`).
+- Version 0.3.19 ; 143 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Macros AltGr, Rain 2 hyper réaliste, fond d'écran transparent, 240 FPS et rendu lissé (2026-12-22, 0.3.18)
 - **Macros** : relâchement d'AltGr correctement apparié (VK génériques/non étendus) et nettoyage des touches fantômes (début/fin de capture + vérification `GetAsyncKeyState` quand un keyup est perdu) : les raccourcis F8, Espace, Alt+X et combinaisons se déclenchent de nouveau après une capture. Testé en runtime sur la release (F8/!/:/Alt+X).
 - **Rendu Ambient lissé** : dégradés verticaux en un seul mesh et halos/nuages en disques radiaux progressifs (fini les bandes et anneaux visibles/« pixels »), aurore à 64 segments.

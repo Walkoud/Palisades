@@ -21,20 +21,58 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn shell_execute(verb: &str, file: &str, params: &str) {
+fn shell_execute(verb: &str, file: &str, params: &str) -> isize {
     let v = wide(verb);
     let f = wide(file);
     let p = wide(params);
     let empty = wide("");
     unsafe {
-        let _ = ShellExecuteW(
+        ShellExecuteW(
             None,
             PCWSTR(v.as_ptr()),
             PCWSTR(f.as_ptr()),
             if params.is_empty() { PCWSTR(empty.as_ptr()) } else { PCWSTR(p.as_ptr()) },
             PCWSTR(empty.as_ptr()),
             SW_SHOWNORMAL,
-        );
+        )
+        .0 as isize
+    }
+}
+
+/// Ouvre une URL dans le navigateur par defaut avec plusieurs chemins de
+/// secours (ShellExecuteW, cmd start, rundll32) et journalise le resultat.
+pub fn open_url(url: &str) {
+    use std::os::windows::process::CommandExt;
+    if url.is_empty() {
+        return;
+    }
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let rc = shell_execute("open", url, "");
+    if rc > 32 {
+        crate::platform::dwm::log_line(&format!("open url via ShellExecute ({})", rc));
+        return;
+    }
+    let via_cmd = std::process::Command::new("cmd.exe")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(url)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if via_cmd.is_ok() {
+        crate::platform::dwm::log_line("open url via cmd start");
+        return;
+    }
+    let via_dll = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    match via_dll {
+        Ok(_) => crate::platform::dwm::log_line("open url via rundll32"),
+        Err(e) => crate::platform::dwm::log_line(&format!(
+            "open url FAILED rc={} cmd={:?} dll={}",
+            rc, via_cmd.err(), e
+        )),
     }
 }
 
@@ -44,16 +82,7 @@ pub fn launch(path: &str) {
     }
     let lower = path.to_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        // Ouvre l'URL via le gestionnaire de protocole Windows dans un
-        // processus separe (plus fiable que ShellExecuteW depuis la boucle UI
-        // quand Alt est encore enfonce au moment du declenchement du raccourci).
-        if std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", path])
-            .spawn()
-            .is_err()
-        {
-            shell_execute("open", path, "");
-        }
+        open_url(path);
         return;
     }
     if lower.ends_with(".exe") {
@@ -595,13 +624,6 @@ pub fn autostart_registered() -> bool {
         .and_then(|k| k.get_value::<String, _>("Palisades").ok())
         .map(|v| !v.trim().is_empty())
         .unwrap_or(false)
-}
-
-/// Ouvre une URL dans le navigateur/application par defaut.
-pub fn open_url(url: &str) {
-    if !url.is_empty() {
-        shell_execute("open", url, "");
-    }
 }
 
 pub fn set_autostart(enable: bool) -> Result<(), String> {

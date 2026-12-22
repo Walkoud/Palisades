@@ -340,8 +340,13 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     let font = FontId::proportional(FONT_SIZE);
 
     // État persistant par niveau : (index du sous-menu ouvert, rect du sous-menu au frame précédent)
-    let (mut open, _prev_sub_rect): (Option<usize>, Rect) =
-        ctx.data(|d| d.get_temp::<(Option<usize>, Rect)>(id)).unwrap_or((None, Rect::NOTHING));
+    let frame_nr = ctx.cumulative_frame_nr();
+    let (mut open, prev_sub_rect, prev_frame): (Option<usize>, Rect, u64) =
+        ctx.data(|d| d.get_temp::<(Option<usize>, Rect, u64)>(id))
+            .unwrap_or((None, Rect::NOTHING, u64::MAX));
+    if prev_frame.saturating_add(1) < frame_nr {
+        open = None;
+    }
 
     let mut clicked: Option<String> = None;
     let mut hovered_any: Option<usize> = None;
@@ -485,10 +490,16 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         });
 
     let panel_rect = area.response.rect;
+    let pointer = ctx.input(|i| i.pointer.hover_pos());
 
     if let Some(hi) = hovered_any {
         let has_children = matches!(entries.get(hi), Some(Entry::Item(it)) if !it.children.is_empty());
         open = if has_children { Some(hi) } else { None };
+    } else if open.is_some() {
+        let keep = pointer.is_some_and(|p| panel_rect.contains(p) || prev_sub_rect.contains(p));
+        if !keep {
+            open = None;
+        }
     }
     // Un sous-menu ouvert reste ouvert tant qu'un autre item n'est pas survolé :
     // traverser la marge vers les sous-menus imbriqués ne doit jamais le refermer.
@@ -513,7 +524,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     }
 
     let total = panel_rect.union(sub_rect);
-    ctx.data_mut(|d| d.insert_temp(id, (open, sub_rect)));
+    ctx.data_mut(|d| d.insert_temp(id, (open, sub_rect, frame_nr)));
     let clicked = if alpha >= 0.999 {
         clicked.or(sub_clicked)
     } else {

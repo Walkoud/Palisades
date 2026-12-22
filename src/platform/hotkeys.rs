@@ -484,15 +484,31 @@ fn finish_record(rec: &mut RecordState, chord: String) {
     }
 }
 
+fn is_modifier_token(t: &str) -> bool {
+    matches!(
+        t,
+        "LCtrl" | "RCtrl" | "LAlt" | "RAlt" | "LShift" | "RShift" | "LWin" | "RWin"
+    )
+}
+
 fn try_complete_record(rec: &mut RecordState) -> bool {
-    if rec.down.is_empty() && !rec.tokens.is_empty() {
+    // On termine des que toutes les touches finales (hors modificateurs) sont
+    // relachees : un relachement de modificateur synthetique manquant (AltGr
+    // notamment) ne bloque plus la capture, et la combinaison reste complete.
+    let non_mod_down = rec
+        .down
+        .values()
+        .any(|t| !is_modifier_token(t));
+    if !non_mod_down && !rec.tokens.is_empty() {
         let tokens: Vec<String> = rec.tokens.iter().cloned().collect();
         if let Some(chord) = canonical_from_tokens(tokens.iter().map(|s| s.as_str())) {
             finish_record(rec, chord);
             return true;
         }
         // Modificateurs seuls relaches : on repart de zero sans annuler.
-        rec.tokens.clear();
+        if rec.down.is_empty() {
+            rec.tokens.clear();
+        }
     }
     false
 }

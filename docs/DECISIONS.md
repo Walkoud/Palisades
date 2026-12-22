@@ -482,3 +482,11 @@ Decision : (1) `platform::hotkeys` tolere les keyups de modificateurs rapportes 
 Raison : retours utilisateur : les macros ne s'executaient toujours pas (touches fantomes/modificateurs bloques apres certains relachements, AltGr non capture, seul Espace declenchait) ; pixels/bandes visibles dans les scenes ; demande d'une pluie et de nuages hyper realistes, d'une pluie sur le fond d'ecran Windows de base et d'une limite FPS a 240.
 
 Consequence : aucune dependance nouvelle ; 142 tests verts (+ 2 tests reels ignores) ; 0.3.18.
+
+## ADR-067 - Sous-menus contextuels sans etat fantome, renommage des curtains lateraux, Thunderstorm 2 et MSAA (2026-12-22, accepte)
+
+Decision : (1) `app::menu::show` stocke son etat `(open, sub_rect, frame_nr)` et l'oublie si le menu n'a pas ete affiche au frame precedent (`cumulative_frame_nr`), et ferme le sous-menu des que le pointeur quitte le panneau parent et le sous-menu precedent. (2) Les conteneurs en `is_curtain_mode` de cote (gauche/droite) ouvrent le renommage au double-clic sur la bande (`strip_rect`) et affichent un champ flottant `TextEdit` a cote de la bande (Entree valide, Echap annule, perte de focus valide) ; l'action `Rename` est ajoutee au menu contextuel des conteneurs. (3) Nouvelle scene `thunderstorm2` (SCENES 9 entrees) : ciel d'orage, 3 couches `draw_cloud_deck`, `draw_rain2_precip`, cycle d'eclairs plus rapide avec fourche a 3 branches secondaires, lueur nuageuse et flash plein ecran, sol mouille et reflets, compatible `ambient_transparent_bg` et options de scene. (4) `eframe::NativeOptions.multisampling = 4` (MSAA) et `aurora_ribbon` a 96 colonnes. (5) `hotkeys::try_complete_record` termine des que les touches non-modificatrices sont relachees ; `shell::open_url` essaie `ShellExecuteW`, puis `cmd /C start`, puis `rundll32` avec logs.
+
+Raison : retours utilisateur : le sous-menu Ambient Scene restait ouvert a chaque clic droit et ne se fermait pas ; impossible de renommer les conteneurs colles au bord (curtains lateraux) sans passer par Edit Properties ; demande d'une scene Thunderstorm 2 ; pixels visibles sur l'aurore (demande d'anti-aliasing type jeux) ; AltGr et declenchement des triggers encore capricieux.
+
+Consequence : aucune dependance nouvelle ; 143 tests verts (+ 2 tests reels ignores) ; version 0.3.19.

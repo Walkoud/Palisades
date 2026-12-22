@@ -215,6 +215,7 @@ enum ContainerMenuAction {
     ToggleLock,
     ToggleAutoHide,
     ToggleCurtain,
+    Rename,
     EditProperties,
     Duplicate,
     DuplicateWithoutShortcuts,
@@ -1165,6 +1166,9 @@ impl PalisadesApp {
             }
             ContainerMenuAction::ToggleCurtain => {
                 self.config.containers[idx].is_curtain_mode = !self.config.containers[idx].is_curtain_mode;
+            }
+            ContainerMenuAction::Rename => {
+                self.editing_title = Some((idx, self.config.containers[idx].name.clone()));
             }
             ContainerMenuAction::EditProperties => {
                 self.selected_container = Some(idx);
@@ -7260,6 +7264,7 @@ impl PalisadesApp {
                         menu::Entry::check("lock", "Lock", c.is_locked),
                         menu::Entry::check("autohide", "Auto-Hide", c.auto_hide),
                         menu::Entry::sep(),
+                        menu::Entry::item("rename", "Rename"),
                         menu::Entry::item("edit", "Edit Properties"),
                         menu::Entry::item("duplicate", "Duplicate"),
                         menu::Entry::item("duplicate_clean", "Duplicate without shortcuts"),
@@ -7271,6 +7276,7 @@ impl PalisadesApp {
                         let ma = match id.as_str() {
                             "lock" => ContainerMenuAction::ToggleLock,
                             "autohide" => ContainerMenuAction::ToggleAutoHide,
+                            "rename" => ContainerMenuAction::Rename,
                             "edit" => ContainerMenuAction::EditProperties,
                             "duplicate" => ContainerMenuAction::Duplicate,
                             "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
@@ -7482,6 +7488,15 @@ impl PalisadesApp {
                                 painter.add(egui::Shape::Text(
                                     egui::epaint::TextShape::new(pos, galley, title_c).with_angle(angle),
                                 ));
+                            }
+                        }
+                        // Double-clic sur la bande : renommage en place (comme les
+                        // conteneurs classiques via leur header).
+                        if drag_resp.double_clicked() {
+                            if let Some(p) = drag_resp.interact_pointer_pos() {
+                                if strip_rect.contains(p) {
+                                    edit_start = true;
+                                }
                             }
                         }
                     }
@@ -8698,6 +8713,69 @@ impl PalisadesApp {
             }
         }
         let prof_cont_ms = prof_t_cont.elapsed().as_secs_f64() * 1000.0;
+        // Renommage en place d'un curtain lateral (colle au bord de l'ecran) :
+        // la bande de 34 px est trop etroite pour le champ, on l'affiche a cote.
+        if let Some((ei, mut buf)) = self.editing_title.clone() {
+            if let Some(cc) = self.config.containers.get(ei).cloned() {
+                if cc.is_curtain_mode && cc.is_visible {
+                    let side = overlay::curtain_side(&cc.curtain_direction);
+                    if side == "left" || side == "right" {
+                        let (rx, ry, rw, _rh) = overlay::container_rect(&cc, true, sw, sh, work_bottom);
+                        let edit_w = 200.0f32;
+                        let edit_h = 26.0f32;
+                        let raw_pos = if side == "left" {
+                            Pos2::new(rx + overlay::CURTAIN_STRIP + 6.0, ry + 8.0)
+                        } else {
+                            Pos2::new(rx + rw - overlay::CURTAIN_STRIP - edit_w - 6.0, ry + 8.0)
+                        };
+                        let edit_pos = Pos2::new(
+                            raw_pos.x.clamp(0.0, (sw - edit_w).max(0.0)),
+                            raw_pos.y.clamp(0.0, (sh - edit_h).max(0.0)),
+                        );
+                        let mut commit = false;
+                        let mut cancel = false;
+                        egui::Area::new(Id::new(("curtain_title_edit", ei)))
+                            .fixed_pos(edit_pos)
+                            .constrain(false)
+                            .order(egui::Order::Foreground)
+                            .show(ctx, |ui| {
+                                let er = Rect::from_min_size(edit_pos, Vec2::new(edit_w, edit_h));
+                                let out = ui.put(
+                                    er,
+                                    egui::TextEdit::singleline(&mut buf)
+                                        .font(semibold(11.0))
+                                        .text_color(Color32::WHITE)
+                                        .margin(egui::Margin::symmetric(4, 2)),
+                                );
+                                let ctx_changed = textedit::context_menu(ui, &out, &mut buf, false);
+                                let (enter, esc) = ui.input(|i| {
+                                    (
+                                        i.key_pressed(egui::Key::Enter),
+                                        i.key_pressed(egui::Key::Escape),
+                                    )
+                                });
+                                if esc {
+                                    cancel = true;
+                                } else if enter || (out.lost_focus() && !ctx_changed) {
+                                    commit = true;
+                                }
+                                if !out.has_focus() && !out.lost_focus() && !cancel && !commit {
+                                    out.request_focus();
+                                }
+                            });
+                        if cancel {
+                            self.editing_title = None;
+                        } else if commit {
+                            self.config.containers[ei].name = buf;
+                            self.editing_title = None;
+                            self.mark_dirty();
+                        } else {
+                            self.editing_title = Some((ei, buf));
+                        }
+                    }
+                }
+            }
+        }
         let prof_t_postcont = Instant::now();
         // Relâchement d'un drag : clamp + anti-collision une seule fois (comme le
         // .NET : ResolveCollisions au MouseUp), puis sauvegarde.
@@ -10305,7 +10383,8 @@ pub fn run() {
             .with_position([0.0, 0.0])
             .with_inner_size([1.0, 1.0]),
         renderer: eframe::Renderer::Glow,
-        multisampling: 0,
+        // Rendu lisse : MSAA 4x (bords des rubans d'aurore, pluie, formes douces).
+        multisampling: 4,
         // egui-winit est compilé sans la feature "clipboard" (arboard absent
         // offline) : on traduit nous-mêmes Ctrl+C/X/V via raw_input_hook et le
         // presse-papiers Windows (platform::shell).
@@ -11747,6 +11826,64 @@ mod tests {
             app.open_curtains.contains(&app.config.containers[0].id),
             "clic sur la bande ouvre le curtain"
         );
+    }
+
+    #[test]
+    fn side_curtain_double_click_renames_inline_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "Side".into();
+            c.x = 0.0;
+            c.y = 100.0;
+            c.width = 48.0;
+            c.height = 300.0;
+            c.is_curtain_mode = true;
+            c.is_curtain_pinned = true;
+            c.curtain_direction = "LeftToRight".into();
+            c.curtain_open_width = 300.0;
+            c.show_title = true;
+            c.auto_hide = false;
+            c.is_expanded = true;
+            c.shortcuts.clear();
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        let pos = Pos2::new(17.0, 160.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        for _ in 0..2 {
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| {
+                app.overlay_frame(ui.ctx())
+            });
+        }
+        assert_eq!(
+            app.editing_title.as_ref().map(|(i, _)| *i),
+            Some(0),
+            "double-clic sur la bande du curtain lateral ouvre le renommage"
+        );
+        // Frame de stabilisation : le champ flottant prend le focus.
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let key = |k: egui::Key| egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let mut evs: Vec<egui::Event> = (0..4).map(|_| key(egui::Key::Backspace)).collect();
+        evs.push(egui::Event::Text("Renamed".into()));
+        let _ = test_frame_events(&ctx, size, evs, |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![key(egui::Key::Enter)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert_eq!(app.config.containers[0].name, "Renamed");
+        assert!(app.editing_title.is_none(), "le renommage se termine sur Entree");
     }
 
     #[test]
@@ -13444,11 +13581,31 @@ mod tests {
         run(vec![ev_move(leaf)], &rect_cell);
         run(vec![ev_move(leaf)], &rect_cell);
         let r3 = *rect_cell.borrow();
-        let state3: (Option<usize>, Rect) = ctx
-            .data(|d| d.get_temp::<(Option<usize>, Rect)>(id))
-            .unwrap_or((None, Rect::NOTHING));
+        let state3: (Option<usize>, Rect, u64) = ctx
+            .data(|d| d.get_temp::<(Option<usize>, Rect, u64)>(id))
+            .unwrap_or((None, Rect::NOTHING, u64::MAX));
         assert!(r3.width() > 400.0, "le rect total doit couvrir les sous-menus : {:?}", r3);
         assert!(state3.0.is_some(), "le menu de base doit rester ouvert dans le 3e niveau: {:?}", state3);
+        // Pointeur hors du panneau et des sous-menus : les sous-menus se ferment.
+        let outside = Pos2::new(900.0, 650.0);
+        run(vec![ev_move(outside)], &rect_cell);
+        run(vec![ev_move(outside)], &rect_cell);
+        let state4: (Option<usize>, Rect, u64) = ctx
+            .data(|d| d.get_temp::<(Option<usize>, Rect, u64)>(id))
+            .unwrap_or((None, Rect::NOTHING, u64::MAX));
+        assert!(state4.0.is_none(), "sous-menu ferme quand le pointeur quitte le panneau: {:?}", state4);
+        // Rouvrir "Display", puis fermer le menu deux frames, puis rouvrir avec
+        // le pointeur sur le padding : aucun sous-menu fantome ne doit revenir.
+        run(vec![ev_move(display)], &rect_cell);
+        run(vec![ev_move(display)], &rect_cell);
+        let _ = test_frame(&ctx, size, |_| {});
+        let _ = test_frame(&ctx, size, |_| {});
+        let pad = Pos2::new(pos.x + 3.0, pos.y + 3.0);
+        run(vec![ev_move(pad)], &rect_cell);
+        let state5: (Option<usize>, Rect, u64) = ctx
+            .data(|d| d.get_temp::<(Option<usize>, Rect, u64)>(id))
+            .unwrap_or((None, Rect::NOTHING, u64::MAX));
+        assert!(state5.0.is_none(), "pas de sous-menu fantome a la reouverture: {:?}", state5);
     }
 
     #[test]
