@@ -1,5 +1,13 @@
 # Changelog
 
+### Macros Fn/Menu/souris + retour configurable, Ambient sous les raccourcis/vignette lisse, bascule bureau et plage horaire (2026-12-22, 0.3.20)
+- **Macros - touches Fn, Menu et souris** : le hook clavier/souris capture d�sormais Fn (codes VK non standard utilis�s par certains claviers, ou touche seule via le fallback egui), la touche Menu/Apps et les boutons de souris (gauche, droit, milieu, Mouse 4/5), seuls ou combin�s avec Ctrl/Alt/Shift/Win (ex. `Ctrl+Mouse4`). Le d�clenchement utilise les m�mes jetons dans les raccourcis de conteneurs et les macros.
+- **Notifications et son de macro configurables** : quand une macro s'ex�cute, une bulle Windows affiche le nom de la macro, son raccourci et ce qu'elle lance, et un son syst�me est jou�. Deux interrupteurs dans Macros (Show macro notifications / Play a sound when a macro runs) permettent de les couper ind�pendamment. Traitement hors thread UI via un worker d�di�.
+- **Ambient Scene derri�re le bureau** : les raccourcis du bureau et les tuiles Android repassent au-dessus de la sc�ne Ambient en cible Overlay. La vignette est maintenant un d�grad� radial lisse en un seul mesh (plus d'anneaux ni de paliers visibles).
+- **Masquer/afficher les conteneurs et raccourcis du bureau** : double-clic sur le bureau vide avec le bouton choisi (gauche par d�faut, milieu, Mouse 4/5 ou molette haut/bas) masque ou r�affiche conteneurs, tuiles Android et raccourcis. R�glage dans Desk Settings + entr�e dans le menu clic droit du bureau (la Dynamic Island et les gadgets restent visibles).
+- **Ambient Scene programmable par heure** : dans Ambient Scene, activer Time schedule puis indiquer une plage From/To (HH:MM, passage de minuit g�r�, ex. 20:00 � 07:00). Hors plage la sc�ne est masqu�e en overlay comme en plein �cran ; la v�rification se rafra�chit chaque minute.
+- Version 0.3.20 ; 146 tests verts (+ 2 tests r�els ignor�s), release build�e et relanc�e.
+
 ### Menus/sous-menus, renommage des curtains, Thunderstorm 2 et lissage MSAA (2026-12-22, 0.3.19)
 - **Menus clic droit** : les sous-menus (ex. Ambient Scene) ne restent plus ouverts en permanence : leur état est oublié quand le menu n'est plus affiché, et ils se referment dès que le pointeur quitte le panneau parent et le sous-menu. Plus de liste de scènes qui réapparaît ouverte à chaque clic droit.
 - **Renommage des conteneurs en rideau (collés au bord)** : double-clic sur la bande latérale (curtain gauche/droite) ouvre un champ de renommage flottant à côté de la bande (Entrée valide, Échap annule), et l'entrée « Rename » est ajoutée au menu clic droit des conteneurs. Plus besoin de passer par Edit Properties.

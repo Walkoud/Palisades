@@ -4335,6 +4335,50 @@ impl PalisadesApp {
                     .size(10.0)
                     .color(Color32::from_rgb(0x52, 0x64, 0x75)),
             );
+            ui.add_space(6.0);
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.desktop_overlay_hidden,
+                "Hide desktop containers & shortcuts",
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::tr("Double-click toggle button"));
+                let cur = crate::core::config::desktop_toggle_button_key(
+                    &self.config.settings.desktop_toggle_button,
+                );
+                let label_for = |key: &str| match key {
+                    "Middle" => crate::i18n::tr("Middle click (wheel button)"),
+                    "Mouse4" => crate::i18n::tr("Mouse 4 (back)"),
+                    "Mouse5" => crate::i18n::tr("Mouse 5 (forward)"),
+                    "WheelUp" => crate::i18n::tr("Wheel up"),
+                    "WheelDown" => crate::i18n::tr("Wheel down"),
+                    _ => crate::i18n::tr("Left click"),
+                };
+                egui::ComboBox::from_id_salt("desk_toggle_button_combo")
+                    .width(210.0)
+                    .selected_text(label_for(cur))
+                    .show_ui(ui, |ui| {
+                        for key in ["Left", "Middle", "Mouse4", "Mouse5", "WheelUp", "WheelDown"] {
+                            if ui
+                                .selectable_value(
+                                    &mut self.config.settings.desktop_toggle_button,
+                                    key.to_string(),
+                                    label_for(key),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "Double-click the chosen button on the empty desktop overlay to hide or show containers and desktop shortcuts. Also available from the desktop right-click menu.",
+                ))
+                .size(10.0)
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
         });
         arctic_card_if(ui, "Football", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -5561,6 +5605,36 @@ impl PalisadesApp {
                     changed |= arctic_slider(ui, &mut s.ambient_fps, 10.0, 240.0, "Animation FPS (max 240)");
                     changed |= arctic_slider(ui, &mut s.ambient_vignette, 0.0, 100.0, "Vignette");
                     ui.add_space(6.0);
+                    changed |= arctic_switch(
+                        ui,
+                        &mut s.ambient_schedule_enabled,
+                        "Time schedule (show only between these hours)",
+                    );
+                    if s.ambient_schedule_enabled {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(crate::i18n::tr("From (HH:MM)"));
+                            changed |= arctic_text_edit(ui, &mut s.ambient_schedule_start, 76.0, "20:00");
+                            ui.label(crate::i18n::tr("To (HH:MM)"));
+                            changed |= arctic_text_edit(ui, &mut s.ambient_schedule_end, 76.0, "07:00");
+                        });
+                        let start_ok = crate::window::ambient::parse_hhmm(&s.ambient_schedule_start).is_some();
+                        let end_ok = crate::window::ambient::parse_hhmm(&s.ambient_schedule_end).is_some();
+                        if !start_ok || !end_ok {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("Use HH:MM (for example 20:00 and 07:00)."))
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr(
+                                "Overnight ranges are supported (start after end, e.g. 20:00 to 07:00). Outside the range the scene is hidden.",
+                            ))
+                            .size(10.5)
+                            .color(SMALL),
+                        );
+                    }
+                    ui.add_space(6.0);
                     ui.label(egui::RichText::new(crate::i18n::tr("Effect area (% of screen)")).size(11.0).color(MUTED));
                     changed |= arctic_slider(ui, &mut s.ambient_fx_x, 0.0, 90.0, "Effect X (%)");
                     changed |= arctic_slider(ui, &mut s.ambient_fx_y, 0.0, 90.0, "Effect Y (%)");
@@ -5700,6 +5774,30 @@ impl PalisadesApp {
                 return;
             }
             let mut changed = false;
+            arctic_card_named(ui, "Macro Feedback", |ui| {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr("Macro feedback"))
+                        .font(semibold(15.0))
+                        .color(ACCENT),
+                );
+                changed |= arctic_switch(
+                    ui,
+                    &mut self.config.settings.macro_notifications,
+                    "Show macro notifications",
+                );
+                changed |= arctic_switch(
+                    ui,
+                    &mut self.config.settings.macro_sound,
+                    "Play a sound when a macro runs",
+                );
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr(
+                        "Notifications show the macro name, its shortcut and what it launches. The sound and notifications can be enabled or disabled at any time.",
+                    ))
+                    .size(11.0)
+                    .color(SMALL),
+                );
+            });
             // Enregistrement via le hook clavier global : capture toutes les
             // touches jusqu'au relachement complet (combinaisons arbitraires,
             // AltGr, Win, deux touches, touche seule ; Echap annule).
@@ -5752,7 +5850,7 @@ impl PalisadesApp {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(crate::i18n::tr(
-                        "Record a key combination (or a single key like F9) then choose what it launches: application, shortcut, folder, URL or command.",
+                        "Record a key combination, a single key (F9, Fn, Menu) or a mouse button (Left, Right, Middle, Mouse 4/5), then choose what it launches: application, shortcut, folder, URL or command.",
                     ))
                     .size(12.0)
                     .color(GUI_TEXT),
@@ -5795,7 +5893,9 @@ impl PalisadesApp {
                                             cancel_rec = true;
                                         }
                                         ui.label(
-                                            egui::RichText::new(crate::i18n::tr("Press a key combination... (Esc to cancel)"))
+                                            egui::RichText::new(crate::i18n::tr(
+                                                "Press a key, Fn/Menu or a mouse button... (Esc to cancel)",
+                                            ))
                                                 .size(11.0)
                                                 .color(ACCENT),
                                         );

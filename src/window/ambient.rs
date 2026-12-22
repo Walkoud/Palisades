@@ -38,6 +38,64 @@ pub fn scene_key(key: &str) -> &'static str {
         .unwrap_or("aurora")
 }
 
+/// Parse "HH:MM" (ou "H", "HHhMM") vers (heure, minute).
+pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
+    let t = raw.trim().replace(['h', 'H'], ":");
+    let (hs, ms) = if let Some((a, b)) = t.split_once(':') {
+        (a.trim(), b.trim())
+    } else if t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()) {
+        (&t[..2], &t[2..])
+    } else if !t.is_empty() && t.len() <= 2 && t.chars().all(|c| c.is_ascii_digit()) {
+        (t.as_str(), "0")
+    } else {
+        return None;
+    };
+    let h: u32 = hs.parse().ok()?;
+    let m: u32 = if ms.is_empty() { 0 } else { ms.parse().ok()? };
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some((h, m))
+}
+
+/// La plage horaire autorise-t-elle la scene a `hour:minute` ? Gere le passage
+/// de minuit (ex. 20:00 -> 07:00) ; debut == fin = toute la journee.
+pub fn schedule_active(s: &Settings, hour: u32, minute: u32) -> bool {
+    if !s.ambient_schedule_enabled {
+        return true;
+    }
+    let start = parse_hhmm(&s.ambient_schedule_start).unwrap_or((0, 0));
+    let end = parse_hhmm(&s.ambient_schedule_end).unwrap_or((23, 59));
+    let now = hour.saturating_mul(60).saturating_add(minute);
+    let a = start.0 * 60 + start.1;
+    let b = end.0 * 60 + end.1;
+    if a == b {
+        true
+    } else if a < b {
+        now >= a && now < b
+    } else {
+        now >= a || now < b
+    }
+}
+
+pub fn local_now_hms() -> (u32, u32, u32) {
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    (st.wHour as u32, st.wMinute as u32, st.wSecond as u32)
+}
+
+pub fn schedule_allows_now(s: &Settings) -> bool {
+    if !s.ambient_schedule_enabled {
+        return true;
+    }
+    let (h, m, _) = local_now_hms();
+    schedule_active(s, h, m)
+}
+
+pub fn seconds_until_next_minute() -> u64 {
+    let (_, _, s) = local_now_hms();
+    ((60u32.saturating_sub(s)).max(1)) as u64
+}
+
 fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
@@ -1732,6 +1790,47 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// Vignette douce : un seul mesh a couleurs par sommet (bords noirs, centre
+/// transparent), interpolation lineaire continue donc aucun palier/anneau.
+fn draw_smooth_vignette(p: &Painter, screen: Rect, strength: f32) {
+    if strength <= 0.001 || screen.width() < 4.0 || screen.height() < 4.0 {
+        return;
+    }
+    const COLS: usize = 48;
+    const ROWS: usize = 27;
+    let mut mesh = Mesh::default();
+    for gy in 0..=ROWS {
+        let v = gy as f32 / ROWS as f32;
+        let y = screen.top() + v * screen.height();
+        let ny = v * 2.0 - 1.0;
+        for gx in 0..=COLS {
+            let u = gx as f32 / COLS as f32;
+            let x = screen.left() + u * screen.width();
+            let nx = u * 2.0 - 1.0;
+            let d = (nx.abs().powf(2.2) + ny.abs().powf(2.2)).powf(1.0 / 2.2);
+            let t = ((d - 0.34) / 0.76).clamp(0.0, 1.0);
+            let edge = t * t * (3.0 - 2.0 * t);
+            let a = (edge * strength * 0.62 * 255.0).clamp(0.0, 255.0) as u8;
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(x, y),
+                uv: WHITE_UV,
+                color: Color32::from_black_alpha(a),
+            });
+        }
+    }
+    for gy in 0..ROWS {
+        for gx in 0..COLS {
+            let i0 = (gy * (COLS + 1) + gx) as u32;
+            let i1 = i0 + 1;
+            let i2 = i0 + (COLS + 1) as u32;
+            let i3 = i2 + 1;
+            mesh.indices
+                .extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
 /// Dessine la scene complete dans `rect` (coordonnees ecran), textes et carte
 /// media. `cmd` a None = carte media purement visuelle (pas de clics).
 /// Retourne true si le bouton fermer a ete clique (mode plein ecran).
@@ -1757,24 +1856,9 @@ pub fn draw_ambient(
         p.rect_filled(screen, CornerRadius::ZERO, bg);
     }
     draw_scene_modern(&p, screen, s, t);
-    // Vignette (assombrissement progressif depuis les bords).
+    // Vignette lisse (mesh degrade radial, aucun anneau visible).
     let v = (s.ambient_vignette / 100.0).clamp(0.0, 1.0);
-    if v > 0.01 {
-        let steps = 20;
-        let max_inset = screen.width().min(screen.height()) * 0.24;
-        for i in 0..steps {
-            let f = i as f32 / steps as f32;
-            let inset = max_inset * f;
-            let r = screen.shrink(inset);
-            let a = (1.0 - f).powf(2.2) * v * 0.24;
-            p.rect_stroke(
-                r,
-                CornerRadius::ZERO,
-                Stroke::new(max_inset / steps as f32 * 1.7, Color32::from_black_alpha((a * 255.0).min(255.0) as u8)),
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
+    draw_smooth_vignette(&p, screen, v);
     draw_texts(&p, screen, &s.ambient_texts);
     if s.ambient_media_enabled {
         let mr = media_rect(screen, s);
@@ -1821,5 +1905,29 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
         let r = media_rect(screen, &s);
         assert!(screen.contains_rect(r), "{:?} not in {:?}", r, screen);
+    }
+
+    #[test]
+    fn schedule_window_and_vignette_helpers() {
+        let mut s = Settings::default();
+        assert!(schedule_active(&s, 3, 0), "desactivee = toujours visible");
+        s.ambient_schedule_enabled = true;
+        s.ambient_schedule_start = "20:00".into();
+        s.ambient_schedule_end = "07:00".into();
+        assert_eq!(parse_hhmm("20:00"), Some((20, 0)));
+        assert_eq!(parse_hhmm("7h05"), Some((7, 5)));
+        assert_eq!(parse_hhmm("25:00"), None);
+        assert!(schedule_active(&s, 20, 0));
+        assert!(schedule_active(&s, 23, 59));
+        assert!(schedule_active(&s, 0, 0));
+        assert!(schedule_active(&s, 6, 59));
+        assert!(!schedule_active(&s, 7, 0));
+        assert!(!schedule_active(&s, 12, 30));
+        s.ambient_schedule_start = "08:00".into();
+        s.ambient_schedule_end = "18:00".into();
+        assert!(schedule_active(&s, 8, 0));
+        assert!(schedule_active(&s, 17, 59));
+        assert!(!schedule_active(&s, 18, 0));
+        assert!(!schedule_active(&s, 7, 59));
     }
 }

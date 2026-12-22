@@ -344,6 +344,46 @@ pub struct Settings {
     pub ambient_media_seek: bool,
     #[serde(default = "d_amb_texts")]
     pub ambient_texts: Vec<AmbientText>,
+    // ---- Planification de la scene Ambient (plage horaire locale) ----
+    #[serde(default)]
+    pub ambient_schedule_enabled: bool,
+    #[serde(default = "d_amb_sched_start")]
+    pub ambient_schedule_start: String,
+    #[serde(default = "d_amb_sched_end")]
+    pub ambient_schedule_end: String,
+    // ---- Bureau : masquer conteneurs/raccourcis + bouton de bascule ----
+    #[serde(default)]
+    pub desktop_overlay_hidden: bool,
+    #[serde(default = "d_desk_toggle_button")]
+    pub desktop_toggle_button: String,
+    // ---- Macros : notifications et son au declenchement ----
+    #[serde(default = "dtrue2")]
+    pub macro_notifications: bool,
+    #[serde(default = "dtrue2")]
+    pub macro_sound: bool,
+}
+
+fn d_amb_sched_start() -> String {
+    "20:00".to_string()
+}
+fn d_amb_sched_end() -> String {
+    "07:00".to_string()
+}
+fn d_desk_toggle_button() -> String {
+    "Left".to_string()
+}
+
+/// Normalise la cle du bouton souris qui bascule l'affichage bureau
+/// (double-clic sur l'overlay vide).
+pub fn desktop_toggle_button_key(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "middle" | "wheel" | "wheelclick" | "mouse3" | "mmb" => "Middle",
+        "mouse4" | "xbutton1" | "x1" | "back" => "Mouse4",
+        "mouse5" | "xbutton2" | "x2" | "forward" => "Mouse5",
+        "wheelup" | "scrollup" => "WheelUp",
+        "wheeldown" | "scrolldown" => "WheelDown",
+        _ => "Left",
+    }
 }
 
 fn d_amb_scene() -> String { "aurora".to_string() }
@@ -567,6 +607,13 @@ impl Default for Settings {
             ambient_media_controls: true,
             ambient_media_seek: true,
             ambient_texts: d_amb_texts(),
+            ambient_schedule_enabled: false,
+            ambient_schedule_start: d_amb_sched_start(),
+            ambient_schedule_end: d_amb_sched_end(),
+            desktop_overlay_hidden: false,
+            desktop_toggle_button: d_desk_toggle_button(),
+            macro_notifications: true,
+            macro_sound: true,
         }
     }
 }

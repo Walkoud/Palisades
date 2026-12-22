@@ -218,6 +218,27 @@ fn parse_input_token(raw: &str) -> Option<(String, bool, bool)> {
         "altgr" | "alt-gr" | "ralt" => return Some(("AltGr".to_string(), true, false)),
         "shift" => return Some(("Shift".to_string(), true, false)),
         "win" | "windows" | "meta" | "super" => return Some(("Win".to_string(), true, false)),
+        "mouseleft" | "leftmouse" | "mouse1" | "lmb" => {
+            return Some(("MouseLeft".to_string(), false, false))
+        }
+        "mouseright" | "rightmouse" | "mouse2" | "rmb" => {
+            return Some(("MouseRight".to_string(), false, false))
+        }
+        "mousemiddle" | "middlemouse" | "mouse3" | "mmb" | "wheel" => {
+            return Some(("MouseMiddle".to_string(), false, false))
+        }
+        "mouse4" | "xbutton1" | "x1" | "mouseback" | "back" => {
+            return Some(("Mouse4".to_string(), false, false))
+        }
+        "mouse5" | "xbutton2" | "x2" | "mouseforward" | "forward" => {
+            return Some(("Mouse5".to_string(), false, false))
+        }
+        "fn" | "fnlock" | "function" | "globe" => {
+            return Some(("Fn".to_string(), false, false))
+        }
+        "menu" | "apps" | "contextmenu" | "appskey" => {
+            return Some(("Menu".to_string(), false, false))
+        }
         _ => {}
     }
     // Caractere unique (lettre, chiffre, ponctuation, symbole) : on resout
@@ -381,6 +402,8 @@ fn key_from_vk(vk: u32) -> Option<String> {
         0x70..=0x87 => format!("F{}", vk - 0x6F),
         0x90 => "NumLock".to_string(),
         0x91 => "ScrollLock".to_string(),
+        // Certains claviers exposent la touche Fn via un VK non standard.
+        0xFF | 0xE8 => "Fn".to_string(),
         0xBA => ";".to_string(),
         0xBB => "=".to_string(),
         0xBC => ",".to_string(),
@@ -467,10 +490,15 @@ fn key_identity(vk: u32, scan: u32, extended: bool) -> u64 {
 }
 
 fn derived_token(vk: u32, extended: bool, scan: u32) -> Option<(String, bool)> {
-    Some(match modifier_internal(vk, extended, scan) {
-        Some(m) => (m.to_string(), true),
-        None => (key_token_from_vk(vk), false),
-    })
+    if let Some(m) = modifier_internal(vk, extended, scan) {
+        return Some((m.to_string(), true));
+    }
+    // Fn materielle : aucun VK standard, certains claviers emettent 0xFF/0xE8
+    // ou un scan 0x56 sans VK.
+    if matches!(vk, 0xFF | 0xE8) || (vk == 0 && scan == 0x56) {
+        return Some(("Fn".to_string(), false));
+    }
+    Some((key_token_from_vk(vk), false))
 }
 
 fn finish_record(rec: &mut RecordState, chord: String) {
@@ -517,9 +545,37 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
     handle_key_event_full(vk, scan, extended, down, false);
 }
 
+/// Boutons de souris (hook WH_MOUSE_LL) : memes captures/declenchements que
+/// le clavier (touches seules, avec modificateurs ou combines a des touches).
+pub fn mouse_button_event(token: &str, down: bool) {
+    let (idx, vk) = match token {
+        "MouseLeft" => (1u64, 0x01u32),
+        "MouseRight" => (2, 0x02),
+        "MouseMiddle" => (3, 0x04),
+        "Mouse4" => (4, 0x05),
+        "Mouse5" => (5, 0x06),
+        _ => return,
+    };
+    let id = 0x2000_0000_0000_0000 | idx;
+    handle_token_event_full(id, token.to_string(), false, vk, down, true);
+}
+
 fn handle_key_event_full(vk: u32, scan: u32, extended: bool, down: bool, prune_stale: bool) {
     let id = key_identity(vk, scan, extended);
-    let derived = derived_token(vk, extended, scan);
+    let Some((token, is_mod)) = derived_token(vk, extended, scan) else {
+        return;
+    };
+    handle_token_event_full(id, token, is_mod, vk, down, prune_stale);
+}
+
+fn handle_token_event_full(
+    id: u64,
+    token: String,
+    is_mod: bool,
+    vk: u32,
+    down: bool,
+    prune_stale: bool,
+) {
     let mut held_guard = match HELD.lock() {
         Ok(g) => g,
         Err(_) => return,
@@ -539,9 +595,6 @@ fn handle_key_event_full(vk: u32, scan: u32, extended: bool, down: bool, prune_s
                 return;
             }
         }
-        let Some((token, is_mod)) = derived else {
-            return;
-        };
         // Echap annule immediatement une capture, meme si une autre touche
         // reste bloquee enfoncee (keyup perdu).
         if token == "Esc" {
@@ -645,16 +698,13 @@ fn handle_key_event_full(vk: u32, scan: u32, extended: bool, down: bool, prune_s
     // secours par son jeton (scan/VK divergent entre down et up) ou sa
     // famille de modificateur (AltGr relache en VK_MENU non etendu...).
     let entry = held.remove(&id).or_else(|| {
-        let (tok, _) = derived.as_ref()?;
         let key = held
             .iter()
-            .find(|(_, v)| same_key_family(&v.token, tok))
+            .find(|(_, v)| same_key_family(&v.token, &token))
             .map(|(k, _)| *k)?;
         held.remove(&key)
     });
-    let token_for_down = entry
-        .map(|k| k.token)
-        .or_else(|| derived.as_ref().map(|(t, _)| t.clone()));
+    let token_for_down = entry.map(|k| k.token).or_else(|| Some(token));
     drop(held_guard);
 
     let mut wake_now = false;
@@ -959,6 +1009,57 @@ mod tests {
         key(0x77, 0x42, false, false);
         let rec = take_record_result();
         assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("F8"));
+    }
+
+    #[test]
+    fn fn_menu_and_mouse_buttons_record_and_trigger() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(normalize_chord("Fn").as_deref(), Some("Fn"));
+        assert_eq!(normalize_chord("Menu").as_deref(), Some("Menu"));
+        assert_eq!(normalize_chord("Mouse4").as_deref(), Some("Mouse4"));
+        assert_eq!(normalize_chord("mouseleft").as_deref(), Some("MouseLeft"));
+        assert_eq!(normalize_chord("xbutton2").as_deref(), Some("Mouse5"));
+        assert_eq!(normalize_chord("Ctrl+Mouse4").as_deref(), Some("Ctrl+Mouse4"));
+        // Fn (VK non standard 0xFF) + Menu (VK_APPS 0x5D) + boutons souris.
+        for (vk, scan, ext, expected) in [
+            (0xFFu32, 0u32, false, "Fn"),
+            (0x5Du32, 0x5Du32, true, "Menu"),
+        ] {
+            begin_record();
+            handle_key_event(vk, scan, ext, true);
+            handle_key_event(vk, scan, ext, false);
+            let rec = take_record_result().and_then(|r| r.ok());
+            assert_eq!(rec.as_deref(), Some(expected), "capture {}", expected);
+        }
+        for (btn, expected) in [
+            ("MouseLeft", "MouseLeft"),
+            ("MouseRight", "MouseRight"),
+            ("MouseMiddle", "MouseMiddle"),
+            ("Mouse4", "Mouse4"),
+            ("Mouse5", "Mouse5"),
+        ] {
+            begin_record();
+            mouse_button_event(btn, true);
+            mouse_button_event(btn, false);
+            let rec = take_record_result().and_then(|r| r.ok());
+            assert_eq!(rec.as_deref(), Some(expected), "capture {}", expected);
+        }
+        // Declenchement souris + combinaison modificateur + souris.
+        set_bindings(vec!["Mouse4".into(), "Ctrl+Mouse5".into(), "Menu".into()]);
+        let _ = take_triggers();
+        mouse_button_event("Mouse4", true);
+        assert_eq!(take_triggers(), vec!["Mouse4".to_string()]);
+        mouse_button_event("Mouse4", false);
+        handle_key_event(0xA2, 0x1D, false, true); // Ctrl gauche
+        mouse_button_event("Mouse5", true);
+        assert_eq!(take_triggers(), vec!["Ctrl+Mouse5".to_string()]);
+        mouse_button_event("Mouse5", false);
+        handle_key_event(0xA2, 0x1D, false, false);
+        handle_key_event(0x5D, 0x5D, true, true);
+        assert_eq!(take_triggers(), vec!["Menu".to_string()]);
+        handle_key_event(0x5D, 0x5D, true, false);
+        set_bindings(Vec::new());
+        let _ = take_triggers();
     }
 
     #[test]

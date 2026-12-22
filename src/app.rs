@@ -133,6 +133,8 @@ fn egui_key_token(key: egui::Key) -> Option<String> {
         "CloseBracket" => "]".to_string(),
         "Backtick" => "`".to_string(),
         "Quote" => "'".to_string(),
+        "Menu" | "ContextMenu" | "Apps" => "Menu".to_string(),
+        "Fn" | "FnLock" | "Globe" => "Fn".to_string(),
         _ => {
             if n.len() == 1 && n.chars().all(|c| c.is_ascii_alphanumeric()) {
                 n.to_ascii_uppercase()
@@ -155,6 +157,7 @@ fn egui_key_token(key: egui::Key) -> Option<String> {
 enum HotkeyAction {
     Launch(String),
     Macro {
+        name: String,
         action: String,
         target: String,
         run_as_admin: bool,
@@ -169,6 +172,7 @@ fn run_hotkey_action(action: &HotkeyAction) {
             target,
             run_as_admin,
             shell,
+            ..
         } => {
             let target = target.trim();
             if target.is_empty() {
@@ -188,6 +192,17 @@ fn run_hotkey_action(action: &HotkeyAction) {
         }
     }
 }
+fn macro_action_label_plain(action: &str) -> &'static str {
+    match action {
+        "app" => "App",
+        "shortcut" => "Shortcut",
+        "folder" => "Folder",
+        "url" => "URL",
+        "command" => "Command",
+        _ => "Action",
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ItemAction {
     Launch,
@@ -614,6 +629,8 @@ struct PalisadesApp {
     desktop_selected: HashSet<String>,
     desktop_drag: Option<DesktopDrag>,
     desktop_last_click: Option<(String, Instant)>,
+    /// Derniere molette utilisee pour le double-clic molette (bascule bureau).
+    desk_wheel_last: Option<(i8, Instant)>,
     /// Icône bureau à lancer au relâchement (mode « un seul clic »).
     desktop_press_launch: Option<String>,
     desktop_scan_at: Instant,
@@ -3340,6 +3357,7 @@ impl PalisadesApp {
             desktop_selected: HashSet::new(),
             desktop_drag: None,
             desktop_last_click: None,
+            desk_wheel_last: None,
             desktop_press_launch: None,
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
@@ -4705,28 +4723,60 @@ impl PalisadesApp {
         blocked
     }
     fn desktop_icon_at(&self, p: Pos2) -> Option<usize> {
+        if self.config.settings.desktop_overlay_hidden {
+            return None;
+        }
         self.desktop_icons
             .iter()
             .rposition(|i| Self::desktop_icon_rect(i.pos).contains(p))
+    }
+    /// Bascule l'affichage des conteneurs et raccourcis du bureau (double-clic
+    /// sur l'overlay vide, menu clic droit ou reglage Desk Settings).
+    fn toggle_desktop_items(&mut self, ctx: &egui::Context) {
+        self.config.settings.desktop_overlay_hidden = !self.config.settings.desktop_overlay_hidden;
+        let hidden = self.config.settings.desktop_overlay_hidden;
+        self.clear_overlay_menus_now();
+        self.draw_rect = None;
+        self.desktop_drag = None;
+        self.desktop_press_launch = None;
+        self.desktop_selected.clear();
+        self.container_selected.clear();
+        self.shortcut_drag = None;
+        self.container_rect_sel = None;
+        self.selected_item = None;
+        self.overlay_sel_container = None;
+        if hidden {
+            self.open_android = None;
+            self.android_closing = false;
+            self.android_rename = None;
+        }
+        self.mark_dirty();
+        ctx.request_repaint();
     }
     /// Peint les icônes du bureau non assignées (couche sous les containers).
     fn draw_desktop_icons(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
         // La couche est toujours créée (même vide) pour rester sous les tuiles
         // Android et les containers dans l'ordre de dessin d'egui.
-        let list: Vec<(Pos2, Item, bool, bool)> = self
-            .desktop_icons
-            .iter()
-            .map(|i| {
-                let hovered = Self::desktop_icon_rect(i.pos).contains(pointer);
-                (i.pos, i.item.clone(), self.desktop_selected.contains(&i.path), hovered)
-            })
-            .collect();
+        let hidden = self.config.settings.desktop_overlay_hidden;
+        let list: Vec<(Pos2, Item, bool, bool)> = if hidden {
+            Vec::new()
+        } else {
+            self.desktop_icons
+                .iter()
+                .map(|i| {
+                    let hovered = Self::desktop_icon_rect(i.pos).contains(pointer);
+                    (i.pos, i.item.clone(), self.desktop_selected.contains(&i.path), hovered)
+                })
+                .collect()
+        };
         let icons = &mut self.icons;
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(sw.max(1.0), sh.max(1.0)));
         egui::Area::new(Id::new("desktop_icons"))
             .fixed_pos(Pos2::ZERO)
             .constrain(false)
-            .order(egui::Order::Background)
+            // Middle : toujours au-dessus de l'ambiance (Background) et sous
+            // les containers (crees apres, meme ordre), donc raccourcis visibles.
+            .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 let mut p = ui.painter().clone();
                 p.set_clip_rect(screen);
@@ -4823,6 +4873,71 @@ impl PalisadesApp {
                 i.pointer.secondary_pressed(),
             )
         });
+        // Double-clic (bouton configurable dans Desk Settings) sur le bureau
+        // vide : masque/affiche conteneurs et raccourcis de l'overlay.
+        let toggle_key = crate::core::config::desktop_toggle_button_key(
+            &self.config.settings.desktop_toggle_button,
+        );
+        let empty_desktop = !self.suspended
+            && !on_overlay_ui
+            && !menus_open
+            && self.desktop_icon_at(pos).is_none();
+        if empty_desktop {
+            let mut toggle = false;
+            match toggle_key {
+                "Left" => {
+                    toggle = ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+                }
+                "Middle" => {
+                    toggle = ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Middle));
+                }
+                "Mouse4" => {
+                    toggle = ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Extra1));
+                }
+                "Mouse5" => {
+                    toggle = ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Extra2));
+                }
+                "WheelUp" | "WheelDown" => {
+                    let want: i8 = if toggle_key == "WheelUp" { 1 } else { -1 };
+                    let mut dir = 0i8;
+                    ctx.input(|i| {
+                        for ev in &i.events {
+                            if let egui::Event::MouseWheel { delta, .. } = ev {
+                                if delta.y > 0.0 {
+                                    dir = 1;
+                                } else if delta.y < 0.0 {
+                                    dir = -1;
+                                }
+                            }
+                        }
+                    });
+                    if dir != 0 {
+                        if dir == want {
+                            let now = Instant::now();
+                            if let Some((ld, lt)) = self.desk_wheel_last {
+                                if ld == want
+                                    && now.saturating_duration_since(lt) <= Duration::from_millis(500)
+                                {
+                                    toggle = true;
+                                    self.desk_wheel_last = None;
+                                } else {
+                                    self.desk_wheel_last = Some((want, now));
+                                }
+                            } else {
+                                self.desk_wheel_last = Some((want, now));
+                            }
+                        } else {
+                            self.desk_wheel_last = None;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if toggle {
+                self.toggle_desktop_items(ctx);
+                return;
+            }
+        }
         // Clic droit sur le bureau vide : même menu de création, centré sur le clic.
         if secondary_pressed && !self.suspended && !on_overlay_ui && !menus_open {
             if let Some(icon_idx) = self.desktop_icon_at(pos) {
@@ -5275,6 +5390,9 @@ impl PalisadesApp {
     /// Auto-hide réel : un container `auto_hide` se replie après son délai
     /// d'inactivité et se rouvre au survol (animation de hauteur existante).
     fn update_auto_hide(&mut self, pointer: Pos2, ctx: &egui::Context) {
+        if self.config.settings.desktop_overlay_hidden {
+            return;
+        }
         let now = Instant::now();
         let mut changed = false;
         let ui_hover = ctx.input(|i| i.pointer.hover_pos());
@@ -5480,6 +5598,29 @@ impl PalisadesApp {
         for chord in hotkeys::take_triggers() {
             crate::platform::dwm::log_line(&format!("hotkey triggered: {}", chord));
             if let Some(action) = self.hotkey_targets.get(&chord).cloned() {
+                if let HotkeyAction::Macro {
+                    name, action, target, ..
+                } = &action
+                {
+                    if self.config.settings.macro_sound {
+                        crate::platform::notify::play_macro_sound();
+                    }
+                    if self.config.settings.macro_notifications {
+                        let macro_name = if name.trim().is_empty() {
+                            "Macro"
+                        } else {
+                            name.trim()
+                        };
+                        let title = format!("Macro: {}", macro_name);
+                        let body = format!(
+                            "{}  •  {}: {}",
+                            chord,
+                            macro_action_label_plain(action),
+                            target.trim()
+                        );
+                        crate::platform::notify::notify_macro(&title, &body);
+                    }
+                }
                 run_hotkey_action(&action);
             }
         }
@@ -5515,8 +5656,9 @@ impl PalisadesApp {
                         m.shell.clone()
                     };
                     let token = format!(
-                        "macro:{}:{}:{}:{}:{}",
+                        "macro:{}:{}:{}:{}:{}:{}",
                         chord,
+                        m.name,
                         m.action,
                         m.run_as_admin,
                         shell_name,
@@ -5526,6 +5668,7 @@ impl PalisadesApp {
                         chord,
                         token,
                         HotkeyAction::Macro {
+                            name: m.name.clone(),
                             action: m.action.clone(),
                             target: m.target.clone(),
                             run_as_admin: m.run_as_admin,
@@ -6329,6 +6472,7 @@ impl PalisadesApp {
         // ---------- Plugin Ambient : mode plein ecran sur le moniteur choisi ----------
         if self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled
+            && crate::window::ambient::schedule_allows_now(&self.config.settings)
             && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
         {
@@ -6812,7 +6956,18 @@ impl PalisadesApp {
             self.menu_outside_since = None;
         }
         let primary_down = ctx.input(|i| i.pointer.primary_down());
-        let curtain_ids: Vec<(usize, String)> = self.config.containers.iter().enumerate().filter(|(_, c)| c.is_curtain_mode && !c.is_curtain_pinned).map(|(i, c)| (i, c.id.clone())).collect();
+        let hide_items = self.config.settings.desktop_overlay_hidden;
+        let curtain_ids: Vec<(usize, String)> = if hide_items {
+            Vec::new()
+        } else {
+            self.config
+                .containers
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.is_curtain_mode && !c.is_curtain_pinned)
+                .map(|(i, c)| (i, c.id.clone()))
+                .collect()
+        };
         for (ci, id) in curtain_ids {
             if self.curtain_drag == Some(ci) || (primary_down && was_dragging == Some(ci)) {
                 continue;
@@ -6841,7 +6996,8 @@ impl PalisadesApp {
         let gadget_hit = self.config.gadgets.iter().any(|g| {
             ui_ptr.x >= g.x && ui_ptr.x <= g.x + g.width && ui_ptr.y >= g.y && ui_ptr.y <= g.y + g.height.max(80.0)
         });
-        let container_hit = overlay::any_hit(ui_ptr.x, ui_ptr.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
+        let container_hit = !self.config.settings.desktop_overlay_hidden
+            && overlay::any_hit(ui_ptr.x, ui_ptr.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
         let fav_hit = self.football.show_favorites
             && self
                 .football
@@ -6849,7 +7005,7 @@ impl PalisadesApp {
                 .map_or(false, |r| r.contains(pointer) || r.contains(ui_ptr));
         // Panneau Android ouvert = modal : le clic hors panneau ferme le panneau,
         // il ne doit pas lancer le rectangle de sélection du bureau par-dessus.
-        let android_modal = self.open_android.is_some();
+        let android_modal = !self.config.settings.desktop_overlay_hidden && self.open_android.is_some();
         let shortcut_busy = self.shortcut_drag.is_some() || self.container_rect_sel.is_some();
         // Couche bureau : l'overlay reste cliquable sur tout l'ecran (il est en bas
         // du z-order, donc les fenetres au-dessus gardent leurs clics) pour le trace
@@ -6864,9 +7020,17 @@ impl PalisadesApp {
         if self.embedded && self.desktop_scan_at.elapsed() >= Duration::from_secs(2) {
             self.refresh_desktop_icons(sw, sh);
         }
-        let ambient_overlay = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
-            && self.config.settings.ambient_scene_enabled
-            && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
+        let ambient_settings = &self.config.settings;
+        let ambient_schedule_ok = crate::window::ambient::schedule_allows_now(ambient_settings);
+        if ambient_settings.ambient_schedule_enabled {
+            ctx.request_repaint_after(Duration::from_secs(
+                crate::window::ambient::seconds_until_next_minute(),
+            ));
+        }
+        let ambient_overlay = ambient_settings.plugin_enabled(PLUGIN_AMBIENT)
+            && ambient_settings.ambient_scene_enabled
+            && ambient_schedule_ok
+            && ambient_settings.ambient_target.eq_ignore_ascii_case("overlay");
         if ambient_overlay {
             let settings = self.config.settings.clone();
             let media = self.media.clone();
@@ -6937,7 +7101,7 @@ impl PalisadesApp {
         for idx in cont_order {
             let prof_t_one = Instant::now();
             let c = self.config.containers[idx].clone();
-            if !c.is_visible {
+            if !c.is_visible || self.config.settings.desktop_overlay_hidden {
                 continue;
             }
             let curtain_open = self.open_curtains.contains(&c.id);
@@ -7114,7 +7278,8 @@ impl PalisadesApp {
                 egui::Area::new(Id::new(("android_tile", idx)))
                     .fixed_pos(tr.min)
                     .constrain(false)
-                    .order(egui::Order::Background)
+                    // Middle : au-dessus de l'ambiance overlay (Background).
+                    .order(egui::Order::Middle)
                     .show(ctx, |ui| {
                         let sense = if open_this { Sense::hover() } else { Sense::click_and_drag() };
                         let (r, resp) = ui.allocate_exact_size(tr.size(), sense);
@@ -8934,9 +9099,13 @@ impl PalisadesApp {
                 self.android_rename = None;
             }
         }
-        // Panneau Android ouvert
+        // Panneau Android ouvert (masque avec les conteneurs si bureau masque)
         if let Some(android_id) = self.open_android.clone() {
-            if let Some(pos) = self.config.containers.iter().position(|c| c.id == android_id) {
+            if self.config.settings.desktop_overlay_hidden {
+                self.open_android = None;
+                self.android_closing = false;
+                self.android_rename = None;
+            } else if let Some(pos) = self.config.containers.iter().position(|c| c.id == android_id) {
                 self.draw_android_panel(ctx, pos, sw, sh);
             } else {
                 self.open_android = None;
@@ -9795,9 +9964,16 @@ impl PalisadesApp {
         // suivi des entrées du menu bureau du .NET (ShowDesktopContextMenu).
         if let Some((mpos, rect)) = self.draw_rect_menu {
             let amb_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT);
+            let toggle_items_label = if self.config.settings.desktop_overlay_hidden {
+                "Show Desktop Containers & Shortcuts"
+            } else {
+                "Hide Desktop Containers & Shortcuts"
+            };
             let mut entries: Vec<menu::Entry> = vec![
                 menu::Entry::sep(),
                 menu::Entry::item("palisades", "Palisades"),
+                menu::Entry::sep(),
+                menu::Entry::item("desk_toggle_items", toggle_items_label),
                 menu::Entry::sep(),
             ];
             // Les entrees des plugins ne sont visibles que plugin actif.
@@ -9865,6 +10041,9 @@ impl PalisadesApp {
                     "palisades" => {
                         self.dashboard_open = true;
                         self.dashboard_focus = 3;
+                    }
+                    "desk_toggle_items" => {
+                        self.toggle_desktop_items(ctx);
                     }
                     "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
                     "amb_settings" => {
@@ -11934,6 +12113,81 @@ mod tests {
     }
 
     #[test]
+    fn desktop_double_click_toggle_hides_containers_and_icons_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.gadgets.clear();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "HiddenC".into();
+            c.x = 500.0;
+            c.y = 300.0;
+            c.width = 200.0;
+            c.height = 150.0;
+            c.is_visible = true;
+            c.is_expanded = true;
+            c.show_title = true;
+            c.auto_hide = false;
+            c.shortcuts.clear();
+        }
+        let mut app = PalisadesApp::for_test(cfg);
+        app.desktop_icons.push(DesktopIcon {
+            path: "C:\\fake\\FakeIcon.lnk".into(),
+            item: Item {
+                name: "FakeIcon".into(),
+                ..Default::default()
+            },
+            pos: Pos2::new(100.0, 100.0),
+        });
+        let run = |app: &mut PalisadesApp, events: Vec<egui::Event>| {
+            let _ = test_frame_events(&ctx, size, events, |ui| app.overlay_frame(ui.ctx()));
+        };
+        let empty = Pos2::new(1050.0, 600.0);
+        run(&mut app, vec![ev_move(empty)]);
+        run(&mut app, vec![ev_move(empty)]);
+        for _ in 0..2 {
+            run(&mut app, vec![ev_btn(empty, true)]);
+            run(&mut app, vec![ev_btn(empty, false)]);
+        }
+        assert!(
+            app.config.settings.desktop_overlay_hidden,
+            "double-clic gauche sur le bureau vide masque conteneurs et raccourcis"
+        );
+        assert!(app.desktop_icon_at(Pos2::new(110.0, 110.0)).is_none());
+        // Laisser expirer le delai de double-clic egui avant le geste suivant.
+        for _ in 0..24 {
+            run(&mut app, vec![]);
+        }
+        // Le double-clic sur le meme bouton re-affiche.
+        for _ in 0..2 {
+            run(&mut app, vec![ev_btn(empty, true)]);
+            run(&mut app, vec![ev_btn(empty, false)]);
+        }
+        assert!(!app.config.settings.desktop_overlay_hidden);
+        // Bouton configurable : Mouse 4 (Extra1) masque a son tour.
+        app.config.settings.desktop_toggle_button = "Mouse4".into();
+        for _ in 0..24 {
+            run(&mut app, vec![]);
+        }
+        let extra = |pressed: bool| egui::Event::PointerButton {
+            pos: empty,
+            button: egui::PointerButton::Extra1,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        for _ in 0..2 {
+            run(&mut app, vec![extra(true)]);
+            run(&mut app, vec![extra(false)]);
+        }
+        assert!(
+            app.config.settings.desktop_overlay_hidden,
+            "bouton Mouse 4 configurable masque le bureau"
+        );
+    }
+
+    #[test]
     fn widget_close_and_rename_headless() {
         let ctx = test_ctx();
         let mut cfg = AppConfig::default_config();
@@ -12915,9 +13169,9 @@ mod tests {
         let overlap = ctx.layer_id_at(Pos2::new(320.0, 250.0)).expect("couche au chevauchement");
         assert_eq!(overlap.order, egui::Order::Middle, "couche {:?}", overlap);
         assert_eq!(overlap.id, Id::new(("container", 1)));
-        // Zone tuile seule : couche Background (tuile Android).
+        // Zone tuile seule : couche Middle (tuile Android, au-dessus de l'ambiance).
         let tile_only = ctx.layer_id_at(Pos2::new(380.0, 250.0)).expect("couche tuile");
-        assert_eq!(tile_only.order, egui::Order::Background, "couche {:?}", tile_only);
+        assert_eq!(tile_only.order, egui::Order::Middle, "couche {:?}", tile_only);
         assert_eq!(tile_only.id, Id::new(("android_tile", 0)));
         // Ouvre le panneau Android (Foreground), puis le referme.
         app.open_android = Some("android-z".to_string());

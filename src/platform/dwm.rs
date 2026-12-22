@@ -900,6 +900,44 @@ unsafe extern "system" fn mouse_ll_proc(
     use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MSLLHOOKSTRUCT};
     const WM_MOUSEMOVE: usize = 0x0200;
     const WM_MOUSEWHEEL: usize = 0x020A;
+    const WM_LBUTTONDOWN: usize = 0x0201;
+    const WM_LBUTTONUP: usize = 0x0202;
+    const WM_RBUTTONDOWN: usize = 0x0204;
+    const WM_RBUTTONUP: usize = 0x0205;
+    const WM_MBUTTONDOWN: usize = 0x0207;
+    const WM_MBUTTONUP: usize = 0x0208;
+    const WM_XBUTTONDOWN: usize = 0x020B;
+    const WM_XBUTTONUP: usize = 0x020C;
+    if code >= 0 && lp.0 != 0 {
+        let msg = wp.0;
+        match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => {
+                crate::platform::hotkeys::mouse_button_event(
+                    "MouseLeft",
+                    msg == WM_LBUTTONDOWN,
+                );
+            }
+            WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                crate::platform::hotkeys::mouse_button_event(
+                    "MouseRight",
+                    msg == WM_RBUTTONDOWN,
+                );
+            }
+            WM_MBUTTONDOWN | WM_MBUTTONUP => {
+                crate::platform::hotkeys::mouse_button_event(
+                    "MouseMiddle",
+                    msg == WM_MBUTTONDOWN,
+                );
+            }
+            WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
+                let xbtn = (info.mouseData >> 16) & 0xFFFF;
+                let token = if xbtn == 1 { "Mouse4" } else { "Mouse5" };
+                crate::platform::hotkeys::mouse_button_event(token, msg == WM_XBUTTONDOWN);
+            }
+            _ => {}
+        }
+    }
     if code >= 0 && wp.0 == WM_MOUSEWHEEL && lp.0 != 0 {
         let info = &*(lp.0 as *const MSLLHOOKSTRUCT);
         let delta = ((info.mouseData >> 16) as i16) as i32;
@@ -971,6 +1009,26 @@ pub fn wake_ui() {
                 LPARAM(0),
             );
         }
+    }
+}
+
+/// Fenetre cible pour les notifications bulles (icone tray de l'application).
+pub fn notify_hwnd() -> Option<HWND> {
+    unsafe {
+        let valid = |h: isize| {
+            h != 0
+                && windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(
+                    h as *mut core::ffi::c_void,
+                )))
+                .as_bool()
+        };
+        for slot in [&OVERLAY_HWND, &HOST_HWND] {
+            let h = slot.load(Ordering::Relaxed);
+            if valid(h) {
+                return Some(HWND(h as *mut core::ffi::c_void));
+            }
+        }
+        find_by_title("Palisades Host").or_else(|| find_by_title("Palisades Overlay"))
     }
 }
 
