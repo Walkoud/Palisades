@@ -437,5 +437,8 @@
   "Aurora": "Aurore boréale",
   "Snow": "Neige",
   "Starfield": "Champ d'étoiles",
-  "Embers": "Braises"
+  "Embers": "Braises",
+  "Esc or the X button closes the fullscreen window; the plugin stays enabled.": "Échap ou le bouton X ferme la fenêtre plein écran ; le plugin reste actif.",
+  "Show fullscreen now": "Afficher en plein écran maintenant",
+  "Fullscreen closed. The plugin is still active; reopen it with the button above.": "Plein écran fermé. Le plugin reste actif ; rouvrez-le avec le bouton ci-dessus."
 }

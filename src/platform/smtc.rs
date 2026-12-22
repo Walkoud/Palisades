@@ -11,13 +11,55 @@ use windows::Storage::Streams::DataReader;
 
 pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
     std::thread::spawn(move || {
-        let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
-            Ok(op) => match pollster::block_on(op) {
-                Ok(m) => m,
-                Err(_) => return,
-            },
-            Err(_) => return,
+        crate::platform::dwm::log_line("smtc worker start");
+        // WinRT (SMTC) exige l'initialisation Windows Runtime sur ce thread.
+        let init = unsafe {
+            windows::Win32::System::WinRT::RoInitialize(
+                windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
+            )
         };
+        crate::platform::dwm::log_line(&format!("smtc RoInitialize: {:?}", init.is_ok()));
+        // RequestAsync peut echouer ou rester bloque (service SMTC occupe) :
+        // on attend la completion avec timeout puis on reessaie toutes les 2 s
+        // au lieu de figer le worker pour toute la session.
+        let mut last_wait_log = std::time::Instant::now() - Duration::from_secs(30);
+        let manager = loop {
+            match GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
+                Ok(op) => {
+                    let started = std::time::Instant::now();
+                    let mut completed = false;
+                    while started.elapsed() < Duration::from_millis(1500) {
+                        match op.Status().map(|s| s.0) {
+                            Ok(1) => {
+                                completed = true;
+                                break;
+                            }
+                            Ok(2) | Ok(3) => break,
+                            _ => std::thread::sleep(Duration::from_millis(25)),
+                        }
+                    }
+                    if completed {
+                        match op.GetResults() {
+                            Ok(m) => break m,
+                            Err(e) => {
+                                crate::platform::dwm::log_line(&format!("smtc results err: {:?}", e));
+                            }
+                        }
+                    } else {
+                        let _ = op.Cancel();
+                        if last_wait_log.elapsed() >= Duration::from_secs(15) {
+                            last_wait_log = std::time::Instant::now();
+                            crate::platform::dwm::log_line("smtc manager timeout, retry");
+                        }
+                    }
+                }
+                Err(e) => {
+                    crate::platform::dwm::log_line(&format!("smtc request err: {:?}", e));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        };
+        crate::platform::dwm::log_line("smtc manager ready");
         let mut last_key = String::new();
         let mut pinned: Option<String> = None;
         let mut thumb_cache: Option<(String, Vec<u8>)> = None;
@@ -69,11 +111,33 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if let Some(st) = read_state(&manager, &mut thumb_cache, pinned.as_deref()) {
-                let key = format!("{}|{}|{}|{}", st.title, st.artist, st.playing, st.app);
-                if key != last_key {
-                    last_key = key;
-                    let _ = ev_tx.send(st);
+            match read_state(&manager, &mut thumb_cache, pinned.as_deref()) {
+                Some(st) => {
+                    // La position (arrondie a la seconde) fait partie de la cle :
+                    // la progression continue d'avancer pendant la lecture, et un
+                    // changement de piste/etat est pousse immediatement.
+                    let pos_key = (st.position_s * 2.0) as i64;
+                    let key = format!(
+                        "{}|{}|{}|{}|{}",
+                        st.title, st.artist, st.playing, st.app, pos_key
+                    );
+                    if key != last_key {
+                        if last_key.is_empty() && !st.title.is_empty() {
+                            crate::platform::dwm::log_line(&format!(
+                                "smtc media: {} - {} ({})",
+                                st.title, st.artist, st.app
+                            ));
+                        }
+                        last_key = key;
+                        let _ = ev_tx.send(st);
+                    }
+                }
+                None => {
+                    // Plus aucune session media : vider l'etat affiche.
+                    if !last_key.is_empty() {
+                        last_key.clear();
+                        let _ = ev_tx.send(MediaState::default());
+                    }
                 }
             }
         }

@@ -5249,6 +5249,9 @@ impl PalisadesApp {
                 if sw_resp.clicked() {
                     enabled = !enabled;
                     self.config.settings.plugins_enabled.insert(key.to_string(), enabled);
+                    if key == PLUGIN_AMBIENT && enabled {
+                        self.ambient_screen_open = true;
+                    }
                     if def.kind == PluginKind::Island {
                         self.config.settings.island_enabled = enabled;
                     }
@@ -5384,12 +5387,17 @@ impl PalisadesApp {
             ui.label(egui::RichText::new(crate::i18n::tr("Ambient Scene")).size(28.0).strong().color(GUI_TEXT));
             ui.add_space(8.0);
             let mut changed = false;
+            let mut reopen_screen = false;
+            let screen_open_now = self.ambient_screen_open;
             {
                 let s = &mut self.config.settings;
                 arctic_card_if(ui, "Ambient Scene", |ui| {
                     let mut on = s.plugin_enabled(PLUGIN_AMBIENT);
                     if arctic_switch(ui, &mut on, "Enable Ambient Scene") {
                         s.plugins_enabled.insert(PLUGIN_AMBIENT.to_string(), on);
+                        if on {
+                            reopen_screen = true;
+                        }
                         changed = true;
                     }
                     ui.add_space(4.0);
@@ -5445,6 +5453,7 @@ impl PalisadesApp {
                                     )
                                     .changed()
                                 {
+                                    reopen_screen = true;
                                     changed = true;
                                 }
                             });
@@ -5477,11 +5486,35 @@ impl PalisadesApp {
                                         }
                                     }
                                 });
-                            ui.label(
-                                egui::RichText::new(crate::i18n::tr("Esc or the X button closes it"))
+                            if screen_open_now {
+                                ui.label(
+                                    egui::RichText::new(crate::i18n::tr(
+                                        "Esc or the X button closes the fullscreen window; the plugin stays enabled.",
+                                    ))
                                     .size(10.0)
                                     .color(SMALL),
-                            );
+                                );
+                            } else {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(crate::i18n::tr("Show fullscreen now")).color(ACCENT),
+                                        )
+                                        .fill(GUI_CARD)
+                                        .stroke(Stroke::new(1.0, GUI_BORDER)),
+                                    )
+                                    .clicked()
+                                {
+                                    reopen_screen = true;
+                                }
+                                ui.label(
+                                    egui::RichText::new(crate::i18n::tr(
+                                        "Fullscreen closed. The plugin is still active; reopen it with the button above.",
+                                    ))
+                                    .size(10.0)
+                                    .color(SMALL),
+                                );
+                            }
                         });
                     }
                     ui.add_space(6.0);
@@ -5594,6 +5627,9 @@ impl PalisadesApp {
                         changed = true;
                     }
                 }
+            }
+            if reopen_screen {
+                self.ambient_screen_open = true;
             }
             if changed {
                 self.mark_dirty();

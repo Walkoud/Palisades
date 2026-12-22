@@ -4,29 +4,30 @@
 //! ou une touche seule), jusqu'a ce que l'utilisateur relache tout.
 //! Le hook observe les evenements sans les avaler et reveille l'UI.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-
-#[derive(Clone)]
-struct HeldKey {
-    /// Token interne : modificateur ("LCtrl", "RAlt", ...) ou touche finale ("K", "F9"...).
-    token: String,
-    is_mod: bool,
-}
 
 #[derive(Default)]
 struct RecordState {
     active: bool,
+    /// Toutes les touches vues depuis le debut de la capture.
     tokens: HashSet<String>,
+    /// Touches de la capture encore enfoncees (independant du HELD global,
+    /// pour ne jamais rester bloque par une touche dont le keyup a ete perdu).
+    down_tokens: HashSet<String>,
     result: Option<Result<String, ()>>,
 }
 
 static BINDINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static TRIGGERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static RECORD: Mutex<Option<RecordState>> = Mutex::new(None);
-static HELD: Mutex<Option<HashMap<u32, HeldKey>>> = Mutex::new(None);
+/// Touches actuellement enfoncees, indexees par jeton canonique (et non par
+/// code VK : Windows peut envoyer un keydown specifique VK_LCONTROL et un
+/// keyup generique VK_CONTROL, ce qui laissait une touche fantome bloquee).
+static HELD: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static FIRST_EVENT_LOGGED: AtomicBool = AtomicBool::new(false);
 
 fn parse_lower_alias(lower: &str) -> Option<String> {
     if let Some(rest) = lower.strip_prefix('f') {
@@ -312,6 +313,12 @@ unsafe extern "system" fn keyboard_ll_proc(
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let up = matches!(wp.0 as u32, WM_KEYUP | WM_SYSKEYUP);
         if down || up {
+            if !FIRST_EVENT_LOGGED.swap(true, Ordering::Relaxed) {
+                crate::platform::dwm::log_line(&format!(
+                    "keyboard hook first event vk={:#x} wp={:#x}",
+                    info.vkCode, wp.0
+                ));
+            }
             handle_key_event(info.vkCode, info.scanCode, (info.flags.0 & 1) != 0, down);
         }
     }
@@ -334,23 +341,49 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
         Ok(g) => g,
         Err(_) => return,
     };
-    let held = held_guard.get_or_insert_with(HashMap::new);
-    let mut changed = false;
+    let held = held_guard.get_or_insert_with(HashSet::new);
     if down {
-        if !held.contains_key(&vk) {
-            held.insert(vk, HeldKey { token: token.clone(), is_mod });
-            changed = true;
+        // Auto-repeat : deja tenu, rien de nouveau a traiter.
+        if !held.insert(token.clone()) {
+            return;
         }
-    } else {
-        held.remove(&vk);
-        changed = true;
-    }
-    if !changed {
+    } else if !held.remove(&token) {
+        // Keyup d'une touche non tenue : peut quand meme terminer une capture.
+        let mut rec_guard = match RECORD.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if let Some(rec) = rec_guard.as_mut() {
+            if rec.active {
+                rec.down_tokens.remove(&token);
+                if rec.down_tokens.is_empty() && !rec.tokens.is_empty() {
+                    let tokens: Vec<String> = rec.tokens.iter().cloned().collect();
+                    if let Some(chord) = canonical_from_tokens(tokens.iter().map(|s| s.as_str())) {
+                        rec.active = false;
+                        if chord == "Esc" {
+                            rec.result = Some(Err(()));
+                        } else {
+                            crate::platform::dwm::log_line(&format!("hotkey recorded: {}", chord));
+                            rec.result = Some(Ok(chord));
+                        }
+                        drop(rec_guard);
+                        drop(held_guard);
+                        wake();
+                        return;
+                    }
+                    rec.tokens.clear();
+                }
+                drop(rec_guard);
+                drop(held_guard);
+                wake();
+                return;
+            }
+        }
         return;
     }
 
     // Enregistrement en cours : on accumule toutes les touches jusqu'au
-    // relachement complet.
+    // relachement complet des seules touches de la capture.
     let mut rec_guard = match RECORD.lock() {
         Ok(g) => g,
         Err(_) => return,
@@ -359,8 +392,11 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
         if rec.active {
             if down {
                 rec.tokens.insert(token.clone());
+                rec.down_tokens.insert(token.clone());
+            } else {
+                rec.down_tokens.remove(&token);
             }
-            if up && held.is_empty() && !rec.tokens.is_empty() {
+            if !down && rec.down_tokens.is_empty() && !rec.tokens.is_empty() {
                 let tokens: Vec<String> = rec.tokens.iter().cloned().collect();
                 let chord = canonical_from_tokens(tokens.iter().map(|s| s.as_str()));
                 if let Some(chord) = chord {
@@ -368,6 +404,7 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
                     if chord == "Esc" {
                         rec.result = Some(Err(()));
                     } else {
+                        crate::platform::dwm::log_line(&format!("hotkey recorded: {}", chord));
                         rec.result = Some(Ok(chord));
                     }
                     drop(rec_guard);
@@ -389,13 +426,14 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
 
     // Declenchement : combinaison exacte des touches actuellement tenues.
     if down {
-        let tokens: Vec<&str> = held.values().map(|k| k.token.as_str()).collect();
+        let tokens: Vec<&str> = held.iter().map(|s| s.as_str()).collect();
         if let Some(chord) = canonical_from_tokens(tokens) {
             let matched = BINDINGS
                 .lock()
                 .map(|b| b.iter().any(|x| x == &chord))
                 .unwrap_or(false);
             if matched {
+                crate::platform::dwm::log_line(&format!("hotkey triggered: {}", chord));
                 if let Ok(mut trig) = TRIGGERS.lock() {
                     // Le HELD empeche deja les repeats : un nouveau
                     // declenchement n'arrive qu'apres un vrai relachement.
@@ -407,6 +445,7 @@ fn handle_key_event(vk: u32, scan: u32, extended: bool, down: bool) {
             }
         }
     }
+    let _ = is_mod;
 }
 
 /// Verifie qu'une combinaison est exploitable (au moins une touche finale).
@@ -440,10 +479,12 @@ pub fn take_triggers() -> Vec<String> {
 
 /// Démarre la capture d'un raccourci (jusqu'au relâchement de toutes les touches).
 pub fn begin_record() {
+    crate::platform::dwm::log_line("hotkey record started");
     if let Ok(mut rec) = RECORD.lock() {
         *rec = Some(RecordState {
             active: true,
             tokens: HashSet::new(),
+            down_tokens: HashSet::new(),
             result: None,
         });
     }
@@ -501,6 +542,62 @@ mod tests {
         assert_eq!(normalize_chord(""), None);
         assert_eq!(normalize_chord("Ctrl+Nope"), None);
         assert_eq!(normalize_chord("Ctrl"), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_keyboard_hook_captures_f24() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+            VK_F24,
+        };
+        install_keyboard_hook();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        begin_record();
+        let mk = |up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_F24,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[mk(false), mk(true)], std::mem::size_of::<INPUT>() as i32) };
+        let mut res = None;
+        for _ in 0..80 {
+            if let Some(r) = take_record_result() {
+                res = Some(r);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        cancel_record();
+        assert!(sent >= 2, "SendInput failed: {}", sent);
+        assert_eq!(res.and_then(|r| r.ok()).as_deref(), Some("F24"));
+    }
+
+    #[test]
+    fn modifier_keyup_mismatch_does_not_wedge_recording() {
+        let key = |vk: u32, scan: u32, ext: bool, down: bool| {
+            handle_key_event(vk, scan, ext, down);
+        };
+        // Keydown specifique VK_LCONTROL, keyup generique VK_CONTROL : ne doit
+        // pas laisser de touche fantome bloquee.
+        key(0xA2, 0x1D, false, true);
+        key(0x11, 0x1D, false, false);
+        // Touche restee "tenue" avant la capture (keyup perdu) : la capture
+        // doit quand meme se terminer sur les seules touches de la session.
+        key(0x4A, 0x24, false, true);
+        begin_record();
+        key(0x78, 0x43, false, true);
+        key(0x78, 0x43, false, false);
+        let rec = take_record_result();
+        assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("F9"));
+        key(0x4A, 0x24, false, false);
     }
 
     #[test]

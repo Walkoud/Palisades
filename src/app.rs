@@ -439,6 +439,9 @@ struct PalisadesApp {
     hotkey_targets: HashMap<String, HotkeyAction>,
     /// Macro en cours d'enregistrement de raccourci (index dans config.macros).
     macro_recording: Option<usize>,
+    /// Fenetre plein ecran Ambient ouverte (false apres fermeture Esc/X, le
+    /// plugin reste actif et sa page accessible ; bouton pour la rouvrir).
+    ambient_screen_open: bool,
     /// Dernier rafraîchissement automatique des scores ESPN.
     last_football_refresh: Instant,
     /// Création/suppression de thèmes XAML depuis le dashboard.
@@ -3163,6 +3166,7 @@ impl PalisadesApp {
             hotkey_sig: String::new(),
             hotkey_targets: HashMap::new(),
             macro_recording: None,
+            ambient_screen_open: true,
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
@@ -6080,6 +6084,7 @@ impl PalisadesApp {
         let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
         // ---------- Plugin Ambient : mode plein ecran sur le moniteur choisi ----------
         if self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
         {
             let mons = dwm::monitors();
@@ -6133,11 +6138,11 @@ impl PalisadesApp {
                 },
             );
             if close_ambient {
-                self.config
-                    .settings
-                    .plugins_enabled
-                    .insert(PLUGIN_AMBIENT.to_string(), false);
+                // Fermer la fenetre plein ecran ne desactive plus le plugin :
+                // on garde la page Ambient accessible et on peut la rouvrir.
+                self.ambient_screen_open = false;
                 self.mark_dirty();
+                ctx.request_repaint();
             }
         }
         let prof_t_dash = Instant::now();
@@ -6326,6 +6331,7 @@ impl PalisadesApp {
         // Barre Now Playing épinglée au-dessus de la taskbar, masquée quand une
         // app plein écran (jeu, vidéo) a le focus.
         let bar_visible = self.config.settings.now_playing_bar
+            && self.config.settings.plugin_enabled("NowPlaying")
             && (!self.config.settings.nowplaying_bar_hide_fullscreen
                 || !dwm::foreground_is_fullscreen());
         if bar_visible {
@@ -9433,48 +9439,51 @@ impl PalisadesApp {
         // Menu de création après tracé d'un rectangle (clic gauche) ou clic droit,
         // suivi des entrées du menu bureau du .NET (ShowDesktopContextMenu).
         if let Some((mpos, rect)) = self.draw_rect_menu {
-            let entries = vec![
+            let amb_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT);
+            let mut entries: Vec<menu::Entry> = vec![
                 menu::Entry::sep(),
                 menu::Entry::item("palisades", "Palisades"),
                 menu::Entry::sep(),
-                menu::Entry::sub(
-                    "Ambient Scene",
-                    {
-                        let mut items: Vec<menu::Entry> = crate::window::ambient::SCENES
-                            .iter()
-                            .map(|(k, l)| {
-                                menu::Entry::check(
-                                    &format!("amb:{}", k),
-                                    &crate::i18n::tr(l),
-                                    self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
-                                        && crate::window::ambient::scene_key(&self.config.settings.ambient_scene) == *k,
-                                )
-                            })
-                            .collect();
-                        items.push(menu::Entry::sep());
-                        items.push(menu::Entry::item("amb_toggle", if self.config.settings.plugin_enabled(PLUGIN_AMBIENT) { "Turn off Ambient" } else { "Turn on Ambient" }));
-                        items
-                    },
-                )
-                .with_icon("open"),
-                menu::Entry::item("amb_settings", "Ambient Settings..."),
-                menu::Entry::sep(),
-                menu::Entry::item("std", "Standard Container"),
-                menu::Entry::item("svg", "SVG Button Container"),
-                menu::Entry::item("portal", "Folder Portal"),
-                menu::Entry::item("android", "Android Folder"),
-                menu::Entry::sub(
-                    "Widgets",
-                    vec![
-                        menu::Entry::item("w:Clock", "Clock Gadget"),
-                        menu::Entry::item("w:Sysmon", "System Monitor"),
-                        menu::Entry::item("w:PostIt", "Post-it Note"),
-                        menu::Entry::item("w:NowPlaying", "Now Playing"),
-                        menu::Entry::item("w:Radio", "Radio"),
-                        menu::Entry::item("w:Football", "Football"),
-                    ],
-                ),
-                menu::Entry::sep(),
+            ];
+            // Les entrees des plugins ne sont visibles que plugin actif.
+            if amb_on {
+                let mut items: Vec<menu::Entry> = crate::window::ambient::SCENES
+                    .iter()
+                    .map(|(k, l)| {
+                        menu::Entry::check(
+                            &format!("amb:{}", k),
+                            &crate::i18n::tr(l),
+                            crate::window::ambient::scene_key(&self.config.settings.ambient_scene) == *k,
+                        )
+                    })
+                    .collect();
+                items.push(menu::Entry::sep());
+                items.push(menu::Entry::item("amb_toggle", "Turn off Ambient"));
+                entries.push(menu::Entry::sub("Ambient Scene", items).with_icon("open"));
+                entries.push(menu::Entry::item("amb_settings", "Ambient Settings..."));
+                entries.push(menu::Entry::sep());
+            }
+            entries.push(menu::Entry::item("std", "Standard Container"));
+            entries.push(menu::Entry::item("svg", "SVG Button Container"));
+            entries.push(menu::Entry::item("portal", "Folder Portal"));
+            entries.push(menu::Entry::item("android", "Android Folder"));
+            let widget_items: Vec<menu::Entry> = [
+                ("Clock", "w:Clock", "Clock Gadget"),
+                ("Sysmon", "w:Sysmon", "System Monitor"),
+                ("PostIt", "w:PostIt", "Post-it Note"),
+                ("NowPlaying", "w:NowPlaying", "Now Playing"),
+                ("Radio", "w:Radio", "Radio"),
+                ("Football", "w:Football", "Football"),
+            ]
+            .into_iter()
+            .filter(|(key, _, _)| self.config.settings.plugin_enabled(key))
+            .map(|(_, id, label)| menu::Entry::item(id, label))
+            .collect();
+            if !widget_items.is_empty() {
+                entries.push(menu::Entry::sub("Widgets", widget_items));
+            }
+            entries.push(menu::Entry::sep());
+            entries.push(
                 menu::Entry::sub(
                     "New",
                     vec![
@@ -9484,11 +9493,11 @@ impl PalisadesApp {
                     ],
                 )
                 .with_icon("folder"),
-                menu::Entry::sep(),
-                menu::Entry::item("desk_display", "Display settings").with_icon("open"),
-                menu::Entry::item("desk_personalize", "Personalize").with_icon("props"),
-                menu::Entry::item("desk_shell", "Desktop menu").with_icon("more"),
-            ];
+            );
+            entries.push(menu::Entry::sep());
+            entries.push(menu::Entry::item("desk_display", "Display settings").with_icon("open"));
+            entries.push(menu::Entry::item("desk_personalize", "Personalize").with_icon("props"));
+            entries.push(menu::Entry::item("desk_shell", "Desktop menu").with_icon("more"));
             let (mrect, clicked) = menu::show(ctx, Id::new("draw_create_menu"), mpos, &entries, 218.0);
             self.menu_rect = Some(mrect);
             if let Some(id) = clicked {
@@ -9509,6 +9518,9 @@ impl PalisadesApp {
                             .settings
                             .plugins_enabled
                             .insert(PLUGIN_AMBIENT.to_string(), now);
+                        if now {
+                            self.ambient_screen_open = true;
+                        }
                         self.mark_dirty();
                         ctx.request_repaint();
                     }
@@ -9519,6 +9531,7 @@ impl PalisadesApp {
                             .settings
                             .plugins_enabled
                             .insert(PLUGIN_AMBIENT.to_string(), true);
+                        self.ambient_screen_open = true;
                         self.mark_dirty();
                         ctx.request_repaint();
                     }
@@ -10279,6 +10292,80 @@ mod tests {
         assert_eq!(app.open_android, None);
         assert!(!app.android_closing);
     }
+    #[test]
+    #[ignore]
+    fn real_hook_flows_into_macro_page_recording() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+            VK_F24,
+        };
+        let mut cfg = AppConfig::default_config();
+        cfg.settings
+            .plugins_enabled
+            .insert(PLUGIN_MACRO.to_string(), true);
+        cfg.macros.push(MacroEntry::default());
+        let mut app = PalisadesApp::for_test(cfg);
+        app.dash_page = DashPage::Macros;
+        app.macro_recording = Some(0);
+        hotkeys::begin_record();
+        hotkeys::install_keyboard_hook();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let mk = |up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_F24,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        unsafe {
+            SendInput(&[mk(false), mk(true)], std::mem::size_of::<INPUT>() as i32);
+        }
+        let ctx = test_ctx();
+        for _ in 0..80 {
+            let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+            if !app.config.macros[0].hotkey.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.config.macros[0].hotkey, "F24");
+    }
+
+    #[test]
+    fn macro_record_button_starts_recording() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.settings
+            .plugins_enabled
+            .insert(PLUGIN_MACRO.to_string(), true);
+        cfg.macros.push(MacroEntry::default());
+        let mut app = PalisadesApp::for_test(cfg);
+        app.dash_page = DashPage::Macros;
+        let size = (1100.0, 720.0);
+        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let mut found = None;
+        for cs in &out.shapes {
+            if let egui::Shape::Text(t) = &cs.shape {
+                if t.angle.abs() < 0.01 && t.galley.text().trim() == "Record" {
+                    found = Some(t.pos + t.galley.rect.center().to_vec2());
+                }
+            }
+        }
+        let pos = found.expect("bouton Record dessine");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
+        assert_eq!(app.macro_recording, Some(0), "le clic sur Record doit demarrer la capture");
+        assert!(hotkeys::record_active());
+        hotkeys::cancel_record();
+    }
+
     #[test]
     fn plugin_pages_are_hidden_until_plugin_enabled() {
         let mut app = PalisadesApp::for_test(AppConfig::default_config());
