@@ -1138,12 +1138,288 @@ impl AppConfig {
         let cfg = crate::core::import_legacy::import_text(&text).expect("import du format .NET");
         Ok((cfg, None))
     }
+
+    /// Export selectif : seules les sections cochees sont ecrites dans
+    /// `RustConfig` (et les miroirs legacy correspondants sont vides). Les
+    /// chemins viennent de `config_leaf_paths` (auto-decouverts depuis le JSON
+    /// de la config : aucune liste a maintenir quand un champ est ajoute).
+    pub fn export_selected_to(
+        &self,
+        path: &std::path::Path,
+        selected: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        let filtered = self.filtered_value(selected)?;
+        let legacy = crate::core::import_legacy::export_legacy_json(self)?;
+        let mut root: serde_json::Value =
+            serde_json::from_str(&legacy).map_err(|e| e.to_string())?;
+        if let Some(obj) = root.as_object_mut() {
+            obj.insert("RustConfig".to_string(), filtered);
+            let settings_on = selected.iter().any(|p| p.starts_with("settings."));
+            if !selected.contains("containers") {
+                obj.insert("Containers".to_string(), serde_json::json!([]));
+            }
+            if !selected.contains("gadgets") {
+                obj.insert("Gadgets".to_string(), serde_json::json!([]));
+            }
+            if !selected.contains("snapshots") {
+                obj.insert("Snapshots".to_string(), serde_json::json!([]));
+            }
+            if !settings_on {
+                obj.insert("Plugins".to_string(), serde_json::json!({}));
+            }
+        }
+        let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
+    /// Config filtree selon les chemins coches (pour l'export RustConfig).
+    pub fn filtered_value(
+        &self,
+        selected: &std::collections::HashSet<String>,
+    ) -> Result<serde_json::Value, String> {
+        let full = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        let mut root = serde_json::Map::new();
+        if let Some(v) = full.get("version") {
+            root.insert("version".to_string(), v.clone());
+        }
+        let mut settings = serde_json::Map::new();
+        let mut has_settings = false;
+        for path in config_leaf_paths(&full) {
+            if !selected.contains(&path) {
+                continue;
+            }
+            let Some(val) = config_value_get(&full, &path) else {
+                continue;
+            };
+            if let Some(sk) = path.strip_prefix("settings.") {
+                settings.insert(sk.to_string(), val.clone());
+                has_settings = true;
+            } else {
+                root.insert(path, val.clone());
+            }
+        }
+        if has_settings {
+            root.insert("settings".to_string(), serde_json::Value::Object(settings));
+        }
+        Ok(serde_json::Value::Object(root))
+    }
+
+    /// Chemins disponibles dans un fichier d'export/import (Rust natif, export
+    /// .NET recent avec RustConfig, ou ancien format .NET).
+    pub fn import_file_leaf_paths(path: &std::path::Path) -> Result<Vec<String>, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let source = config_source_value(&value, &text)?;
+        Ok(config_leaf_paths(&source))
+    }
+
+    /// Import selectif : fusionne dans `current` uniquement les chemins coches
+    /// presents dans le fichier (les autres champs de la config restent tels
+    /// quels). Retourne la config fusionnee, l'avertissement de version et la
+    /// liste des chemins appliques.
+    pub fn import_selected_into(
+        current: &Self,
+        path: &std::path::Path,
+        selected: &std::collections::HashSet<String>,
+    ) -> Result<(Self, Option<String>, Vec<String>), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let source = config_source_value(&value, &text)?;
+        let src_ver = source
+            .get("version")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1) as u32;
+        let mut cur_val = serde_json::to_value(current).map_err(|e| e.to_string())?;
+        let mut applied = Vec::new();
+        for p in config_leaf_paths(&source) {
+            if !selected.contains(&p) {
+                continue;
+            }
+            if let Some(v) = config_value_get(&source, &p) {
+                config_value_set(&mut cur_val, &p, v.clone());
+                applied.push(p);
+            }
+        }
+        let mut cfg: Self = serde_json::from_value(cur_val).map_err(|e| e.to_string())?;
+        cfg.settings.migrate_ambient_schedule();
+        Ok((cfg, config_version_warning(src_ver), applied))
+    }
+}
+
+/// Chemins de selection (feuilles) d'une config serialisee : chaque cle racine
+/// de `AppConfig`, et les champs de `settings` un par un (auto-decouverts :
+/// un nouveau champ racine ou un nouveau reglage apparait sans code dedie).
+pub fn config_leaf_paths(value: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(obj) = value.as_object() else {
+        return out;
+    };
+    for (k, v) in obj {
+        if k == "version" {
+            continue;
+        }
+        if k == "settings" {
+            if let Some(sobj) = v.as_object() {
+                for sk in sobj.keys() {
+                    out.push(format!("settings.{}", sk));
+                }
+                continue;
+            }
+        }
+        out.push(k.clone());
+    }
+    out
+}
+
+pub fn config_value_get<'a>(
+    value: &'a serde_json::Value,
+    path: &str,
+) -> Option<&'a serde_json::Value> {
+    let mut cur = value;
+    for part in path.split('.') {
+        cur = cur.get(part)?;
+    }
+    Some(cur)
+}
+
+pub fn config_value_set(value: &mut serde_json::Value, path: &str, val: serde_json::Value) {
+    let parts: Vec<&str> = path.split('.').collect();
+    if parts.is_empty() {
+        return;
+    }
+    if !value.is_object() {
+        *value = serde_json::json!({});
+    }
+    let mut cur = value;
+    for part in &parts[..parts.len() - 1] {
+        let Some(obj) = cur.as_object_mut() else {
+            return;
+        };
+        let entry = obj
+            .entry((*part).to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if !entry.is_object() {
+            *entry = serde_json::json!({});
+        }
+        cur = entry;
+    }
+    if let Some(obj) = cur.as_object_mut() {
+        obj.insert(parts[parts.len() - 1].to_string(), val);
+    }
+}
+
+/// Extrait la config native (objet JSON des champs AppConfig) d'un fichier
+/// d'export/import, quel que soit le format.
+fn config_source_value(
+    value: &serde_json::Value,
+    text: &str,
+) -> Result<serde_json::Value, String> {
+    if let Some(native) = value.get("RustConfig") {
+        return Ok(native.clone());
+    }
+    if value.get("version").is_some() && value.get("containers").is_some() {
+        return Ok(value.clone());
+    }
+    let cfg = crate::core::import_legacy::import_text(text)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(&cfg).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::container::{GadgetInstance, GadgetKind};
+
+    #[test]
+    fn selective_export_import_generic_and_roundtrips_new_fields() {
+        let mut src = AppConfig::default_config();
+        src.containers[0].name = "Selected".into();
+        src.macros.push(MacroEntry {
+            name: "Texte".into(),
+            hotkey: "Ctrl+K".into(),
+            action: "text".into(),
+            target: "Hello\nWorld".into(),
+            ..Default::default()
+        });
+        src.settings.ambient_scene = "rain2".into();
+        src.settings.ambient_fade_seconds = 2.5;
+        src.settings.ambient_custom_scenes.push(CustomAmbientScene {
+            id: "c1".into(),
+            name: "Blue".into(),
+            base: "rain".into(),
+            tint_color: "#112233".into(),
+            ..Default::default()
+        });
+        src.settings.ambient_schedule.push(AmbientScheduleEntry {
+            time: "20:00".into(),
+            scene: "custom:c1".into(),
+        });
+        // Les nouveaux champs sont auto-decouverts depuis le JSON.
+        let full = serde_json::to_value(&src).unwrap();
+        let paths = config_leaf_paths(&full);
+        assert!(paths.contains(&"macros".to_string()));
+        assert!(paths.contains(&"settings.ambient_custom_scenes".to_string()));
+        assert!(paths.contains(&"settings.ambient_schedule".to_string()));
+        assert!(paths.contains(&"settings.ambient_fade_seconds".to_string()));
+        let mut fake = full.clone();
+        fake.as_object_mut().unwrap().insert(
+            "future_section".into(),
+            serde_json::json!({"enabled": true}),
+        );
+        assert!(config_leaf_paths(&fake).contains(&"future_section".to_string()));
+
+        // Export selectif : macros + scenes custom + fondu seulement.
+        let mut sel = std::collections::HashSet::new();
+        sel.insert("macros".to_string());
+        sel.insert("settings.ambient_custom_scenes".to_string());
+        sel.insert("settings.ambient_fade_seconds".to_string());
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("palisades_sel_export_{}.json", pid));
+        src.export_selected_to(&path, &sel).expect("export selectif");
+
+        // Import dans une config differente : seuls les champs coches changent.
+        let mut dst = AppConfig::default_config();
+        dst.containers[0].name = "Keep".into();
+        dst.settings.ambient_scene = "fog".into();
+        dst.settings.ambient_fade_seconds = 0.5;
+        dst.settings.ambient_schedule.push(AmbientScheduleEntry {
+            time: "08:00".into(),
+            scene: "snow".into(),
+        });
+        let (merged, _, applied) =
+            AppConfig::import_selected_into(&dst, &path, &sel).expect("import selectif");
+        assert_eq!(merged.containers[0].name, "Keep");
+        assert_eq!(merged.settings.ambient_scene, "fog");
+        assert_eq!(merged.settings.ambient_schedule[0].scene, "snow");
+        assert!((merged.settings.ambient_fade_seconds - 2.5).abs() < 0.01);
+        assert_eq!(merged.macros.len(), 1);
+        assert_eq!(merged.macros[0].action, "text");
+        assert_eq!(merged.macros[0].target, "Hello\nWorld");
+        assert_eq!(merged.settings.ambient_custom_scenes.len(), 1);
+        assert_eq!(merged.settings.ambient_custom_scenes[0].name, "Blue");
+        assert!(applied.contains(&"macros".to_string()));
+        assert!(applied.contains(&"settings.ambient_custom_scenes".to_string()));
+
+        // Tous coches = export complet reimportable tel quel.
+        let all: std::collections::HashSet<String> = paths.iter().cloned().collect();
+        let path_all = std::env::temp_dir().join(format!("palisades_all_export_{}.json", pid));
+        src.export_selected_to(&path_all, &all).expect("export complet");
+        let (back, _) = AppConfig::import_from(&path_all).expect("import complet");
+        assert_eq!(back.macros[0].target, "Hello\nWorld");
+        assert_eq!(back.settings.ambient_custom_scenes[0].name, "Blue");
+
+        // Chemins disponibles dans le fichier (pour les cases a cocher).
+        let file_paths = AppConfig::import_file_leaf_paths(&path).expect("chemins fichier");
+        assert!(file_paths.contains(&"settings.ambient_custom_scenes".to_string()));
+        assert!(!file_paths.contains(&"settings.ambient_scene".to_string()));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&path_all);
+    }
 
     #[test]
     fn export_matches_dotnet_format_and_roundtrips() {

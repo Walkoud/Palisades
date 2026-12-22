@@ -217,7 +217,9 @@ fn parse_input_token(raw: &str) -> Option<(String, bool, bool)> {
         "alt" => return Some(("Alt".to_string(), true, false)),
         "altgr" | "alt-gr" | "ralt" => return Some(("AltGr".to_string(), true, false)),
         "shift" => return Some(("Shift".to_string(), true, false)),
-        "win" | "windows" | "meta" | "super" => return Some(("Win".to_string(), true, false)),
+        "win" | "windows" | "lwin" | "rwin" | "meta" | "super" | "os" | "cmd" => {
+            return Some(("Win".to_string(), true, false))
+        }
         "mouseleft" | "leftmouse" | "mouse1" | "lmb" => {
             return Some(("MouseLeft".to_string(), false, false))
         }
@@ -825,6 +827,9 @@ mod tests {
         assert_eq!(normalize_chord("k+j").as_deref(), Some("J+K"));
         assert_eq!(normalize_chord("Shift+J+K").as_deref(), Some("Shift+J+K"));
         assert_eq!(normalize_chord("AltGr+E").as_deref(), Some("AltGr+E"));
+        assert_eq!(normalize_chord("LWin+K").as_deref(), Some("Win+K"));
+        assert_eq!(normalize_chord("win+k").as_deref(), Some("Win+K"));
+        assert_eq!(normalize_chord("Win+Shift+S").as_deref(), Some("Shift+Win+S"));
         assert_eq!(normalize_chord("Ctrl+Alt+Delete").as_deref(), Some("Ctrl+Alt+Delete"));
         assert_eq!(normalize_chord(""), None);
         assert_eq!(normalize_chord("Ctrl+Nope"), None);
@@ -922,6 +927,33 @@ mod tests {
         key(0xA5, 0x38, true, false);
         let rec = take_record_result();
         assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("AltGr+E"));
+
+        // Touche Windows : Win+K capture, Win seul ne termine/annule pas.
+        begin_record();
+        key(0x5B, 0x5B, true, true);
+        key(0x4B, 0x25, false, true);
+        key(0x4B, 0x25, false, false);
+        let rec = take_record_result();
+        assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("Win+K"));
+        key(0x5B, 0x5B, true, false);
+        begin_record();
+        key(0x5C, 0x5C, true, true);
+        key(0x5C, 0x5C, true, false);
+        assert!(record_active(), "Win seul ne doit pas terminer la capture");
+        key(0x78, 0x43, false, true);
+        key(0x78, 0x43, false, false);
+        let rec = take_record_result();
+        assert_eq!(rec.and_then(|r| r.ok()).as_deref(), Some("F9"));
+        // Declenchement Win+K.
+        set_bindings(vec!["win+k".to_string()]);
+        let _ = take_triggers();
+        key(0x5B, 0x5B, true, true);
+        key(0x4B, 0x25, false, true);
+        assert_eq!(take_triggers(), vec!["Win+K".to_string()]);
+        key(0x4B, 0x25, false, false);
+        key(0x5B, 0x5B, true, false);
+        set_bindings(Vec::new());
+        let _ = take_triggers();
 
         // Echap annule la capture.
         begin_record();

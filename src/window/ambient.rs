@@ -167,54 +167,77 @@ pub fn apply_scene_ref(base: &Settings, scene_ref: &str) -> Settings {
     eff
 }
 
-/// Fondu enchaine entre la scene courante et la suivante : l'ancienne
-/// s'efface (1 -> 0) sur la premiere moitie, la nouvelle apparait (0 -> 1)
-/// sur la seconde. `none` (ou `SceneFade` vers/depuis None) passe par la
-/// transparence (bureau visible / noir en plein ecran).
+/// Resultat d'une etape de fondu : couches (scene_ref, opacite) a dessiner
+/// de l'arriere vers l'avant.
+#[derive(Clone, Debug, Default)]
+pub struct AmbientFrame {
+    pub layers: Vec<(String, f32)>,
+    pub animating: bool,
+}
+
+/// Fondu en transition entre la scene courante et la suivante : l'ancienne
+/// reste opaque dessous tant que la nouvelle apparait par-dessus (opacite
+/// 0 -> 1), ou s'efface progressivement vers/depuis `none` (transparence).
 #[derive(Clone, Debug, Default)]
 pub struct AmbientFade {
-    target: String,
     shown: String,
-    pending: Option<String>,
+    target: String,
+    animating: bool,
     started: f64,
 }
 
 impl AmbientFade {
-    /// Avance le fondu jusqu'a `now` (secondes) vers `target`. Retourne
-    /// (scene a dessiner, opacite 0..1, fondu encore en cours).
-    pub fn step(&mut self, now: f64, target: &str, fade_secs: f32) -> (String, f32, bool) {
+    /// Avance le fondu jusqu'a `now` (secondes) vers `target`.
+    pub fn step(&mut self, now: f64, target: &str, fade_secs: f32) -> AmbientFrame {
         let fade = fade_secs.max(0.0) as f64;
-        if self.shown.is_empty() && self.pending.is_none() {
+        if self.shown.is_empty() && self.target.is_empty() {
             self.shown = target.to_string();
             self.target = target.to_string();
-            return (self.shown.clone(), 1.0, false);
         }
-        if target == self.target {
-            if let Some(pend) = self.pending.clone() {
-                let p = ((now - self.started) / fade.max(0.001)).clamp(0.0, 1.0);
-                if p < 0.5 {
-                    return (self.shown.clone(), (1.0 - p * 2.0) as f32, true);
-                } else if p < 1.0 {
-                    self.shown = pend;
-                    return (self.shown.clone(), ((p - 0.5) * 2.0) as f32, true);
-                } else {
-                    self.shown = pend;
-                    self.pending = None;
-                    return (self.shown.clone(), 1.0, false);
-                }
+        if target != self.target {
+            self.target = target.to_string();
+            if target == self.shown || fade <= 0.0 {
+                self.shown = target.to_string();
+                self.animating = false;
+            } else {
+                self.animating = true;
+                self.started = now;
             }
-            return (self.shown.clone(), 1.0, false);
         }
-        // Nouvelle cible.
-        self.target = target.to_string();
-        if fade <= 0.0 || target == self.shown {
-            self.shown = target.to_string();
-            self.pending = None;
-            return (self.shown.clone(), 1.0, false);
+        if self.animating && fade <= 0.0 {
+            self.shown = self.target.clone();
+            self.animating = false;
         }
-        self.pending = Some(target.to_string());
-        self.started = now;
-        (self.shown.clone(), 1.0, true)
+        if self.animating {
+            let p = ((now - self.started) / fade).clamp(0.0, 1.0) as f32;
+            if p >= 1.0 {
+                self.shown = self.target.clone();
+                self.animating = false;
+            } else {
+                let from = self.shown.clone();
+                let to = self.target.clone();
+                let from_op = if p > 0.85 { (1.0 - (p - 0.85) / 0.15).clamp(0.0, 1.0) } else { 1.0 };
+                let layers = match (is_none_scene(&from), is_none_scene(&to)) {
+                    (true, true) => Vec::new(),
+                    (false, true) => vec![(from, 1.0 - p)],
+                    (true, false) => vec![(to, p)],
+                    (false, false) => vec![(from, from_op), (to, p)],
+                };
+                return AmbientFrame {
+                    layers,
+                    animating: true,
+                };
+            }
+        }
+        let layers = if is_none_scene(&self.shown) {
+            Vec::new()
+        } else {
+            vec![(self.shown.clone(), 1.0)]
+        };
+        AmbientFrame {
+            layers,
+            animating: false,
+        }
     }
 }
 
@@ -1963,13 +1986,33 @@ fn draw_smooth_vignette(p: &Painter, screen: Rect, strength: f32) {
     p.add(egui::Shape::mesh(mesh));
 }
 
+fn draw_scene_layer(p: &Painter, screen: Rect, s: &Settings, t: f32, opacity: f32) {
+    let mut sp = p.clone();
+    sp.set_clip_rect(screen);
+    sp.set_opacity(opacity.clamp(0.0, 1.0));
+    let bg = theme::parse_color(
+        &s.ambient_backdrop_color,
+        (s.ambient_backdrop_opacity.clamp(0.0, 100.0) / 100.0) as f32,
+    );
+    if !s.ambient_transparent_bg {
+        sp.rect_filled(screen, CornerRadius::ZERO, bg);
+    }
+    draw_scene_modern(&sp, screen, s, t);
+    // Vignette lisse (mesh degrade radial, aucun anneau visible).
+    let v = (s.ambient_vignette / 100.0).clamp(0.0, 1.0);
+    draw_smooth_vignette(&sp, screen, v);
+}
+
 /// Dessine la scene complete dans `rect` (coordonnees ecran), textes et carte
-/// media. `cmd` a None = carte media purement visuelle (pas de clics).
+/// media. `prev` = scene precedente encore affichee sous `s` pendant un fondu
+/// en transition (ancienne opaque, nouvelle par-dessus en opacite croissante).
+/// `cmd` a None = carte media purement visuelle (pas de clics).
 /// Retourne true si le bouton fermer a ete clique (mode plein ecran).
 pub fn draw_ambient(
     ui: &mut Ui,
     screen: Rect,
     s: &Settings,
+    prev: Option<(&Settings, f32)>,
     media: &MediaState,
     thumb: Option<&egui::TextureHandle>,
     cmd: Option<&Sender<MediaCmd>>,
@@ -1980,24 +2023,23 @@ pub fn draw_ambient(
     let _ = ui.allocate_rect(screen, Sense::hover());
     let mut p = ui.painter().clone();
     p.set_clip_rect(screen);
-    p.set_opacity(opacity.clamp(0.0, 1.0));
     let t = ui.input(|i| i.time) as f32;
-    let bg = theme::parse_color(&s.ambient_backdrop_color, (s.ambient_backdrop_opacity.clamp(0.0, 100.0) / 100.0) as f32);
-    if s.ambient_transparent_bg {
-        // Laisse le fond d'ecran Windows visible sous la scene (Overlay).
-        p.rect_filled(screen, CornerRadius::ZERO, Color32::TRANSPARENT);
-    } else {
-        p.rect_filled(screen, CornerRadius::ZERO, bg);
+    let fade_op = opacity.clamp(0.0, 1.0);
+    if let Some((ps, pop)) = prev {
+        draw_scene_layer(&p, screen, ps, t, pop);
     }
-    draw_scene_modern(&p, screen, s, t);
-    // Vignette lisse (mesh degrade radial, aucun anneau visible).
-    let v = (s.ambient_vignette / 100.0).clamp(0.0, 1.0);
-    draw_smooth_vignette(&p, screen, v);
+    draw_scene_layer(&p, screen, s, t, fade_op);
+    // Textes dessines une seule fois (globaux) : opaques pendant un fondu
+    // scene -> scene, fondus lors d'une transition vers/depuis None.
+    p.set_opacity(if prev.is_some() { 1.0 } else { fade_op });
     draw_texts(&p, screen, &s.ambient_texts);
     p.set_opacity(1.0);
-    if s.ambient_media_enabled {
+    let media_op = if prev.is_some() { 1.0 } else { fade_op };
+    if s.ambient_media_enabled && media_op > 0.01 {
         let mr = media_rect(screen, s);
+        ui.set_opacity(media_op);
         draw_media_card(ui, mr, media, thumb, cmd, s);
+        ui.set_opacity(1.0);
     }
     let mut close = false;
     if show_close {
@@ -2094,39 +2136,50 @@ mod tests {
         assert!((eff.ambient_intensity - 77.0).abs() < 0.01);
         assert_eq!(scene_ref_label(&s, "custom:c1"), "Blue Rain");
         assert_eq!(scene_ref_label(&s, "none"), "None");
-        // Fondu enchaine : ancienne scene 1 -> 0, nouvelle 0 -> 1.
+        // Fondu transitionnel : l'ancienne scene reste dessous (opaque), la
+        // nouvelle apparait par-dessus en opacite croissante.
         let mut f = AmbientFade::default();
-        assert_eq!(
-            f.step(0.0, "rain", 2.0),
-            ("rain".to_string(), 1.0, false)
-        );
-        let (sc, op, anim) = f.step(1.0, "fog", 2.0);
-        assert_eq!(sc, "rain");
-        assert!(anim);
-        assert!((op - 1.0).abs() < 0.01);
-        let (sc, op, anim) = f.step(1.5, "fog", 2.0);
-        assert_eq!(sc, "rain");
-        assert!(anim);
-        assert!((op - 0.5).abs() < 0.02);
-        let (sc, op, anim) = f.step(2.0, "fog", 2.0);
-        assert_eq!(sc, "fog");
-        assert!(anim);
-        assert!(op < 0.01);
-        let (sc, op, anim) = f.step(2.5, "fog", 2.0);
-        assert_eq!(sc, "fog");
-        assert!(anim);
-        assert!((op - 0.5).abs() < 0.02);
-        let (sc, op, anim) = f.step(3.0, "fog", 2.0);
-        assert_eq!(sc, "fog");
-        assert!(!anim);
-        assert!((op - 1.0).abs() < 0.01);
+        let fr = f.step(0.0, "rain", 2.0);
+        assert_eq!(fr.layers, vec![("rain".to_string(), 1.0)]);
+        assert!(!fr.animating);
+        let fr = f.step(1.0, "fog", 2.0);
+        assert!(fr.animating);
+        assert_eq!(fr.layers[0], ("rain".to_string(), 1.0));
+        assert_eq!(fr.layers[1].0, "fog");
+        assert!(fr.layers[1].1.abs() < 0.01);
+        let fr = f.step(2.0, "fog", 2.0);
+        assert!(fr.animating);
+        assert_eq!(fr.layers[0], ("rain".to_string(), 1.0));
+        assert!((fr.layers[1].1 - 0.5).abs() < 0.02);
+        let fr = f.step(3.0, "fog", 2.0);
+        assert!(!fr.animating);
+        assert_eq!(fr.layers, vec![("fog".to_string(), 1.0)]);
+        // Transition vers None : la scene s'efface progressivement.
+        let fr = f.step(4.0, "none", 2.0);
+        assert!(fr.animating);
+        assert_eq!(fr.layers, vec![("fog".to_string(), 1.0)]);
+        let fr = f.step(5.0, "none", 2.0);
+        assert!(fr.animating);
+        assert_eq!(fr.layers.len(), 1);
+        assert!((fr.layers[0].1 - 0.5).abs() < 0.02);
+        let fr = f.step(6.0, "none", 2.0);
+        assert!(!fr.animating);
+        assert!(fr.layers.is_empty());
+        // Transition depuis None : la nouvelle scene apparait progressivement.
+        let fr = f.step(7.0, "rain", 2.0);
+        assert!(fr.animating);
+        assert_eq!(fr.layers.len(), 1);
+        assert_eq!(fr.layers[0].0, "rain");
+        assert!(fr.layers[0].1.abs() < 0.01);
+        let fr = f.step(8.0, "rain", 2.0);
+        assert!(fr.animating);
+        assert!((fr.layers[0].1 - 0.5).abs() < 0.02);
         // Fondu 0 = changement instantane (dont None).
         let mut f2 = AmbientFade::default();
         f2.step(0.0, "rain", 0.0);
-        assert_eq!(
-            f2.step(0.1, "none", 0.0),
-            ("none".to_string(), 1.0, false)
-        );
+        let fr = f2.step(0.1, "none", 0.0);
+        assert!(fr.layers.is_empty());
+        assert!(!fr.animating);
         // Migration ancien format (plage debut/fin 0.3.20) -> creneaux.
         let mut old = Settings::default();
         old.ambient_scene = "rain2".into();

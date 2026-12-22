@@ -95,6 +95,17 @@ impl EguiRecord {
             } else {
                 self.down.retain(|k| k != &token);
                 if !self.seen.is_empty() && self.down.is_empty() {
+                    // Touche Windows seule (modificateur) : on continue la
+                    // capture au lieu d'annuler.
+                    let has_final = self
+                        .seen
+                        .iter()
+                        .any(|t| !matches!(t.as_str(), "LWin" | "RWin"));
+                    if !has_final {
+                        self.seen.clear();
+                        self.mods.clear();
+                        continue;
+                    }
                     let mut parts = self.mods.clone();
                     parts.extend(self.seen.iter().cloned());
                     let raw = parts.join("+");
@@ -135,6 +146,8 @@ fn egui_key_token(key: egui::Key) -> Option<String> {
         "Quote" => "'".to_string(),
         "Menu" | "ContextMenu" | "Apps" => "Menu".to_string(),
         "Fn" | "FnLock" | "Globe" => "Fn".to_string(),
+        "SuperLeft" | "MetaLeft" | "OSLeft" => "LWin".to_string(),
+        "SuperRight" | "MetaRight" | "OSRight" => "RWin".to_string(),
         _ => {
             if n.len() == 1 && n.chars().all(|c| c.is_ascii_alphanumeric()) {
                 n.to_ascii_uppercase()
@@ -587,6 +600,14 @@ struct PalisadesApp {
     last_backup: Instant,
     config_io_path: String,
     config_io_msg: String,
+    /// Chemins decoches pour l'export selectif (vide = tout est coche).
+    config_export_excluded: HashSet<String>,
+    /// Chemins decoches pour l'import selectif du fichier choisi.
+    config_import_excluded: HashSet<String>,
+    /// Chemins disponibles dans le fichier d'import actuellement charge.
+    config_import_paths: Vec<String>,
+    /// Chemin du fichier pour lequel `config_import_paths` a ete charge.
+    config_import_loaded_path: String,
     /// Hotkeys globaux (hook clavier) : chord normalisé -> action.
     hotkey_sig: String,
     hotkey_targets: HashMap<String, HotkeyAction>,
@@ -3341,6 +3362,10 @@ impl PalisadesApp {
             last_backup: Instant::now(),
             config_io_path,
             config_io_msg: String::new(),
+            config_export_excluded: HashSet::new(),
+            config_import_excluded: HashSet::new(),
+            config_import_paths: Vec::new(),
+            config_import_loaded_path: String::new(),
             hotkey_sig: String::new(),
             hotkey_targets: HashMap::new(),
             macro_recording: None,
@@ -6490,7 +6515,7 @@ impl PalisadesApp {
         let amb_base_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled;
         let amb_target_ref = crate::window::ambient::resolve_active_scene(&self.config.settings);
-        let (amb_scene_ref, amb_opacity, amb_fading) = self.ambient_fade.step(
+        let amb_frame = self.ambient_fade.step(
             amb_time,
             &amb_target_ref,
             self.config.settings.ambient_fade_seconds,
@@ -6498,15 +6523,29 @@ impl PalisadesApp {
         let screen_scene_on = amb_base_on
             && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
-            && !crate::window::ambient::is_none_scene(&amb_scene_ref);
+            && !amb_frame.layers.is_empty();
         if screen_scene_on {
             let mons = dwm::monitors();
             let idx = self.config.settings.ambient_monitor.min(mons.len().saturating_sub(1));
             let (mx, my, mw, mh) = mons[idx];
             let ppp_amb = ctx.pixels_per_point().max(0.01);
-            let screen_scene = amb_scene_ref.clone();
-            let screen_opacity = amb_opacity;
-            let screen_fading = amb_fading;
+            let screen_fading = amb_frame.animating;
+            let screen_cur_ref = amb_frame
+                .layers
+                .last()
+                .map(|(r, _)| r.clone())
+                .unwrap_or_default();
+            let screen_opacity = amb_frame
+                .layers
+                .last()
+                .map(|(_, o)| *o)
+                .unwrap_or(1.0);
+            let prev_info = if amb_frame.layers.len() > 1 {
+                let (p_ref, p_op) = &amb_frame.layers[0];
+                Some((p_ref.clone(), *p_op))
+            } else {
+                None
+            };
             let ((mx, my, mw, mh), app) = (
                 (
                     mx as f32 / ppp_amb,
@@ -6516,6 +6555,16 @@ impl PalisadesApp {
                 ),
                 &mut *self,
             );
+            let screen_settings = crate::window::ambient::apply_scene_ref(
+                &app.config.settings,
+                &screen_cur_ref,
+            );
+            let screen_prev = prev_info.map(|(p_ref, p_op)| {
+                (
+                    crate::window::ambient::apply_scene_ref(&app.config.settings, &p_ref),
+                    p_op,
+                )
+            });
             let mut close_ambient = false;
             ctx.show_viewport_immediate(
                 ambient_vp_id(),
@@ -6527,10 +6576,7 @@ impl PalisadesApp {
                     .with_inner_size([mw, mh])
                     .with_position([mx, my]),
                 |ctx2, _class| {
-                    let settings = crate::window::ambient::apply_scene_ref(
-                        &app.config.settings,
-                        &screen_scene,
-                    );
+                    let settings = &screen_settings;
                     let media = app.media.clone();
                     let tex = app.media_tex.clone();
                     let cmd = app.media_cmd.clone();
@@ -6543,7 +6589,8 @@ impl PalisadesApp {
                             let closed = crate::window::ambient::draw_ambient(
                                 ui,
                                 screen,
-                                &settings,
+                                settings,
+                                screen_prev.as_ref().map(|(s, o)| (s, *o)),
                                 &media,
                                 tex.as_ref(),
                                 Some(&cmd),
@@ -7063,24 +7110,35 @@ impl PalisadesApp {
             && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
         let amb_overlay_target =
             crate::window::ambient::resolve_active_scene(&self.config.settings);
-        let (amb_overlay_scene, amb_overlay_opacity, amb_overlay_fading) =
-            self.ambient_fade.step(
-                amb_overlay_time,
-                &amb_overlay_target,
-                self.config.settings.ambient_fade_seconds,
-            );
-        let ambient_overlay = amb_overlay_on
-            && !crate::window::ambient::is_none_scene(&amb_overlay_scene);
+        let amb_overlay_frame = self.ambient_fade.step(
+            amb_overlay_time,
+            &amb_overlay_target,
+            self.config.settings.ambient_fade_seconds,
+        );
+        let amb_overlay_fading = amb_overlay_frame.animating;
+        let ambient_overlay = amb_overlay_on && !amb_overlay_frame.layers.is_empty();
         let amb_fade_tick = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled;
         if amb_overlay_fading && amb_fade_tick {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
+        let mut ambient_media_hit = false;
         if ambient_overlay {
-            let settings = crate::window::ambient::apply_scene_ref(
-                &self.config.settings,
-                &amb_overlay_scene,
-            );
+            let base = &self.config.settings;
+            let (cur_ref, cur_op) = match amb_overlay_frame.layers.last() {
+                Some((r, o)) => (r.clone(), *o),
+                None => (String::new(), 1.0),
+            };
+            let settings = crate::window::ambient::apply_scene_ref(base, &cur_ref);
+            let prev_settings = if amb_overlay_frame.layers.len() > 1 {
+                let (p_ref, p_op) = &amb_overlay_frame.layers[0];
+                Some((
+                    crate::window::ambient::apply_scene_ref(base, p_ref),
+                    *p_op,
+                ))
+            } else {
+                None
+            };
             let media = self.media.clone();
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
@@ -7096,20 +7154,21 @@ impl PalisadesApp {
                         ui,
                         screen,
                         &settings,
+                        prev_settings.as_ref().map(|(s, o)| (s, *o)),
                         &media,
                         tex.as_ref(),
                         Some(&cmd),
-                        amb_overlay_opacity,
+                        cur_op,
                         false,
                     );
                 });
+            ambient_media_hit = cur_op > 0.5
+                && self.config.settings.ambient_media_enabled
+                && crate::window::ambient::media_rect(screen, &self.config.settings)
+                    .contains(ui_ptr);
             let wait_us = if amb_overlay_fading { 16_000 } else { ambient_frame_us };
             ctx.request_repaint_after(Duration::from_micros(wait_us));
         }
-        let ambient_media_hit = ambient_overlay
-            && amb_overlay_opacity > 0.5
-            && self.config.settings.ambient_media_enabled
-            && crate::window::ambient::media_rect(screen, &self.config.settings).contains(ui_ptr);
         self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy || ambient_media_hit, any_menu_open, pointer, sw, sh);
         self.dragging = false;
         let th = theme::by_name(&self.config.settings.theme_name);
@@ -10995,6 +11054,52 @@ mod tests {
         });
         assert_eq!(app.macro_recording, None);
         assert_eq!(app.config.macros[0].hotkey, "F9");
+
+        // Touche Windows via egui (SuperLeft n'est pas dans modifiers) :
+        // Win seul ne termine pas la capture, Win+K donne "Win+K".
+        app.macro_recording = Some(0);
+        app.macro_record_egui.reset();
+        hotkeys::begin_record();
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::SuperLeft, true, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::SuperLeft, false, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        assert_eq!(app.macro_recording, Some(0), "Win seul continue la capture");
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::SuperLeft, true, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::K, true, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::K, false, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        assert_eq!(app.macro_recording, Some(0), "Win encore tenu");
+        let _ = test_frame_events(
+            &ctx,
+            (1100.0, 720.0),
+            vec![mk(egui::Key::SuperLeft, false, none)],
+            |ui| app.draw_dashboard(ui),
+        );
+        assert_eq!(app.config.macros[0].hotkey, "Win+K");
+        assert_eq!(app.macro_recording, None);
         hotkeys::cancel_record();
     }
 
@@ -11102,6 +11207,7 @@ mod tests {
                     ui,
                     Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
                     &s,
+                    None,
                     &media,
                     None,
                     Some(&cmd),
@@ -11130,6 +11236,7 @@ mod tests {
                 ui,
                 Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
                 &eff,
+                None,
                 &media,
                 None,
                 Some(&cmd),

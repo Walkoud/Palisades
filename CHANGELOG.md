@@ -1,5 +1,12 @@
 # Changelog
 
+### Fondu en transition, planning dans sa carte, touche Windows et export/import selectif automatique (2026-12-22, 0.3.22)
+- **Ambient Scene** : le planning horaire et le fondu sont maintenant dans une carte d�di�e � Ambient Schedule � sur la m�me page, s�par�e des r�glages de sc�ne.
+- **Fondu en transition** : lors d'un changement de sc�ne, l'ancienne reste affich�e dessous pendant que la nouvelle appara�t progressivement par-dessus (plus de disparition puis r�apparition). Vers/depuis None, la sc�ne s'efface ou appara�t progressivement.
+- **Touche Windows dans les macros** : Win est d�sormais bien enregistr�e (ex. Win+K, Shift+Win+S) via le hook clavier et la capture de secours egui ; appuyer sur Win seul ne termine plus la capture.
+- **Export / import s�lectif** : dans Backup & Administration, des cases � cocher permettent de choisir les sections � exporter et celles � importer d'un fichier (conteneurs, gadgets, macros, Discord, r�glages champ par champ group�s par th�me, d�fauts, snapshots, ic�nes du bureau...). L'import ne modifie que les sections coch�es. La liste des cases est g�n�r�e automatiquement depuis le JSON de configuration : tout nouveau r�glage ou nouvelle section appara�t sans code suppl�mentaire, et tout reste exportable.
+- Version 0.3.22 ; 147 tests verts (+ 2 tests r�els ignor�s), release build�e et relanc�e.
+
 ### Macros texte, scenes Ambient personnalisees, planning horaire par creneaux et fondu (2026-12-22, 0.3.21)
 - **Macros - coller du texte** : nouvel action � Text to paste � dans Macros. Le texte (multiligne, accents, retours a la ligne) est tap� dans la fen�tre active via `SendInput` Unicode dans un thread d�di�, sans �craser le presse-papiers. Champ de texte multiligne d�di� dans la page Macros.
 - **Sc�nes Ambient personnalis�es** : dans Ambient Scene, � Create from current scene � capture la sc�ne en cours (base + couleurs et r�glages) dans une nouvelle sc�ne modifiable (nom, sc�ne de base, couleur de fond/opacit�, teinte, couleur secondaire, intensit�, vitesse, vent, nuages, �toiles, fond transparent, rubans d'aurore, vignette, zone d'effet). On peut ainsi avoir deux m�mes sc�nes avec des couleurs diff�rentes, les utiliser, les dupliquer ou les supprimer ; elles apparaissent aussi dans le menu clic droit du bureau et dans le planning.

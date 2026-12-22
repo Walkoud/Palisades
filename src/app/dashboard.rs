@@ -1767,6 +1767,150 @@ fn ambient_scene_options_ui(ui: &mut Ui, p: AmbientSceneParams<'_>) -> bool {
     changed
 }
 
+fn config_path_label(key: &str) -> String {
+    match key {
+        "containers" => crate::i18n::tr("Containers"),
+        "gadgets" => crate::i18n::tr("Gadgets"),
+        "snapshots" => crate::i18n::tr("Snapshots"),
+        "discord" => crate::i18n::tr("Discord Rich Presence"),
+        "settings" => crate::i18n::tr("Settings"),
+        "defaults" => crate::i18n::tr("Default container"),
+        "type_defaults" => crate::i18n::tr("Container type defaults"),
+        "desktop_icon_positions" => crate::i18n::tr("Desktop icon positions"),
+        "macros" => crate::i18n::tr("Macros"),
+        other => other.replace('_', " "),
+    }
+}
+
+fn settings_group_label(group: &str) -> String {
+    match group {
+        "general" => crate::i18n::tr("General"),
+        "ambient" => crate::i18n::tr("Ambient Scene"),
+        "island" => crate::i18n::tr("Dynamic Island"),
+        "nowplaying" => crate::i18n::tr("Now Playing"),
+        "football" => crate::i18n::tr("Football"),
+        "radio" => crate::i18n::tr("Radio"),
+        "gui" => crate::i18n::tr("GUI"),
+        "desk" => crate::i18n::tr("Desktop"),
+        "macro" => crate::i18n::tr("Macros"),
+        other => other.to_string(),
+    }
+}
+
+/// Checklist generique des chemins de config (export/import selectifs).
+/// Les chemins viennent du JSON de la config : tout nouveau champ ou section
+/// apparait automatiquement, sans code dedie.
+fn config_selection_ui(
+    ui: &mut Ui,
+    paths: &[String],
+    excluded: &mut std::collections::HashSet<String>,
+    salt: &str,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(crate::i18n::tr("All")).clicked() {
+            excluded.clear();
+            changed = true;
+        }
+        if ui.button(crate::i18n::tr("None")).clicked() {
+            for p in paths {
+                excluded.insert(p.clone());
+            }
+            changed = true;
+        }
+    });
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(190.0)
+        .show(ui, |ui| {
+            for p in paths.iter().filter(|p| !p.contains('.')) {
+                let mut on = !excluded.contains(p);
+                if ui.checkbox(&mut on, config_path_label(p)).changed() {
+                    if on {
+                        excluded.remove(p);
+                    } else {
+                        excluded.insert(p.clone());
+                    }
+                    changed = true;
+                }
+            }
+            let settings_paths: Vec<String> = paths
+                .iter()
+                .filter(|p| p.starts_with("settings."))
+                .cloned()
+                .collect();
+            if !settings_paths.is_empty() {
+                let on_count = settings_paths
+                    .iter()
+                    .filter(|p| !excluded.contains(*p))
+                    .count();
+                let mut all_on = on_count == settings_paths.len();
+                if ui
+                    .checkbox(
+                        &mut all_on,
+                        format!("{} ({}/{})", crate::i18n::tr("Settings"), on_count, settings_paths.len()),
+                    )
+                    .changed()
+                {
+                    if all_on {
+                        for p in &settings_paths {
+                            excluded.remove(p);
+                        }
+                    } else {
+                        for p in &settings_paths {
+                            excluded.insert(p.clone());
+                        }
+                    }
+                    changed = true;
+                }
+                let mut groups: std::collections::BTreeMap<String, Vec<String>> =
+                    std::collections::BTreeMap::new();
+                for p in &settings_paths {
+                    let field = p.strip_prefix("settings.").unwrap_or(p);
+                    let group = match field.split_once('_') {
+                        Some((g, _)) => g.to_string(),
+                        None => "general".to_string(),
+                    };
+                    groups.entry(group).or_default().push(p.clone());
+                }
+                for (group, gpaths) in groups {
+                    let enabled = gpaths.iter().filter(|p| !excluded.contains(*p)).count();
+                    ui.collapsing(
+                        format!("{} ({}/{})", settings_group_label(&group), enabled, gpaths.len()),
+                        |ui| {
+                            let mut gall = enabled == gpaths.len();
+                            if ui.checkbox(&mut gall, crate::i18n::tr("All")).changed() {
+                                if gall {
+                                    for p in &gpaths {
+                                        excluded.remove(p);
+                                    }
+                                } else {
+                                    for p in &gpaths {
+                                        excluded.insert(p.clone());
+                                    }
+                                }
+                                changed = true;
+                            }
+                            for p in &gpaths {
+                                let field = p.strip_prefix("settings.").unwrap_or(p);
+                                let mut on = !excluded.contains(p);
+                                if ui.checkbox(&mut on, field).changed() {
+                                    if on {
+                                        excluded.remove(p);
+                                    } else {
+                                        excluded.insert(p.clone());
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        },
+                    );
+                }
+            }
+        });
+    changed
+}
+
 const MACRO_ACTIONS: [(&str, &str); 6] = [
         ("app", "Application"),
         ("shortcut", "Shortcut / File"),
@@ -5743,125 +5887,6 @@ impl PalisadesApp {
                             },
                         );
                     }
-                    ui.add_space(6.0);
-                    changed |= arctic_switch(
-                        ui,
-                        &mut s.ambient_schedule_enabled,
-                        "Time schedule (switch scenes at set times)",
-                    );
-                    changed |= arctic_slider(
-                        ui,
-                        &mut s.ambient_fade_seconds,
-                        0.0,
-                        10.0,
-                        "Fade between scenes (seconds)",
-                    );
-                    let sched_choices: Vec<(String, String)> = std::iter::once((
-                        crate::window::ambient::SCENE_NONE.to_string(),
-                        crate::i18n::tr("None").to_string(),
-                    ))
-                    .chain(
-                        crate::window::ambient::SCENES
-                            .iter()
-                            .map(|(k, l)| (k.to_string(), crate::i18n::tr(l).to_string())),
-                    )
-                    .chain(s.ambient_custom_scenes.iter().map(|c| {
-                        let name = if c.name.trim().is_empty() {
-                            crate::window::ambient::scene_label(&c.base).to_string()
-                        } else {
-                            c.name.trim().to_string()
-                        };
-                        (format!("custom:{}", c.id), name)
-                    }))
-                    .collect();
-                    if s.ambient_schedule_enabled {
-                        let mut remove_slot: Option<usize> = None;
-                        for i in 0..s.ambient_schedule.len() {
-                            let time_bad = crate::window::ambient::parse_hhmm(
-                                &s.ambient_schedule[i].time,
-                            )
-                            .is_none();
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(crate::i18n::tr("At"));
-                                changed |= arctic_text_edit(
-                                    ui,
-                                    &mut s.ambient_schedule[i].time,
-                                    70.0,
-                                    "20:00",
-                                );
-                                ui.label("->");
-                                let cur = s.ambient_schedule[i].scene.clone();
-                                let cur_label = sched_choices
-                                    .iter()
-                                    .find(|(k, _)| *k == cur)
-                                    .map(|(_, l)| l.clone())
-                                    .unwrap_or(cur);
-                                egui::ComboBox::from_id_salt(("amb_sched_scene", i))
-                                    .width(170.0)
-                                    .selected_text(cur_label)
-                                    .show_ui(ui, |ui| {
-                                        for (k, l) in &sched_choices {
-                                            if ui
-                                                .selectable_value(
-                                                    &mut s.ambient_schedule[i].scene,
-                                                    k.clone(),
-                                                    l.as_str(),
-                                                )
-                                                .changed()
-                                            {
-                                                changed = true;
-                                            }
-                                        }
-                                    });
-                                if ui.button(crate::i18n::tr("Remove")).clicked() {
-                                    remove_slot = Some(i);
-                                }
-                                if time_bad {
-                                    ui.label(
-                                        egui::RichText::new(crate::i18n::tr("Use HH:MM"))
-                                            .size(10.0)
-                                            .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
-                                    );
-                                }
-                            });
-                        }
-                        if let Some(i) = remove_slot {
-                            s.ambient_schedule.remove(i);
-                            changed = true;
-                        }
-                        if ui.button(crate::i18n::tr("Add time slot")).clicked() {
-                            let next_time = s
-                                .ambient_schedule
-                                .iter()
-                                .rev()
-                                .find_map(|e| crate::window::ambient::parse_hhmm(&e.time))
-                                .map(|(h, m)| format!("{:02}:{:02}", (h + 1) % 24, m))
-                                .unwrap_or_else(|| "20:00".to_string());
-                            s.ambient_schedule
-                                .push(crate::core::config::AmbientScheduleEntry {
-                                    time: next_time,
-                                    scene: crate::window::ambient::SCENE_NONE.to_string(),
-                                });
-                            changed = true;
-                        }
-                        ui.label(
-                            egui::RichText::new(crate::i18n::tr(
-                                "At each time the chosen scene replaces the previous one. The last slot before the current time applies (including overnight); None hides the scene.",
-                            ))
-                            .size(10.5)
-                            .color(SMALL),
-                        );
-                        let resolved = crate::window::ambient::resolve_active_scene(s);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}: {}",
-                                crate::i18n::tr("Active now"),
-                                crate::window::ambient::scene_ref_label(s, &resolved)
-                            ))
-                            .size(11.0)
-                            .color(ACCENT),
-                        );
-                    }
                 });
                 let mut create_custom = false;
                 let mut custom_op: Option<(u8, usize)> = None;
@@ -5982,6 +6007,126 @@ impl PalisadesApp {
                         }
                     }
                 }
+                arctic_card_if(ui, "Ambient Schedule", |ui| {
+                    changed |= arctic_slider(
+                        ui,
+                        &mut s.ambient_fade_seconds,
+                        0.0,
+                        10.0,
+                        "Fade between scenes (seconds)",
+                    );
+                    changed |= arctic_switch(
+                        ui,
+                        &mut s.ambient_schedule_enabled,
+                        "Time schedule (switch scenes at set times)",
+                    );
+                    let sched_choices: Vec<(String, String)> = std::iter::once((
+                        crate::window::ambient::SCENE_NONE.to_string(),
+                        crate::i18n::tr("None").to_string(),
+                    ))
+                    .chain(
+                        crate::window::ambient::SCENES
+                            .iter()
+                            .map(|(k, l)| (k.to_string(), crate::i18n::tr(l).to_string())),
+                    )
+                    .chain(s.ambient_custom_scenes.iter().map(|c| {
+                        let name = if c.name.trim().is_empty() {
+                            crate::window::ambient::scene_label(&c.base).to_string()
+                        } else {
+                            c.name.trim().to_string()
+                        };
+                        (format!("custom:{}", c.id), name)
+                    }))
+                    .collect();
+                    if s.ambient_schedule_enabled {
+                        let mut remove_slot: Option<usize> = None;
+                        for i in 0..s.ambient_schedule.len() {
+                            let time_bad = crate::window::ambient::parse_hhmm(
+                                &s.ambient_schedule[i].time,
+                            )
+                            .is_none();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(crate::i18n::tr("At"));
+                                changed |= arctic_text_edit(
+                                    ui,
+                                    &mut s.ambient_schedule[i].time,
+                                    70.0,
+                                    "20:00",
+                                );
+                                ui.label("->");
+                                let cur = s.ambient_schedule[i].scene.clone();
+                                let cur_label = sched_choices
+                                    .iter()
+                                    .find(|(k, _)| *k == cur)
+                                    .map(|(_, l)| l.clone())
+                                    .unwrap_or(cur);
+                                egui::ComboBox::from_id_salt(("amb_sched_scene", i))
+                                    .width(170.0)
+                                    .selected_text(cur_label)
+                                    .show_ui(ui, |ui| {
+                                        for (k, l) in &sched_choices {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut s.ambient_schedule[i].scene,
+                                                    k.clone(),
+                                                    l.as_str(),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                if ui.button(crate::i18n::tr("Remove")).clicked() {
+                                    remove_slot = Some(i);
+                                }
+                                if time_bad {
+                                    ui.label(
+                                        egui::RichText::new(crate::i18n::tr("Use HH:MM"))
+                                            .size(10.0)
+                                            .color(Color32::from_rgb(0xFC, 0xA5, 0xA5)),
+                                    );
+                                }
+                            });
+                        }
+                        if let Some(i) = remove_slot {
+                            s.ambient_schedule.remove(i);
+                            changed = true;
+                        }
+                        if ui.button(crate::i18n::tr("Add time slot")).clicked() {
+                            let next_time = s
+                                .ambient_schedule
+                                .iter()
+                                .rev()
+                                .find_map(|e| crate::window::ambient::parse_hhmm(&e.time))
+                                .map(|(h, m)| format!("{:02}:{:02}", (h + 1) % 24, m))
+                                .unwrap_or_else(|| "20:00".to_string());
+                            s.ambient_schedule
+                                .push(crate::core::config::AmbientScheduleEntry {
+                                    time: next_time,
+                                    scene: crate::window::ambient::SCENE_NONE.to_string(),
+                                });
+                            changed = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr(
+                                "At each time the chosen scene replaces the previous one. The last slot before the current time applies (including overnight); None hides the scene.",
+                            ))
+                            .size(10.5)
+                            .color(SMALL),
+                        );
+                        let resolved = crate::window::ambient::resolve_active_scene(s);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {}",
+                                crate::i18n::tr("Active now"),
+                                crate::window::ambient::scene_ref_label(s, &resolved)
+                            ))
+                            .size(11.0)
+                            .color(ACCENT),
+                        );
+                    }
+                });
                 arctic_card_if(ui, "Ambient Media", |ui| {
                     changed |= arctic_switch(ui, &mut s.ambient_media_enabled, "Show now playing");
                     changed |= arctic_switch(ui, &mut s.ambient_media_controls, "Show playback controls");
@@ -6814,7 +6959,18 @@ impl PalisadesApp {
                     .size(11.0)
                     .color(SMALL),
             );
+            // ---- Export / import selectifs (chemins auto-decouverts) ----
             ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "Check what to include: new sections and settings appear automatically.",
+                ))
+                .size(11.0)
+                .color(SMALL),
+            );
+            let export_paths = serde_json::to_value(&self.config)
+                .map(|v| crate::core::config::config_leaf_paths(&v))
+                .unwrap_or_default();
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tr("Export file"));
                 let btn_w = 150.0f32;
@@ -6829,37 +6985,166 @@ impl PalisadesApp {
                 }
                 if ui.button(crate::i18n::tr("Export config JSON")).clicked() {
                     let path = std::path::PathBuf::from(self.config_io_path.trim());
-                    match self.config.export_to(&path) {
-                        Ok(()) => self.config_io_msg = crate::i18n::tr_fmt("Exported to {}", &[path.display().to_string()]),
-                        Err(e) => self.config_io_msg = crate::i18n::tr_fmt("Export failed: {}", &[e.to_string()]),
+                    let selected: HashSet<String> = export_paths
+                        .iter()
+                        .filter(|p| !self.config_export_excluded.contains(*p))
+                        .cloned()
+                        .collect();
+                    if selected.is_empty() {
+                        self.config_io_msg =
+                            crate::i18n::tr("Select at least one section to export.");
+                    } else {
+                        match self.config.export_selected_to(&path, &selected) {
+                            Ok(()) => {
+                                self.config_io_msg = crate::i18n::tr_fmt(
+                                    "Exported to {}",
+                                    &[path.display().to_string()],
+                                )
+                            }
+                            Err(e) => {
+                                self.config_io_msg = crate::i18n::tr_fmt(
+                                    "Export failed: {}",
+                                    &[e.to_string()],
+                                )
+                            }
+                        }
                     }
                 }
             });
+            ui.label(
+                egui::RichText::new(crate::i18n::tr("Sections to export"))
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            config_selection_ui(
+                ui,
+                &export_paths,
+                &mut self.config_export_excluded,
+                "config_export_sel",
+            );
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.button(crate::i18n::tr("Choose import file...")).clicked() {
                     if let Some(path) = dialogs::open_file("Import config JSON") {
-                        self.config_io_path = path.to_string_lossy().to_string();
+                        let path_str = path.to_string_lossy().to_string();
+                        self.config_io_path = path_str.clone();
+                        match AppConfig::import_file_leaf_paths(&path) {
+                            Ok(paths) => {
+                                let n = paths.len();
+                                self.config_import_paths = paths;
+                                self.config_import_loaded_path = path_str;
+                                self.config_import_excluded.clear();
+                                self.config_io_msg = crate::i18n::tr_fmt(
+                                    "File loaded ({} sections).",
+                                    &[n.to_string()],
+                                );
+                            }
+                            Err(e) => {
+                                self.config_import_paths.clear();
+                                self.config_import_loaded_path.clear();
+                                self.config_io_msg = crate::i18n::tr_fmt(
+                                    "Import failed: {}",
+                                    &[e.to_string()],
+                                );
+                            }
+                        }
                     }
                 }
                 if ui.button(crate::i18n::tr("Import config JSON")).clicked() {
-                    let path = std::path::PathBuf::from(self.config_io_path.trim());
-                    match AppConfig::import_from(&path) {
-                        Ok((cfg, warn)) => {
-                            self.config = cfg;
-                            self.unlocked.clear();
-                            self.unlocked_at.clear();
-                            for c in &self.config.containers {
-                                if !c.is_password_locked {
-                                    self.unlocked.insert(c.id.clone());
+                    let path_str = self.config_io_path.trim().to_string();
+                    if path_str.is_empty() {
+                        self.config_io_msg =
+                            crate::i18n::tr("Choose an import file first.");
+                    } else {
+                        let path = std::path::PathBuf::from(&path_str);
+                        let mut loaded_ok = self.config_import_loaded_path == path_str;
+                        if !loaded_ok {
+                            match AppConfig::import_file_leaf_paths(&path) {
+                                Ok(paths) => {
+                                    self.config_import_paths = paths;
+                                    self.config_import_loaded_path = path_str.clone();
+                                    self.config_import_excluded.clear();
+                                    loaded_ok = true;
+                                }
+                                Err(e) => {
+                                    self.config_import_paths.clear();
+                                    self.config_import_loaded_path.clear();
+                                    self.config_io_msg = crate::i18n::tr_fmt(
+                                        "Import failed: {}",
+                                        &[e.to_string()],
+                                    );
                                 }
                             }
-                            self.config_io_msg = warn.unwrap_or_else(|| crate::i18n::tr_fmt("Imported from {}", &[path.display().to_string()]));
-                            changed = true;
                         }
-                        Err(e) => self.config_io_msg = crate::i18n::tr_fmt("Import failed: {}", &[e.to_string()]),
+                        if loaded_ok {
+                            let selected: HashSet<String> = self
+                                .config_import_paths
+                                .iter()
+                                .filter(|p| !self.config_import_excluded.contains(*p))
+                                .cloned()
+                                .collect();
+                            if selected.is_empty() {
+                                self.config_io_msg = crate::i18n::tr(
+                                    "Select at least one section to import.",
+                                );
+                            } else {
+                                match AppConfig::import_selected_into(
+                                    &self.config,
+                                    &path,
+                                    &selected,
+                                ) {
+                                    Ok((cfg, warn, applied)) => {
+                                        if applied.is_empty() {
+                                            self.config_io_msg = crate::i18n::tr(
+                                                "No matching sections to import.",
+                                            );
+                                        } else {
+                                            let n = applied.len();
+                                            self.config = cfg;
+                                            self.unlocked.clear();
+                                            self.unlocked_at.clear();
+                                            for c in &self.config.containers {
+                                                if !c.is_password_locked {
+                                                    self.unlocked.insert(c.id.clone());
+                                                }
+                                            }
+                                            self.config_io_msg = warn.unwrap_or_else(|| {
+                                                crate::i18n::tr_fmt(
+                                                    "Imported {} section(s) from {}",
+                                                    &[
+                                                        n.to_string(),
+                                                        path.display().to_string(),
+                                                    ],
+                                                )
+                                            });
+                                            changed = true;
+                                        }
+                                    }
+                                    Err(e) => {
+                                        self.config_io_msg = crate::i18n::tr_fmt(
+                                            "Import failed: {}",
+                                            &[e.to_string()],
+                                        );
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             });
+            if !self.config_import_paths.is_empty() {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr("Sections to import (from file)"))
+                        .size(11.0)
+                        .color(MUTED),
+                );
+                config_selection_ui(
+                    ui,
+                    &self.config_import_paths.clone(),
+                    &mut self.config_import_excluded,
+                    "config_import_sel",
+                );
+            }
             if !self.config_io_msg.is_empty() {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
             }
