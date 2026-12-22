@@ -440,5 +440,9 @@
   "Embers": "Braises",
   "Esc or the X button closes the fullscreen window; the plugin stays enabled.": "Échap ou le bouton X ferme la fenêtre plein écran ; le plugin reste actif.",
   "Show fullscreen now": "Afficher en plein écran maintenant",
-  "Fullscreen closed. The plugin is still active; reopen it with the button above.": "Plein écran fermé. Le plugin reste actif ; rouvrez-le avec le bouton ci-dessus."
+  "Fullscreen closed. The plugin is still active; reopen it with the button above.": "Plein écran fermé. Le plugin reste actif ; rouvrez-le avec le bouton ci-dessus.",
+  "Disable Ambient Scene": "Désactiver la scène ambiante",
+  "Enable Ambient Scene": "Activer la scène ambiante",
+  "Disabling the scene keeps the Ambient plugin enabled. Use Plugins Manager to disable the plugin itself.": "Désactiver la scène garde le plugin Ambient actif. Utilisez Plugins Manager pour désactiver le plugin lui-même.",
+  "Ambient Scene is disabled. Enable it above to show the fullscreen window.": "La scène ambiante est désactivée. Activez-la ci-dessus pour afficher la fenêtre plein écran."
 }

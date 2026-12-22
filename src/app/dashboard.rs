@@ -3951,9 +3951,11 @@ impl PalisadesApp {
                 ui.label(crate::i18n::tr_fmt("Curtain: {} ({:?})", &[c.is_curtain_mode.to_string(), format!("{:?}", c.curtain_direction)]));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(crate::i18n::tr("Recenter")).clicked() {
-                        let (sw, sh) = crate::platform::dwm::screen_size();
-                        self.config.containers[i].x = ((sw as f32 - c.width) * 0.5).max(0.0);
-                        self.config.containers[i].y = ((sh as f32 - c.height) * 0.5).max(0.0);
+                        let pr = self.primary_rect;
+                        self.config.containers[i].x =
+                            (pr.left() + (pr.width() - c.width) * 0.5).max(pr.left());
+                        self.config.containers[i].y =
+                            (pr.top() + (pr.height() - c.height) * 0.5).max(pr.top());
                         changed = true;
                     }
                 });
@@ -4558,7 +4560,7 @@ impl PalisadesApp {
                         } else {
                             self.snap_name.clone()
                         };
-                        let (scr_w, scr_h) = crate::platform::dwm::screen_size();
+                        let (_, _, scr_w, scr_h) = crate::platform::dwm::virtual_desktop();
                         let ppp = ui.ctx().pixels_per_point().max(0.01);
                         let id = crate::core::container::new_id();
                         let screenshot_path = self.take_snapshot_screenshot(&id);
@@ -5250,6 +5252,7 @@ impl PalisadesApp {
                     enabled = !enabled;
                     self.config.settings.plugins_enabled.insert(key.to_string(), enabled);
                     if key == PLUGIN_AMBIENT && enabled {
+                        self.config.settings.ambient_scene_enabled = true;
                         self.ambient_screen_open = true;
                     }
                     if def.kind == PluginKind::Island {
@@ -5392,15 +5395,25 @@ impl PalisadesApp {
             {
                 let s = &mut self.config.settings;
                 arctic_card_if(ui, "Ambient Scene", |ui| {
-                    let mut on = s.plugin_enabled(PLUGIN_AMBIENT);
+                    let mut on = s.plugin_enabled(PLUGIN_AMBIENT) && s.ambient_scene_enabled;
                     if arctic_switch(ui, &mut on, "Enable Ambient Scene") {
-                        s.plugins_enabled.insert(PLUGIN_AMBIENT.to_string(), on);
+                        // Coupe uniquement la scene : le plugin reste actif et
+                        // cette page reste accessible (le plugin se coupe dans
+                        // Plugins Manager).
+                        s.ambient_scene_enabled = on;
                         if on {
                             reopen_screen = true;
                         }
                         changed = true;
                     }
                     ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr(
+                            "Disabling the scene keeps the Ambient plugin enabled. Use Plugins Manager to disable the plugin itself.",
+                        ))
+                        .size(11.0)
+                        .color(SMALL),
+                    );
                     ui.horizontal_wrapped(|ui| {
                         ui.label(crate::i18n::tr("Scene"));
                         let cur_label = crate::window::ambient::scene_label(&s.ambient_scene);
@@ -5486,36 +5499,45 @@ impl PalisadesApp {
                                         }
                                     }
                                 });
-                            if screen_open_now {
-                                ui.label(
-                                    egui::RichText::new(crate::i18n::tr(
-                                        "Esc or the X button closes the fullscreen window; the plugin stays enabled.",
-                                    ))
-                                    .size(10.0)
-                                    .color(SMALL),
-                                );
-                            } else {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(crate::i18n::tr("Show fullscreen now")).color(ACCENT),
-                                        )
-                                        .fill(GUI_CARD)
-                                        .stroke(Stroke::new(1.0, GUI_BORDER)),
-                                    )
-                                    .clicked()
-                                {
-                                    reopen_screen = true;
-                                }
-                                ui.label(
-                                    egui::RichText::new(crate::i18n::tr(
-                                        "Fullscreen closed. The plugin is still active; reopen it with the button above.",
-                                    ))
-                                    .size(10.0)
-                                    .color(SMALL),
-                                );
-                            }
                         });
+                        ui.add_space(4.0);
+                        if !s.ambient_scene_enabled {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr(
+                                    "Ambient Scene is disabled. Enable it above to show the fullscreen window.",
+                                ))
+                                .size(11.0)
+                                .color(SMALL),
+                            );
+                        } else if screen_open_now {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr(
+                                    "Esc or the X button closes the fullscreen window; the plugin stays enabled.",
+                                ))
+                                .size(10.0)
+                                .color(SMALL),
+                            );
+                        } else {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(crate::i18n::tr("Show fullscreen now")).color(ACCENT),
+                                    )
+                                    .fill(GUI_CARD)
+                                    .stroke(Stroke::new(1.0, GUI_BORDER)),
+                                )
+                                .clicked()
+                            {
+                                reopen_screen = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr(
+                                    "Fullscreen closed. The plugin is still active; reopen it with the button above.",
+                                ))
+                                .size(10.0)
+                                .color(SMALL),
+                            );
+                        }
                     }
                     ui.add_space(6.0);
                     let lbl = crate::i18n::tr("Backdrop color");
@@ -5673,17 +5695,36 @@ impl PalisadesApp {
             if let Some(ri) = self.macro_recording {
                 if ri >= self.config.macros.len() {
                     self.macro_recording = None;
+                    self.macro_record_egui.reset();
                     crate::platform::hotkeys::cancel_record();
-                } else if let Some(res) = crate::platform::hotkeys::take_record_result() {
-                    if let Ok(chord) = res {
-                        self.config.macros[ri].hotkey = chord;
-                        changed = true;
-                    }
-                    self.macro_recording = None;
-                } else if crate::platform::hotkeys::record_active() {
-                    ui.ctx().request_repaint();
                 } else {
-                    self.macro_recording = None;
+                    // Hook clavier global d'abord, capture egui du dashboard en
+                    // secours si le hook n'a rien recu (meme apres plusieurs
+                    // frames sans touche).
+                    let mut res = crate::platform::hotkeys::take_record_result();
+                    if res.is_none() {
+                        if let Some(r) = self.macro_record_egui.poll(ui.ctx()) {
+                            crate::platform::hotkeys::cancel_record();
+                            res = Some(r);
+                        }
+                    }
+                    if let Some(r) = res {
+                        match r {
+                            Ok(chord) => {
+                                crate::platform::dwm::log_line(&format!("hotkey recorded: {}", chord));
+                                self.config.macros[ri].hotkey = chord;
+                                changed = true;
+                            }
+                            Err(()) => {
+                                crate::platform::dwm::log_line("hotkey record cancelled");
+                            }
+                        }
+                        self.macro_recording = None;
+                        self.macro_record_egui.reset();
+                    } else {
+                        ui.memory_mut(|m| m.stop_text_input());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             arctic_card_named(ui, "Macros", |ui| {
@@ -5738,7 +5779,6 @@ impl PalisadesApp {
                                 });
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(crate::i18n::tr("Trigger"));
-                                    changed |= arctic_text_edit(ui, &mut m.hotkey, 180.0, "Ctrl+Alt+K");
                                     if is_recording {
                                         if ui.button(crate::i18n::tr("Cancel")).clicked() {
                                             cancel_rec = true;
@@ -5748,8 +5788,11 @@ impl PalisadesApp {
                                                 .size(11.0)
                                                 .color(ACCENT),
                                         );
-                                    } else if ui.button(crate::i18n::tr("Record")).clicked() {
-                                        start_rec = true;
+                                    } else {
+                                        changed |= arctic_text_edit(ui, &mut m.hotkey, 180.0, "Ctrl+Alt+K");
+                                        if ui.button(crate::i18n::tr("Record")).clicked() {
+                                            start_rec = true;
+                                        }
                                     }
                                     if !m.hotkey.trim().is_empty()
                                         && !crate::platform::hotkeys::is_valid_chord(&m.hotkey)
@@ -5841,11 +5884,16 @@ impl PalisadesApp {
                     }
                     if start_rec {
                         self.macro_recording = Some(i);
+                        self.macro_record_egui.reset();
+                        ui.memory_mut(|m| m.stop_text_input());
+                        crate::platform::dwm::log_line("hotkey record started");
                         crate::platform::hotkeys::begin_record();
                         ui.ctx().request_repaint();
                     }
                     if cancel_rec {
                         self.macro_recording = None;
+                        self.macro_record_egui.reset();
+                        crate::platform::dwm::log_line("hotkey record cancelled");
                         crate::platform::hotkeys::cancel_record();
                     }
                 }
@@ -8075,7 +8123,10 @@ impl PalisadesApp {
                 // déplace la barre (BarLeft/BarTop), sinon Placement = Custom.
                 let ppp_now = ui.ctx().pixels_per_point().max(0.01);
                 let (cur_px, cur_py) = crate::platform::dwm::cursor_pos();
-                let cursor_screen = (cur_px as f32 / ppp_now, cur_py as f32 / ppp_now);
+                let cursor_screen = (
+                    cur_px as f32 / ppp_now - self.desk_origin.0,
+                    cur_py as f32 / ppp_now - self.desk_origin.1,
+                );
                 let alt_down = ui.ctx().input(|i| i.modifiers.alt);
                 let primary_down = if self.island_drag.is_some() {
                     crate::platform::dwm::left_button_down()
@@ -8124,8 +8175,9 @@ impl PalisadesApp {
                             self.config.settings.island_bar_left = Some(nx);
                             self.config.settings.island_bar_top = Some(ny);
                         } else {
-                            self.config.settings.island_custom_left = nx;
-                            self.config.settings.island_custom_top = ny;
+                            self.config.settings.island_custom_left =
+                                nx - self.primary_rect.left();
+                            self.config.settings.island_custom_top = ny - self.primary_rect.top();
                             self.config.settings.island_placement = "Custom".to_string();
                         }
                         self.mark_dirty();
@@ -8809,7 +8861,10 @@ impl PalisadesApp {
             let (cx, cy) = crate::platform::dwm::cursor_pos();
             let ppp = ctx.pixels_per_point().max(0.01);
             self.island_menu = Some((
-                Pos2::new(cx / ppp, cy / ppp),
+                Pos2::new(
+                    cx / ppp - self.desk_origin.0,
+                    cy / ppp - self.desk_origin.1,
+                ),
                 expanded,
                 active_key.clone(),
             ));
@@ -9112,7 +9167,10 @@ impl PalisadesApp {
         if ctx.input(|i| i.pointer.secondary_pressed()) {
             let (cx, cy) = crate::platform::dwm::cursor_pos();
             let ppp = ctx.pixels_per_point().max(0.01);
-            self.np_bar_menu = Some(Pos2::new(cx / ppp, cy / ppp));
+            self.np_bar_menu = Some(Pos2::new(
+                cx / ppp - self.desk_origin.0,
+                cy / ppp - self.desk_origin.1,
+            ));
             self.menu_outside_since = None;
             if let Some(c) = &self.overlay_ctx {
                 c.request_repaint();

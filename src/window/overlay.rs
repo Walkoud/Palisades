@@ -114,6 +114,23 @@ pub fn snap_position(
     screen_h: f32,
     threshold: f32,
 ) -> (f32, f32, Option<f32>, Option<f32>) {
+    snap_position_monitors(x, y, w, h, others, screen_w, screen_h, &[], threshold)
+}
+
+/// Variante multi-ecrans : aimante aussi aux bords des moniteurs (rectangles
+/// locaux x, y, w, h), uniquement quand le conteneur chevauche le moniteur sur
+/// l'autre axe (evite les aimants fantomes entre ecrans de hauteurs differentes).
+pub fn snap_position_monitors(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    others: &[(f32, f32, f32, f32)],
+    screen_w: f32,
+    screen_h: f32,
+    monitors: &[(f32, f32, f32, f32)],
+    threshold: f32,
+) -> (f32, f32, Option<f32>, Option<f32>) {
     let mut snap_x = x;
     let mut snap_y = y;
     let mut guide_x = None;
@@ -123,7 +140,7 @@ pub fn snap_position(
     let r = x + w;
     let b = y + h;
 
-    // Bords de l'écran.
+    // Bords du bureau virtuel.
     if y < screen_h && b > 0.0 {
         check(&mut snap_x, x, 0.0, &mut best_dx, &mut guide_x, 0.0);
         check(&mut snap_x, r, screen_w, &mut best_dx, &mut guide_x, w);
@@ -131,6 +148,23 @@ pub fn snap_position(
     if x < screen_w && r > 0.0 {
         check(&mut snap_y, y, 0.0, &mut best_dy, &mut guide_y, 0.0);
         check(&mut snap_y, b, screen_h, &mut best_dy, &mut guide_y, h);
+    }
+    // Bords internes/des moniteurs (ecrans adjacents).
+    for &(mx, my, mw, mh) in monitors {
+        let mr = mx + mw;
+        let mb = my + mh;
+        if y < mb && b > my {
+            check(&mut snap_x, x, mx, &mut best_dx, &mut guide_x, 0.0);
+            check(&mut snap_x, x, mr, &mut best_dx, &mut guide_x, 0.0);
+            check(&mut snap_x, r, mx, &mut best_dx, &mut guide_x, w);
+            check(&mut snap_x, r, mr, &mut best_dx, &mut guide_x, w);
+        }
+        if x < mr && r > mx {
+            check(&mut snap_y, y, my, &mut best_dy, &mut guide_y, 0.0);
+            check(&mut snap_y, y, mb, &mut best_dy, &mut guide_y, 0.0);
+            check(&mut snap_y, b, my, &mut best_dy, &mut guide_y, h);
+            check(&mut snap_y, b, mb, &mut best_dy, &mut guide_y, h);
+        }
     }
 
     // Bords des autres containers (accostage côte à côte / empilé).
@@ -269,5 +303,54 @@ mod tests {
     fn icon_grid_rounds_to_cell() {
         assert_eq!(snap_to_icon_grid(197.0, 36.0, 160.0, 1920.0), 208.0);
         assert_eq!(snap_to_icon_grid(10.0, 36.0, 160.0, 1920.0), 160.0);
+    }
+
+    #[test]
+    fn snap_across_adjacent_monitors() {
+        let mons = [(0.0, 0.0, 2560.0, 1440.0), (2560.0, 0.0, 1920.0, 1080.0)];
+        // Container sur le bord droit du moniteur principal : aimante au bord
+        // gauche du second ecran (bord interne x=2560).
+        let (x, _, gx, _) = snap_position_monitors(
+            2554.0,
+            100.0,
+            300.0,
+            200.0,
+            &[],
+            4480.0,
+            1440.0,
+            &mons,
+            SNAP_THRESHOLD,
+        );
+        assert_eq!(x, 2560.0);
+        assert_eq!(gx, Some(2560.0));
+        // Container sur le moniteur principal loin du second (x=100) : le bord
+        // bas du second ecran (y=1080) ne doit pas l'aimanter.
+        let (_, y, _, gy) = snap_position_monitors(
+            100.0,
+            1075.0,
+            300.0,
+            50.0,
+            &[],
+            4480.0,
+            1440.0,
+            &mons,
+            SNAP_THRESHOLD,
+        );
+        assert_eq!(y, 1075.0);
+        assert_eq!(gy, None);
+        // Sur le second ecran, le bord bas y=1080 aimante bien.
+        let (_, y2, _, gy2) = snap_position_monitors(
+            2700.0,
+            1035.0,
+            300.0,
+            40.0,
+            &[],
+            4480.0,
+            1440.0,
+            &mons,
+            SNAP_THRESHOLD,
+        );
+        assert_eq!(y2, 1040.0);
+        assert_eq!(gy2, Some(1080.0));
     }
 }

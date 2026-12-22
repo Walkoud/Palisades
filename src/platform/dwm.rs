@@ -450,7 +450,8 @@ pub fn work_area_bottom() -> i32 {
 /// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),
 /// identique aux clés `ResolutionPositions` du JSON importé (ex. "2560x1440+0+0").
 /// Liste des moniteurs (x, y, largeur, hauteur en pixels physiques).
-pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
+/// Rectangles des moniteurs (x, y, w, h, primary) en pixels physiques.
+pub fn monitors_with_primary() -> Vec<(i32, i32, i32, i32, bool)> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
@@ -462,26 +463,77 @@ pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
         _rect: *mut RECT,
         lparam: LPARAM,
     ) -> BOOL {
-        let out = &mut *(lparam.0 as *mut Vec<(i32, i32, i32, i32)>);
+        let out = &mut *(lparam.0 as *mut Vec<(i32, i32, i32, i32, bool)>);
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
         if GetMonitorInfoW(hmon, &mut mi).as_bool() {
             let r = mi.rcMonitor;
-            out.push((r.left, r.top, r.right - r.left, r.bottom - r.top));
+            out.push((
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                (mi.dwFlags & 1) != 0, // MONITORINFOF_PRIMARY
+            ));
         }
         BOOL(1)
     }
-    let mut out: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut out: Vec<(i32, i32, i32, i32, bool)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut out as *mut _ as isize));
     }
     if out.is_empty() {
         let (w, h) = screen_size();
-        out.push((0, 0, w, h));
+        out.push((0, 0, w, h, true));
     }
     out
+}
+
+pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
+    monitors_with_primary()
+        .into_iter()
+        .map(|(x, y, w, h, _)| (x, y, w, h))
+        .collect()
+}
+
+/// Plus grand rectangle couvrant tous les moniteurs (pixels physiques).
+/// Fonction pure (testable sans Win32).
+pub fn union_bounds(mons: &[(i32, i32, i32, i32, bool)]) -> (i32, i32, i32, i32) {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for &(x, y, w, h, _) in mons {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + w);
+        max_y = max_y.max(y + h);
+    }
+    if min_x == i32::MAX {
+        let (w, h) = screen_size();
+        return (0, 0, w, h);
+    }
+    (min_x, min_y, max_x - min_x, max_y - min_y)
+}
+
+/// Bureau virtuel multi-ecrans : (left, top, width, height) physiques.
+pub fn virtual_desktop() -> (i32, i32, i32, i32) {
+    union_bounds(&monitors_with_primary())
+}
+
+/// Rectangle du moniteur principal (pixels physiques).
+pub fn primary_bounds() -> (i32, i32, i32, i32) {
+    let mons = monitors_with_primary();
+    if let Some((x, y, w, h, _)) = mons.iter().find(|m| m.4).copied() {
+        return (x, y, w, h);
+    }
+    if let Some((x, y, w, h, _)) = mons.first().copied() {
+        return (x, y, w, h);
+    }
+    let (w, h) = screen_size();
+    (0, 0, w, h)
 }
 
 pub fn screen_signature() -> String {
@@ -530,10 +582,55 @@ pub fn screen_signature() -> String {
     parts.join("|")
 }
 
+#[cfg(test)]
+mod tests {
+    use super::union_bounds;
+
+    #[test]
+    fn union_of_monitors_covers_virtual_desktop() {
+        let mons = [
+            (0, 0, 2560, 1440, true),
+            (2560, 0, 1920, 1080, false),
+        ];
+        assert_eq!(union_bounds(&mons), (0, 0, 4480, 1440));
+
+        // Moniteur secondaire a gauche / plus haut : l'origine devient negative.
+        let mons = [
+            (-1920, -200, 1920, 1080, false),
+            (0, 0, 2560, 1440, true),
+        ];
+        assert_eq!(union_bounds(&mons), (-1920, -200, 4480, 1640));
+    }
+
+    #[test]
+    fn virtual_monitors_include_primary_flag() {
+        let mons = super::monitors_with_primary();
+        assert!(!mons.is_empty());
+        assert!(mons.iter().any(|m| m.4), "au moins un moniteur principal");
+        let (l, t, w, h) = super::virtual_desktop();
+        assert!(w > 0 && h > 0);
+        for (x, y, mw, mh, _) in mons {
+            assert!(x >= l && y >= t && x + mw <= l + w && y + mh <= t + h);
+        }
+    }
+}
+
 pub fn resize_window(title: &str, w: i32, h: i32) {
+    set_window_rect(title, 0, 0, w, h);
+}
+
+pub fn set_window_rect(title: &str, x: i32, y: i32, w: i32, h: i32) {
     if let Some(hw) = find_by_title(title) {
         unsafe {
-            let _ = SetWindowPos(hw, Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM), 0, 0, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                hw,
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
+                x,
+                y,
+                w.max(1),
+                h.max(1),
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+            );
         }
     }
 }

@@ -271,8 +271,16 @@ pub struct Settings {
     #[serde(default = "d_gui_text")]
     pub gui_text: String,
     // ---- Plugin Ambient Scene ----
+    #[serde(default)]
+    pub desk_origin_x: f32,
+    #[serde(default)]
+    pub desk_origin_y: f32,
     #[serde(default = "d_amb_scene")]
     pub ambient_scene: String,
+    /// Scene visible (coupe uniquement le rendu, le plugin reste actif et sa
+    /// page accessible). Le plugin lui-meme se coupe dans Plugins Manager.
+    #[serde(default = "dtrue2")]
+    pub ambient_scene_enabled: bool,
     /// `overlay` (couche bureau, derriere les icones/containers) ou `screen` (fenetre plein ecran).
     #[serde(default = "d_amb_target")]
     pub ambient_target: String,
@@ -506,7 +514,10 @@ impl Default for Settings {
             gui_accent: d_gui_accent(),
             gui_bg: d_gui_bg(),
             gui_text: d_gui_text(),
+            desk_origin_x: 0.0,
+            desk_origin_y: 0.0,
             ambient_scene: d_amb_scene(),
+            ambient_scene_enabled: true,
             ambient_target: d_amb_target(),
             ambient_monitor: 0,
             ambient_backdrop_color: d_amb_bg(),

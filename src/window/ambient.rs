@@ -322,6 +322,666 @@ fn draw_scene(p: &Painter, screen: Rect, s: &Settings, t: f32) {
     p.set_clip_rect(clip_old);
 }
 
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn vnoise(x: f32, seed: u32) -> f32 {
+    let i = x.floor();
+    let f = smoothstep01(x - i);
+    let h = |n: i32| -> f32 {
+        let mut v = (n as u32)
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add(seed.wrapping_mul(0x85EB_CA6B));
+        v ^= v >> 13;
+        v = v.wrapping_mul(0xC2B2_AE35);
+        v ^= v >> 16;
+        (v & 0x00FF_FFFF) as f32 / 16_777_215.0
+    };
+    let a = h(i as i32);
+    let b = h(i as i32 + 1);
+    a + (b - a) * f
+}
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+fn fade(c: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+fn vgrad(p: &Painter, r: Rect, top: Color32, bottom: Color32, steps: usize) {
+    let n = steps.max(2);
+    for i in 0..n {
+        let f0 = i as f32 / n as f32;
+        let f1 = (i + 1) as f32 / n as f32;
+        let y0 = r.top() + r.height() * f0;
+        let y1 = r.top() + r.height() * f1 + 0.7;
+        let col = mix(top, bottom, (f0 + f1) * 0.5);
+        p.rect_filled(
+            Rect::from_min_max(Pos2::new(r.left(), y0), Pos2::new(r.right(), y1)),
+            CornerRadius::ZERO,
+            col,
+        );
+    }
+}
+
+fn soft_ellipse(p: &Painter, c: Pos2, rad: Vec2, col: Color32, a: f32, layers: u32) {
+    let n = layers.max(1);
+    for k in 0..n {
+        let f = 1.0 - (k as f32 / n as f32) * 0.72;
+        let af = a * (0.28 + 0.72 * ((k + 1) as f32 / n as f32));
+        p.add(egui::Shape::ellipse_filled(c, rad * f, fade(col, af)));
+    }
+}
+
+fn draw_rainfield(
+    p: &Painter,
+    r: Rect,
+    t: f32,
+    speed: f32,
+    wind: f32,
+    tint: Color32,
+    k: f32,
+    heavy: bool,
+) {
+    let slant = wind * 0.24 + 0.06;
+    let count_far = if heavy { 260 } else { 190 };
+    let count_near = if heavy { 150 } else { 95 };
+    for i in 0..count_far {
+        let hx = hash(i * 11 + 1);
+        let phase = hash(i * 11 + 2);
+        let sp = 0.9 + hash(i * 11 + 3) * 0.9;
+        let len = (0.022 + hash(i * 11 + 4) * 0.04) * r.height();
+        let yf = (phase + t * speed * sp) % 1.0;
+        let xf = (hx + yf * slant).rem_euclid(1.0);
+        let x = r.left() + xf * r.width();
+        let y = r.top() + yf * r.height();
+        let col = mix(Color32::from_rgb(150, 190, 235), tint, 0.35);
+        let a = (0.10 + hash(i * 11 + 5) * 0.18) * (0.5 + k * 0.7);
+        p.line_segment(
+            [Pos2::new(x, y), Pos2::new(x + slant * len, y + len)],
+            Stroke::new(1.0, fade(col, a)),
+        );
+    }
+    for i in 0..count_near {
+        let idx = i + 1000;
+        let hx = hash(idx * 13 + 1);
+        let phase = hash(idx * 13 + 2);
+        let sp = 1.4 + hash(idx * 13 + 3) * 0.8;
+        let len = (0.045 + hash(idx * 13 + 4) * 0.055) * r.height();
+        let yf = (phase + t * speed * sp) % 1.0;
+        let xf = (hx + yf * slant).rem_euclid(1.0);
+        let x = r.left() + xf * r.width();
+        let y = r.top() + yf * r.height();
+        let col = mix(Color32::from_rgb(205, 228, 255), tint, 0.22);
+        let a = (0.20 + hash(idx * 13 + 5) * 0.28) * (0.5 + k * 0.65);
+        p.line_segment(
+            [Pos2::new(x, y), Pos2::new(x + slant * len, y + len)],
+            Stroke::new(1.5, fade(col, a * 0.35)),
+        );
+        p.line_segment(
+            [Pos2::new(x, y), Pos2::new(x + slant * len, y + len)],
+            Stroke::new(0.9, fade(col, a)),
+        );
+    }
+}
+
+fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
+    let screen = _screen;
+    let r = scene_rect(screen, s).intersect(screen);
+    if r.width() < 4.0 || r.height() < 4.0 {
+        return;
+    }
+    let k = (s.ambient_intensity / 100.0).clamp(0.0, 1.0);
+    let speed = (s.ambient_speed / 100.0).clamp(0.0, 4.0);
+    let wind = (s.ambient_wind / 100.0).clamp(-2.0, 2.0);
+    let tint = theme::parse_color(&s.ambient_tint_color, 1.0);
+    let scene = scene_key(&s.ambient_scene);
+    let mut p = p.clone();
+    let old = p.clip_rect();
+    p.set_clip_rect(r);
+
+    match scene {
+        "rain" => {
+            vgrad(
+                &p,
+                r,
+                rgba(7, 12, 22, 0.86),
+                mix(rgba(15, 26, 40, 0.82), tint, 0.18),
+                22,
+            );
+            // Bancs de nuages de pluie qui glissent lentement.
+            for i in 0..12 {
+                let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let xf = ((hash(i * 17 + 1) + t * speed * 0.012 * dir) % 1.2 + 1.2) % 1.2 - 0.1;
+                let yf = 0.02 + hash(i * 17 + 2) * 0.28;
+                let c = Pos2::new(r.left() + xf * r.width(), r.top() + yf * r.height());
+                let rad = Vec2::new(
+                    r.width() * (0.18 + hash(i * 17 + 3) * 0.22),
+                    r.height() * (0.08 + hash(i * 17 + 4) * 0.09),
+                );
+                let col = mix(rgba(38, 50, 68, 1.0), tint, 0.22);
+                soft_ellipse(&p, c, rad, col, 0.20 * (0.45 + k * 0.7), 4);
+            }
+            draw_rainfield(&p, r, t, speed, wind, tint, k, false);
+            // Brume et reflets sur sol mouille.
+            let ground = Rect::from_min_max(
+                Pos2::new(r.left(), r.top() + r.height() * 0.78),
+                r.max,
+            );
+            vgrad(&p, ground, rgba(120, 160, 210, 0.0), rgba(90, 140, 200, 0.10 + k * 0.04), 8);
+            for i in 0..34 {
+                let idx = 2000 + i;
+                let x = r.left() + hash(idx * 5 + 1) * r.width();
+                let base_y = r.top() + r.height() * (0.80 + hash(idx * 5 + 2) * 0.18);
+                let phase = (t * speed * (0.55 + hash(idx * 5 + 3) * 0.6) + hash(idx * 5 + 4)) % 1.0;
+                if phase < 0.55 {
+                    let f = phase / 0.55;
+                    let col = mix(Color32::from_rgb(190, 220, 255), tint, 0.3);
+                    let rad = 2.0 + f * 10.0;
+                    p.add(egui::Shape::ellipse_stroke(
+                        Pos2::new(x, base_y),
+                        Vec2::new(rad * 1.5, rad * 0.45),
+                        Stroke::new(1.0, fade(col, (1.0 - f) * 0.35 * (0.4 + k * 0.6))),
+                    ));
+                }
+            }
+        }
+        "thunderstorm" => {
+            vgrad(
+                &p,
+                r,
+                rgba(3, 6, 13, 0.93),
+                mix(rgba(10, 16, 30, 0.88), tint, 0.12),
+                22,
+            );
+            // Nuages d'orage multicouches.
+            for i in 0..18 {
+                let dir = if i % 3 == 0 { -1.0 } else { 1.0 };
+                let xf = ((hash(i * 19 + 1) + t * speed * 0.009 * dir) % 1.25 + 1.25) % 1.25 - 0.12;
+                let yf = 0.02 + hash(i * 19 + 2) * 0.34;
+                let c = Pos2::new(r.left() + xf * r.width(), r.top() + yf * r.height());
+                let rad = Vec2::new(
+                    r.width() * (0.16 + hash(i * 19 + 3) * 0.24),
+                    r.height() * (0.08 + hash(i * 19 + 4) * 0.10),
+                );
+                let col = mix(rgba(24, 30, 44, 1.0), tint, 0.16);
+                soft_ellipse(&p, c, rad, col, 0.26 * (0.45 + k * 0.7), 4);
+            }
+            draw_rainfield(&p, r, t * 1.15, speed * 1.2, wind * 1.35, tint, k, true);
+            // Eclairs : double scintillement + trainee ramifiee.
+            let cyc = t * speed * 0.52 + 2.5;
+            let slot = cyc.floor() as u32;
+            let frac = cyc - cyc.floor();
+            let at = 0.16 + hash(slot * 29 + 3) * 0.55;
+            let dur = 0.13;
+            if frac > at && frac < at + dur {
+                let f = (frac - at) / dur;
+                let flick = (0.55 + 0.45 * (f * 31.0).sin().abs()) * (1.0 - f * 0.65);
+                let flash = flick * (0.5 + 0.5 * k);
+                // Lueur d'orage sur les nuages.
+                let c = Pos2::new(
+                    r.left() + r.width() * (0.2 + hash(slot * 23 + 5) * 0.6),
+                    r.top() + r.height() * 0.20,
+                );
+                soft_ellipse(
+                    &p,
+                    c,
+                    Vec2::new(r.width() * 0.42, r.height() * 0.26),
+                    Color32::from_rgb(190, 214, 255),
+                    0.18 * flash,
+                    3,
+                );
+                p.rect_filled(r, CornerRadius::ZERO, rgba(205, 224, 255, 0.14 * flash));
+                if hash(slot * 37 + 1) > 0.22 {
+                    let mut x = r.left() + r.width() * (0.18 + hash(slot * 41 + 2) * 0.64);
+                    let mut y = r.top() + r.height() * 0.06;
+                    let mut pts = vec![Pos2::new(x, y)];
+                    for step in 0..8 {
+                        let seed_i = slot * 131 + step * 17;
+                        x += (hash(seed_i + 1) - 0.5) * r.width() * 0.075;
+                        y += r.height() * 0.082 * (0.75 + hash(seed_i + 2) * 0.5);
+                        pts.push(Pos2::new(x, y));
+                    }
+                    for w in 0..pts.len().saturating_sub(1) {
+                        let a = pts[w];
+                        let b = pts[w + 1];
+                        p.line_segment([a, b], Stroke::new(7.0, rgba(140, 175, 255, 0.15 * flash)));
+                        p.line_segment([a, b], Stroke::new(2.4, rgba(225, 238, 255, 0.62 * flash)));
+                        p.line_segment([a, b], Stroke::new(0.9, rgba(255, 255, 255, 0.85 * flash)));
+                    }
+                    // Fourche secondaire.
+                    if pts.len() > 4 {
+                        let a = pts[4];
+                        let mut bx = a.x;
+                        let mut by = a.y;
+                        let mut prev = a;
+                        for step in 0..4 {
+                            let seed_i = slot * 173 + step * 23;
+                            bx += (0.25 + hash(seed_i + 1) * 0.55) * r.width() * 0.075;
+                            by += r.height() * 0.055 * (0.7 + hash(seed_i + 2) * 0.4);
+                            let np = Pos2::new(bx, by);
+                            p.line_segment([prev, np], Stroke::new(4.5, rgba(140, 175, 255, 0.10 * flash)));
+                            p.line_segment([prev, np], Stroke::new(1.4, rgba(215, 232, 255, 0.45 * flash)));
+                            prev = np;
+                        }
+                    }
+                }
+            }
+            let ground = Rect::from_min_max(
+                Pos2::new(r.left(), r.top() + r.height() * 0.80),
+                r.max,
+            );
+            vgrad(&p, ground, rgba(100, 130, 170, 0.0), rgba(60, 90, 130, 0.12 + k * 0.05), 8);
+        }
+        "fog" => {
+            vgrad(
+                &p,
+                r,
+                mix(rgba(108, 126, 148, 0.80), tint, 0.38),
+                mix(rgba(48, 62, 82, 0.86), tint, 0.22),
+                22,
+            );
+            // Volumes de brouillard en profondeur.
+            for i in 0..18 {
+                let seed = 300 + i as u32 * 13;
+                let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let drift = t * speed * (0.012 + hash(seed + 1) * 0.018) * dir;
+                let xf = ((hash(seed + 2) + drift) % 1.3 + 1.3) % 1.3 - 0.15;
+                let yf = 0.10 + (i as f32 / 18.0) * 0.78 + (t * speed * 0.12 + i as f32).sin() * 0.02;
+                let c = Pos2::new(r.left() + xf * r.width(), r.top() + yf * r.height());
+                let rad = Vec2::new(
+                    r.width() * (0.24 + hash(seed + 3) * 0.26),
+                    r.height() * (0.07 + hash(seed + 4) * 0.09),
+                );
+                let col = mix(
+                    Color32::from_rgb(196, 210, 226),
+                    tint,
+                    0.20 + hash(seed + 5) * 0.25,
+                );
+                soft_ellipse(
+                    &p,
+                    c,
+                    rad,
+                    col,
+                    (0.055 + hash(seed + 6) * 0.05) * (0.45 + k * 0.8),
+                    5,
+                );
+            }
+            // Fines nappes horizontales et poussiere en suspension.
+            for i in 0..10 {
+                let seed = 500 + i as u32 * 7;
+                let y = r.top() + r.height() * (0.24 + i as f32 * 0.075);
+                let xf = ((t * speed * 0.009 * if i % 2 == 0 { 1.0 } else { -1.0 }
+                    + hash(seed + 1)) % 1.0
+                    + 1.0)
+                    % 1.0;
+                let c = Pos2::new(r.left() + xf * r.width(), y);
+                soft_ellipse(
+                    &p,
+                    c,
+                    Vec2::new(r.width() * 0.38, r.height() * 0.035),
+                    mix(Color32::from_rgb(210, 222, 236), tint, 0.2),
+                    0.035 * (0.4 + k),
+                    3,
+                );
+            }
+            for i in 0..28 {
+                let seed = 700 + i as u32 * 11;
+                let x = r.left()
+                    + (((hash(seed + 1) + t * speed * 0.006) % 1.0 + 1.0) % 1.0) * r.width();
+                let y = r.top() + hash(seed + 2) * r.height();
+                let tw = 0.5 + 0.5 * (t * speed * 0.6 + i as f32).sin();
+                p.circle_filled(
+                    Pos2::new(x, y),
+                    1.0 + hash(seed + 3) * 1.2,
+                    rgba(230, 238, 246, 0.10 + tw * 0.12 * k),
+                );
+            }
+        }
+        "aurora" => {
+            vgrad(
+                &p,
+                r,
+                rgba(3, 6, 18, 0.94),
+                mix(rgba(8, 20, 38, 0.90), tint, 0.14),
+                24,
+            );
+            // Lueur d'horizon froide.
+            soft_ellipse(
+                &p,
+                Pos2::new(r.center().x, r.bottom() + r.height() * 0.06),
+                Vec2::new(r.width() * 0.62, r.height() * 0.26),
+                mix(Color32::from_rgb(20, 70, 92), tint, 0.3),
+                0.30 * (0.4 + k),
+                4,
+            );
+            // Ciel etoile dense.
+            for i in 0..190 {
+                let seed = 900 + i as u32 * 5;
+                let x = r.left() + hash(seed + 1) * r.width();
+                let y = r.top() + hash(seed + 2).powf(1.25) * r.height() * 0.80;
+                let tw = 0.5 + 0.5 * (t * speed * (0.5 + hash(seed + 3) * 1.6) + hash(seed + 4) * 6.28).sin();
+                let sz = 0.55 + hash(seed + 4) * 1.35;
+                let col = mix(Color32::from_rgb(226, 236, 255), tint, hash(seed + 2) * 0.35);
+                if hash(seed + 1) > 0.86 {
+                    p.circle_filled(Pos2::new(x, y), sz * 3.4, fade(col, 0.06 + tw * 0.06));
+                }
+                p.circle_filled(Pos2::new(x, y), sz, fade(col, 0.28 + tw * 0.62 * (0.5 + k * 0.5)));
+            }
+            // Rideaux d'aurore : colonnes verticales douces + ourlet lumineux.
+            let green = mix(Color32::from_rgb(60, 255, 176), tint, 0.15);
+            let teal = mix(Color32::from_rgb(56, 224, 220), tint, 0.12);
+            let violet = mix(Color32::from_rgb(142, 104, 255), tint, 0.22);
+            let curtains = 6;
+            for c in 0..curtains {
+                let seed = 1200 + c as u32 * 97;
+                let base_yf = 0.27 + c as f32 * 0.055 + (c % 2) as f32 * 0.035;
+                let amp = 0.22 + hash(seed + 1) * 0.17;
+                let phase = hash(seed + 2) * 6.28;
+                let cur_col = match c % 3 {
+                    0 => mix(green, teal, 0.45),
+                    1 => mix(green, violet, 0.32),
+                    _ => mix(teal, violet, 0.42),
+                };
+                let ncols = 92usize;
+                let dx = r.width() / ncols as f32;
+                let mut prev_hem: Option<Pos2> = None;
+                for i in 0..=ncols {
+                    let u = i as f32 / ncols as f32;
+                    let edge = (u * std::f32::consts::PI).sin().max(0.0).powf(0.55);
+                    let env = smoothstep01((u * 3.2 + phase + t * speed * 0.10).sin() * 0.5 + 0.5)
+                        * smoothstep01((u * 7.3 + phase * 1.7).sin() * 0.5 + 0.5);
+                    let nz = vnoise(u * 4.5 + t * speed * 0.22 + c as f32 * 9.0, seed);
+                    let nz2 = vnoise(u * 10.0 - t * speed * 0.34 + c as f32 * 4.0, seed + 13);
+                    let strength = (0.30 + 0.70 * nz) * (0.45 + 0.55 * env) * edge;
+                    let hem_y = r.top()
+                        + r.height()
+                            * (base_yf
+                                + (u * 7.2 + t * speed * 0.45 + phase).sin() * 0.034
+                                + (u * 14.5 - t * speed * 0.28 + phase).sin() * 0.017
+                                + (nz2 - 0.5) * 0.05);
+                    let height = r.height()
+                        * amp
+                        * (0.55 + 0.55 * nz2)
+                        * (0.45 + 0.55 * strength);
+                    let x = r.left() + u * r.width();
+                    let lean = (nz2 - 0.5) * r.width() * 0.025;
+                    // Trois couches : large halo, corps, coeur lumineux
+                    // passant du vert/teal bas vers le violet en hauteur.
+                    let layers = [
+                        (1.55f32, 0.085f32, 0.02f32, 0.18f32),
+                        (0.82f32, 0.26f32, 0.18f32, 0.42f32),
+                        (0.32f32, 0.72f32, 0.50f32, 0.65f32),
+                    ];
+                    for (wf, af, topf, mix_to_tint) in layers {
+                        let bottom = Pos2::new(x, hem_y);
+                        let top = Pos2::new(
+                            x + lean * (0.4 + topf),
+                            hem_y - height * (1.0 - topf),
+                        );
+                        let body = mix(cur_col, mix(green, teal, 0.35), mix_to_tint);
+                        let col = mix(body, tint, 0.10);
+                        p.line_segment(
+                            [bottom, top],
+                            Stroke::new(
+                                dx * wf,
+                                fade(col, af * strength * (0.35 + 0.65 * k)),
+                            ),
+                        );
+                    }
+                    // Ourlet lumineux et halo.
+                    if let Some(prev) = prev_hem {
+                        let a = (0.20 + 0.60 * strength) * (0.35 + 0.65 * k);
+                        let hem = mix(cur_col, Color32::from_rgb(220, 255, 240), 0.35);
+                        p.line_segment(
+                            [prev, Pos2::new(x, hem_y)],
+                            Stroke::new(dx * 1.6, fade(hem, a * 0.22)),
+                        );
+                        p.line_segment(
+                            [prev, Pos2::new(x, hem_y)],
+                            Stroke::new(dx * 0.45, fade(hem, a * 0.85)),
+                        );
+                    }
+                    prev_hem = Some(Pos2::new(x, hem_y));
+                }
+            }
+        }
+        "snow" => {
+            vgrad(
+                &p,
+                r,
+                rgba(12, 20, 36, 0.90),
+                mix(rgba(52, 70, 96, 0.86), tint, 0.20),
+                22,
+            );
+            // Relief lointain enneige.
+            for i in 0..3 {
+                let c = Pos2::new(
+                    r.left() + r.width() * (0.18 + i as f32 * 0.32),
+                    r.top() + r.height() * (0.90 + i as f32 * 0.03),
+                );
+                soft_ellipse(
+                    &p,
+                    c,
+                    Vec2::new(r.width() * 0.42, r.height() * 0.18),
+                    mix(rgba(180, 200, 226, 1.0), tint, 0.25),
+                    0.16 * (0.4 + k * 0.6),
+                    4,
+                );
+            }
+            // Flocons en 3 plans de profondeur.
+            let layers: [(u32, f32, f32, f32, f32); 3] = [
+                (150, 0.12, 0.55, 0.8, 0.50),
+                (85, 0.24, 0.85, 1.5, 0.78),
+                (36, 0.40, 1.10, 2.5, 1.0),
+            ];
+            for (li, (count, sp_base, sp_span, sz_base, alpha_mul)) in layers.iter().enumerate() {
+                for i in 0..*count {
+                    let seed = 2000 + (li as u32) * 1000 + i * 7;
+                    let hx = hash(seed + 1);
+                    let phase = hash(seed + 2);
+                    let sp = sp_base + hash(seed + 3) * sp_span;
+                    let size = sz_base + hash(seed + 4) * sz_base * 1.3;
+                    let yf = (phase + t * speed * sp) % 1.0;
+                    let sway = (t * speed * (0.55 + li as f32 * 0.2)
+                        + phase * 6.28)
+                        .sin()
+                        * (0.018 + li as f32 * 0.022)
+                        * (1.0 + wind.abs() * 0.8);
+                    let xf = (hx + sway + t * speed * 0.018 * wind * (0.5 + li as f32 * 0.4))
+                        .rem_euclid(1.0);
+                    let c = Pos2::new(r.left() + xf * r.width(), r.top() + yf * r.height());
+                    let col = mix(Color32::from_rgb(236, 244, 255), tint, 0.18);
+                    let a = (0.35 + hash(seed + 5) * 0.5) * alpha_mul * (0.4 + k * 0.7);
+                    p.circle_filled(c, size * 2.6, fade(col, a * 0.13));
+                    p.circle_filled(c, size, fade(col, a));
+                }
+            }
+            // Congere douce en bas.
+            vgrad(
+                &p,
+                Rect::from_min_max(
+                    Pos2::new(r.left(), r.top() + r.height() * 0.86),
+                    r.max,
+                ),
+                rgba(200, 214, 236, 0.0),
+                rgba(190, 208, 235, 0.12 * (0.4 + k * 0.6)),
+                7,
+            );
+        }
+        "starfield" => {
+            vgrad(
+                &p,
+                r,
+                rgba(1, 3, 12, 0.95),
+                mix(rgba(8, 10, 32, 0.92), tint, 0.12),
+                24,
+            );
+            // Voie lactee : bande diagonale de poussiere lumineuse.
+            for i in 0..120 {
+                let seed = 3100 + i as u32 * 5;
+                let u = hash(seed + 1);
+                let band_y = 0.14 + u * 0.62;
+                let spread = (hash(seed + 2) - 0.5) * 0.22;
+                let x = r.left() + u * r.width();
+                let y = r.top() + r.height() * (band_y + spread);
+                let rad = 14.0 + hash(seed + 3) * 46.0;
+                let col = mix(rgba(150, 170, 235, 1.0), tint, 0.35);
+                p.circle_filled(Pos2::new(x, y), rad, fade(col, 0.010 * (0.4 + k * 0.8)));
+            }
+            for i in 0..6 {
+                let seed = 3300 + i as u32 * 19;
+                let c = Pos2::new(
+                    r.left() + hash(seed + 1) * r.width(),
+                    r.top() + hash(seed + 2) * r.height(),
+                );
+                let rad = r.width() * (0.10 + hash(seed + 3) * 0.16);
+                let ncol = mix(tint, Color32::from_rgb(132, 96, 236), hash(seed + 4));
+                soft_ellipse(
+                    &p,
+                    c,
+                    Vec2::new(rad * 1.6, rad),
+                    ncol,
+                    0.055 * (0.4 + k * 0.8),
+                    5,
+                );
+            }
+            // Etoiles normales + etoiles de la bande.
+            for i in 0..320 {
+                let seed = 3500 + i as u32 * 7;
+                let (x, y) = if i < 140 {
+                    let u = hash(seed + 1);
+                    let yf = 0.14 + u * 0.62 + (hash(seed + 2) - 0.5) * 0.22;
+                    (r.left() + u * r.width(), r.top() + yf * r.height())
+                } else {
+                    (
+                        r.left() + hash(seed + 1) * r.width(),
+                        r.top() + hash(seed + 2) * r.height(),
+                    )
+                };
+                let tw = 0.5
+                    + 0.5
+                        * (t * speed * (0.4 + hash(seed + 3) * 2.0) + hash(seed + 4) * 6.28)
+                            .sin();
+                let sz = 0.5 + hash(seed + 5).powf(2.0) * 1.8;
+                let col = mix(
+                    Color32::WHITE,
+                    mix(tint, Color32::from_rgb(255, 214, 170), hash(seed + 6)),
+                    hash(seed + 2) * 0.55,
+                );
+                p.circle_filled(Pos2::new(x, y), sz * 2.8, fade(col, 0.035 + tw * 0.055));
+                p.circle_filled(Pos2::new(x, y), sz, fade(col, 0.25 + tw * 0.72 * (0.4 + k * 0.6)));
+            }
+            // Etoiles filantes periodiques.
+            let cyc = (t * speed * 0.22 + 0.37) % 1.0;
+            if cyc < 0.11 {
+                let f = cyc / 0.11;
+                let x0 = r.left() + r.width() * (0.12 + 0.58 * f);
+                let y0 = r.top() + r.height() * (0.10 + 0.32 * f);
+                let tail = Vec2::new(-90.0 - r.width() * 0.02, -38.0);
+                let a = (1.0 - f).powf(1.5) * (0.45 + k * 0.55);
+                let p0 = Pos2::new(x0, y0);
+                p.line_segment(
+                    [p0 + tail, p0],
+                    Stroke::new(5.0, rgba(160, 200, 255, a * 0.18)),
+                );
+                p.line_segment(
+                    [p0 + tail * 0.55, p0],
+                    Stroke::new(1.8, rgba(235, 244, 255, a)),
+                );
+                p.circle_filled(p0, 2.6, rgba(255, 255, 255, a));
+            }
+        }
+        "embers" => {
+            vgrad(
+                &p,
+                r,
+                rgba(6, 4, 9, 0.94),
+                mix(rgba(34, 13, 8, 0.90), tint, 0.12),
+                22,
+            );
+            // Lueur de braise au sol.
+            for layer in 0..4 {
+                let f = layer as f32 / 3.0;
+                soft_ellipse(
+                    &p,
+                    Pos2::new(r.center().x, r.bottom() + r.height() * 0.04),
+                    Vec2::new(r.width() * (0.58 - f * 0.11), r.height() * (0.30 - f * 0.055)),
+                    mix(Color32::from_rgb(255, 108, 32), tint, 0.18),
+                    (0.16 - f * 0.03) * (0.35 + k * 0.85),
+                    4,
+                );
+            }
+            // Fumees chaudes qui montent.
+            for i in 0..8 {
+                let seed = 4100 + i as u32 * 13;
+                let x = r.left()
+                    + (((hash(seed + 1) + t * speed * 0.012 * if i % 2 == 0 { 1.0 } else { -1.0 })
+                        % 1.2
+                        + 1.2)
+                        % 1.2)
+                        * r.width();
+                let y = r.top() + r.height() * (0.18 + hash(seed + 2) * 0.55);
+                soft_ellipse(
+                    &p,
+                    Pos2::new(x, y),
+                    Vec2::new(r.width() * (0.18 + hash(seed + 3) * 0.2), r.height() * 0.12),
+                    mix(rgba(90, 56, 42, 1.0), tint, 0.2),
+                    0.06 * (0.35 + k),
+                    4,
+                );
+            }
+            // Braises montantes avec trainee, scintillement et halo.
+            for i in 0..175 {
+                let seed = 4300 + i as u32 * 9;
+                let hx = hash(seed + 1);
+                let phase = hash(seed + 2);
+                let sp = 0.10 + hash(seed + 3) * 0.30;
+                let size = 0.9 + hash(seed + 4) * 2.5;
+                let life = (phase + t * speed * sp) % 1.0;
+                let yf = 1.0 - life;
+                let sway = (t * speed * (0.9 + hash(seed + 5) * 0.8) + phase * 6.28).sin()
+                    * (0.012 + life * 0.035)
+                    * (1.0 + wind.abs() * 0.5)
+                    + t * speed * 0.025 * wind * life;
+                let xf = (hx + sway).rem_euclid(1.0);
+                let x = r.left() + xf * r.width();
+                let y = r.top() + yf * r.height();
+                let fade_life = (life * std::f32::consts::PI).sin().max(0.0).powf(0.55);
+                let flick = 0.65 + 0.35 * (t * speed * 7.0 + i as f32 * 2.1).sin();
+                let a = fade_life * flick * (0.35 + k * 0.75);
+                let hot = mix(
+                    Color32::from_rgb(255, 196, 96),
+                    Color32::from_rgb(255, 92, 36),
+                    hash(seed + 6) * 0.75,
+                );
+                let col = mix(hot, tint, 0.12);
+                let pos = Pos2::new(x, y);
+                // Trainee orientee vers le bas (mouvement ascendant).
+                let tail = Pos2::new(
+                    x - sway * 0.25,
+                    y + r.height() * (0.012 + 0.035 * life),
+                );
+                p.line_segment(
+                    [tail, pos],
+                    Stroke::new(size * 0.9, fade(col, a * 0.16)),
+                );
+                p.circle_filled(pos, size * 3.0, fade(col, a * 0.16));
+                p.circle_filled(pos, size, fade(col, a));
+                if hash(seed + 7) > 0.90 {
+                    p.circle_filled(pos, size * 0.45, rgba(255, 246, 220, a));
+                }
+            }
+        }
+        _ => {}
+    }
+    p.set_clip_rect(old);
+}
+
 fn scroll_color(tint: Color32) -> Color32 {
     mix(Color32::from_rgb(64, 245, 168), tint, 0.35)
 }
@@ -494,18 +1154,23 @@ pub fn draw_ambient(
     let t = ui.input(|i| i.time) as f32;
     let bg = theme::parse_color(&s.ambient_backdrop_color, (s.ambient_backdrop_opacity.clamp(0.0, 100.0) / 100.0) as f32);
     p.rect_filled(screen, CornerRadius::ZERO, bg);
-    draw_scene(&p, screen, s, t);
-    // Vignette (anneaux sombres depuis les bords).
+    draw_scene_modern(&p, screen, s, t);
+    // Vignette (assombrissement progressif depuis les bords).
     let v = (s.ambient_vignette / 100.0).clamp(0.0, 1.0);
     if v > 0.01 {
-        let steps = 14;
-        let max_inset = screen.width().min(screen.height()) * 0.22;
+        let steps = 20;
+        let max_inset = screen.width().min(screen.height()) * 0.24;
         for i in 0..steps {
             let f = i as f32 / steps as f32;
             let inset = max_inset * f;
             let r = screen.shrink(inset);
-            let a = ((1.0 - f) * (1.0 - f) * v * 90.0 / steps as f32 * 4.0) as u8;
-            p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(max_inset / steps as f32 * 1.6, Color32::from_black_alpha(a.min(60))), egui::StrokeKind::Inside);
+            let a = (1.0 - f).powf(2.2) * v * 0.24;
+            p.rect_stroke(
+                r,
+                CornerRadius::ZERO,
+                Stroke::new(max_inset / steps as f32 * 1.7, Color32::from_black_alpha((a * 255.0).min(255.0) as u8)),
+                egui::StrokeKind::Inside,
+            );
         }
     }
     draw_texts(&p, screen, &s.ambient_texts);

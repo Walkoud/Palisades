@@ -28,6 +28,125 @@ enum DashPage {
     Macros,
     Ambient,
     AppSettings,}
+#[derive(Default)]
+struct EguiRecord {
+    down: Vec<String>,
+    seen: Vec<String>,
+    mods: Vec<String>,
+}
+
+impl EguiRecord {
+    fn reset(&mut self) {
+        self.down.clear();
+        self.seen.clear();
+        self.mods.clear();
+    }
+
+    /// Capture de secours via les evenements clavier egui du dashboard : le
+    /// hook clavier global peut etre ignore par Windows ou ne pas recevoir les
+    /// touches, egui les voit tant que la fenetre du dashboard a le focus.
+    fn poll(&mut self, ctx: &egui::Context) -> Option<Result<String, ()>> {
+        let events = ctx.input(|i| i.events.clone());
+        for ev in events {
+            let egui::Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            if repeat {
+                continue;
+            }
+            let Some(token) = egui_key_token(key) else {
+                continue;
+            };
+            if token == "Esc" && pressed {
+                self.reset();
+                return Some(Err(()));
+            }
+            if pressed {
+                self.mods.clear();
+                if modifiers.ctrl && modifiers.alt && !modifiers.shift {
+                    self.mods.push("AltGr".to_string());
+                } else {
+                    if modifiers.ctrl {
+                        self.mods.push("Ctrl".to_string());
+                    }
+                    if modifiers.alt {
+                        self.mods.push("Alt".to_string());
+                    }
+                    if modifiers.shift {
+                        self.mods.push("Shift".to_string());
+                    }
+                }
+                if modifiers.mac_cmd || (modifiers.command && !modifiers.ctrl && !modifiers.alt) {
+                    self.mods.push("Win".to_string());
+                }
+                if !self.down.contains(&token) {
+                    self.down.push(token.clone());
+                }
+                if !self.seen.contains(&token) {
+                    self.seen.push(token);
+                }
+            } else {
+                self.down.retain(|k| k != &token);
+                if !self.seen.is_empty() && self.down.is_empty() {
+                    let mut parts = self.mods.clone();
+                    parts.extend(self.seen.iter().cloned());
+                    let raw = parts.join("+");
+                    let chord = crate::platform::hotkeys::normalize_chord(&raw);
+                    self.reset();
+                    return Some(match chord {
+                        Some(c) => Ok(c),
+                        None => Err(()),
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+fn egui_key_token(key: egui::Key) -> Option<String> {
+    let n = key.name();
+    let tok = match n {
+        "Escape" => "Esc".to_string(),
+        "Space" => "Space".to_string(),
+        "Enter" | "Tab" | "Backspace" | "Insert" | "Delete" | "Home" | "End" | "PageUp"
+        | "PageDown" | "Left" | "Right" | "Up" | "Down" => n.to_string(),
+        "Comma" => ",".to_string(),
+        "Period" => ".".to_string(),
+        "Minus" => "-".to_string(),
+        "Plus" | "Equals" => "=".to_string(),
+        "Semicolon" => ";".to_string(),
+        "Backslash" => "\\".to_string(),
+        "Slash" => "/".to_string(),
+        "OpenBracket" => "[".to_string(),
+        "CloseBracket" => "]".to_string(),
+        "Backtick" => "`".to_string(),
+        "Quote" => "'".to_string(),
+        _ => {
+            if n.len() == 1 && n.chars().all(|c| c.is_ascii_alphanumeric()) {
+                n.to_ascii_uppercase()
+            } else if let Some(rest) = n.strip_prefix('F') {
+                let num: u32 = rest.parse().ok()?;
+                if (1..=24).contains(&num) {
+                    format!("F{}", num)
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(tok)
+}
+
 #[derive(Clone)]
 enum HotkeyAction {
     Launch(String),
@@ -280,6 +399,13 @@ struct PalisadesApp {
     overlay_styled: bool,
     /// Signature écran courante ("WxH+L+T"), clé des profils resolution_positions.
     screen_sig: String,
+    /// Espace de coordonnees de l'overlay = bureau virtuel multi-ecrans local :
+    /// (left/ppp, top/ppp) du bureau virtuel en points (pour le curseur) et
+    /// rectangle du moniteur principal dans cet espace (island/barre Now Playing).
+    desk_origin: (f32, f32),
+    desk_size: (f32, f32),
+    primary_rect: Rect,
+    desk_geom_ppp: f32,
     fonts_ready: bool,
     embedded: bool,
     last_bottom: Instant,
@@ -439,6 +565,9 @@ struct PalisadesApp {
     hotkey_targets: HashMap<String, HotkeyAction>,
     /// Macro en cours d'enregistrement de raccourci (index dans config.macros).
     macro_recording: Option<usize>,
+    /// Capture egui de secours du raccourci (si le hook clavier global ne
+    /// recoit rien, ex. focus dashboard) : touches vues et encore enfoncees.
+    macro_record_egui: EguiRecord,
     /// Fenetre plein ecran Ambient ouverte (false apres fermeture Esc/X, le
     /// plugin reste actif et sa page accessible ; bouton pour la rouvrir).
     ambient_screen_open: bool,
@@ -3047,6 +3176,10 @@ impl PalisadesApp {
             started: false,
             overlay_styled: false,
             screen_sig: dwm::screen_signature(),
+            desk_origin: (0.0, 0.0),
+            desk_size: (1280.0, 720.0),
+            primary_rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0)),
+            desk_geom_ppp: 0.0,
             fonts_ready: false,
             embedded: runtime,
             last_bottom: Instant::now() - Duration::from_secs(2),
@@ -3166,6 +3299,7 @@ impl PalisadesApp {
             hotkey_sig: String::new(),
             hotkey_targets: HashMap::new(),
             macro_recording: None,
+            macro_record_egui: EguiRecord::default(),
             ambient_screen_open: true,
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
@@ -4985,7 +5119,70 @@ impl PalisadesApp {
     /// Profils par résolution/écran (comme le .NET sur DisplaySettingsChanged) :
     /// si la signature change, sauve les positions sous l'ancienne et restaure
     /// celles de la nouvelle, puis redimensionne l'overlay à la nouvelle taille.
+    /// Rebase les positions (containers, gadgets, icones) quand le bureau
+    /// virtuel change d'origine (moniteur secondaire a gauche/haut).
+    fn rebase_desktop_coords(&mut self, dx: f32, dy: f32) {
+        if dx.abs() < 0.01 && dy.abs() < 0.01 {
+            return;
+        }
+        for c in &mut self.config.containers {
+            c.x += dx;
+            c.y += dy;
+            for v in c.resolution_positions.values_mut() {
+                v[0] += dx;
+                v[1] += dy;
+            }
+        }
+        for g in &mut self.config.gadgets {
+            g.x += dx;
+            g.y += dy;
+        }
+        for p in self.config.desktop_icon_positions.values_mut() {
+            p[0] += dx;
+            p[1] += dy;
+        }
+    }
+
+    /// Recalcule la geometrie du bureau virtuel multi-ecrans : overlay couvrant
+    /// l'union de tous les moniteurs, rectangle du moniteur principal (island /
+    /// barre Now Playing) et espace de coordonnees local.
+    fn update_desk_geometry(&mut self, ppp: f32) {
+        let ppp = ppp.max(0.01);
+        let mons = dwm::monitors_with_primary();
+        let (vx, vy, vw, vh) = dwm::union_bounds(&mons);
+        let origin = (vx as f32 / ppp, vy as f32 / ppp);
+        let old = (
+            self.config.settings.desk_origin_x,
+            self.config.settings.desk_origin_y,
+        );
+        if (old.0 - origin.0).abs() > 0.01 || (old.1 - origin.1).abs() > 0.01 {
+            self.rebase_desktop_coords(old.0 - origin.0, old.1 - origin.1);
+            self.config.settings.desk_origin_x = origin.0;
+            self.config.settings.desk_origin_y = origin.1;
+            self.mark_dirty();
+        }
+        let (px, py, pw, ph) = mons
+            .iter()
+            .find(|m| m.4)
+            .copied()
+            .or_else(|| mons.first().copied())
+            .map(|(x, y, w, h, _)| (x, y, w, h))
+            .unwrap_or((vx, vy, vw, vh));
+        self.desk_origin = origin;
+        self.desk_size = (
+            (vw as f32 / ppp).max(1.0),
+            (vh as f32 / ppp).max(1.0),
+        );
+        self.primary_rect = Rect::from_min_size(
+            Pos2::new(px as f32 / ppp - origin.0, py as f32 / ppp - origin.1),
+            Vec2::new((pw as f32 / ppp).max(1.0), (ph as f32 / ppp).max(1.0)),
+        );
+        self.desk_geom_ppp = ppp;
+    }
+
     fn refresh_screen_profile(&mut self) {
+        let ppp = self.ui_ppp.max(0.01);
+        self.update_desk_geometry(ppp);
         let sig = dwm::screen_signature();
         if sig == self.screen_sig {
             return;
@@ -4997,8 +5194,8 @@ impl PalisadesApp {
         let old = std::mem::replace(&mut self.screen_sig, sig.clone());
         crate::core::container::switch_screen_profile(&mut self.config.containers, &old, &sig);
         if !dwm::is_minimized("Palisades Overlay") {
-            let (sw, sh) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", sw, (sh - 1).max(1));
+            let (vx, vy, vw, vh) = dwm::virtual_desktop();
+            dwm::set_window_rect("Palisades Overlay", vx, vy, vw.max(1), (vh - 1).max(1));
         }
         self.mark_dirty();
     }
@@ -5029,7 +5226,8 @@ impl PalisadesApp {
         let stamp = format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi);
         let _ = s;
         let default_name = crate::i18n::tr_fmt("Snapshot {}", &[(self.config.snapshots.len() + 1).to_string()]);
-        let (scr_w, scr_h) = dwm::screen_size();
+        let (_, _, scr_w, scr_h) = dwm::virtual_desktop();
+        let (scr_w, scr_h) = (scr_w.max(1), scr_h.max(1));
         let ppp = self.ui_ppp.max(0.01);
         let id = crate::core::container::new_id();
         let screenshot_path = self.take_snapshot_screenshot(&id);
@@ -5262,6 +5460,7 @@ impl PalisadesApp {
     /// les raccourcis configurés et lance l'action déclenchée.
     fn sync_hotkeys(&mut self, ctx: &egui::Context) {
         for chord in hotkeys::take_triggers() {
+            crate::platform::dwm::log_line(&format!("hotkey triggered: {}", chord));
             if let Some(action) = self.hotkey_targets.get(&chord).cloned() {
                 run_hotkey_action(&action);
             }
@@ -5398,7 +5597,9 @@ impl PalisadesApp {
             }
         }
         if let Some(action) = self.tray.as_ref().and_then(|t| t.poll()) {
-            let (sw, sh) = dwm::screen_size();
+            let ppp_t = ctx.pixels_per_point().max(0.01);
+            let (_px, _py, pw, _ph) = dwm::primary_bounds();
+            let sw = pw as f32 / ppp_t;
             match action {
                 tray::TrayAction::Dashboard => self.dashboard_open = !self.dashboard_open,
                 tray::TrayAction::Quit => self.quit_requested = true,
@@ -5456,7 +5657,7 @@ impl PalisadesApp {
                     self.quit_requested = true;
                 }
             }
-            let _ = (sw, sh);
+            let _ = sw;
         }
         let d = &self.config.discord;
         {
@@ -5835,7 +6036,10 @@ impl PalisadesApp {
             } else {
                 let ppp = ctx.pixels_per_point().max(0.01);
                 let (cx, cy) = dwm::cursor_pos();
-                let (px, py) = (cx / ppp, cy / ppp);
+                let (px, py) = (
+                    cx / ppp - self.desk_origin.0,
+                    cy / ppp - self.desk_origin.1,
+                );
                 let target = (0..self.config.containers.len()).find(|&i| {
                     let c = &self.config.containers[i];
                     let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
@@ -5964,9 +6168,12 @@ impl PalisadesApp {
         // clear_color alpha=0. L'hote racine est une fenetre 1x1, donc la taille
         // de l'ecran vient de Win32 (pixels -> points egui), pas de content_rect().
         let ppp = ctx.pixels_per_point().max(0.01);
-        let (sw_px, sh_px) = dwm::screen_size();
-        let sw = sw_px as f32 / ppp;
-        let sh = sh_px as f32 / ppp;
+        if self.desk_geom_ppp <= 0.0 || (self.desk_geom_ppp - ppp).abs() > 0.001 {
+            self.update_desk_geometry(ppp);
+        }
+        let sw = self.desk_size.0;
+        let sh = self.desk_size.1;
+        let (ov_x, ov_y) = self.desk_origin;
         // 1 px plus court que l'ecran : une fenetre plein ecran au premier plan
         // fait perdre WS_EX_TOPMOST a la barre des taches (Shell la detruit en
         // plein ecran), l'overlay passait alors au-dessus et avalait le 1er clic
@@ -5982,6 +6189,13 @@ impl PalisadesApp {
             if hide_fs {
                 None
             } else {
+                // L'Island reste sur le moniteur principal (pas etiree sur le
+                // bureau virtuel multi-ecrans).
+                let pr = self.primary_rect;
+                let psw = pr.width().max(1.0);
+                let psh = pr.height().max(1.0);
+                let pox = pr.left();
+                let poy = pr.top();
                 let widgets = &self.config.settings.island_widgets;
                 let n = widgets.len();
                 let active_key = if n > 0 {
@@ -6000,13 +6214,13 @@ impl PalisadesApp {
                 let np_pinned = widgets.iter().any(|w| w.eq_ignore_ascii_case("NowPlaying"));
                 let current_is_np = active_key.eq_ignore_ascii_case("NowPlaying");
                 let chrome = if np_pinned && !current_is_np { 228.0 } else { 166.0 };
-                let exp_h = (widget_h + chrome).min(sh - 12.0).max(180.0);
+                let exp_h = (widget_h + chrome).min(psh - 12.0).max(180.0);
                 let raw_w = if self.config.settings.island_width > 0.0 {
                     self.config.settings.island_width
                 } else {
                     self.config.settings.island_max_width
                 };
-                let width = raw_w.clamp(180.0, 1600.0).min(sw);
+                let width = raw_w.clamp(180.0, 1600.0).min(psw);
                 let expand_up = pinned || self.config.settings.island_expand_up;
                 let placement = self.config.settings.island_placement.clone();
                 let off_x = self.config.settings.island_offset_x;
@@ -6022,19 +6236,23 @@ impl PalisadesApp {
                         {
                             (x, y)
                         }
-                        _ => (((sw - width) * 0.5).max(0.0), (sh - 44.0).max(0.0)),
+                        _ => (
+                            pox + ((psw - width) * 0.5).max(0.0),
+                            poy + (psh - 44.0).max(0.0),
+                        ),
                     }
                 } else {
-                    island::placement_xy_custom(
+                    let (lx, ly) = island::placement_xy_custom(
                         &placement,
-                        sw,
-                        sh,
+                        psw,
+                        psh,
                         (width, 44.0),
                         off_x,
                         off_y,
                         self.config.settings.island_custom_left,
                         self.config.settings.island_custom_top,
-                    )
+                    );
+                    (pox + lx, poy + ly)
                 };
                 self.island_origin = (ax, ay);
                 self.island.set_spring(
@@ -6073,7 +6291,7 @@ impl PalisadesApp {
                 // surface OpenGL : sur AMD (triple buffering/HDR), le driver
                 // presente sinon via DXGI et ignore l'alpha (fond noir opaque).
                 .with_mouse_passthrough(true)
-                .with_position([0.0, 0.0])
+                .with_position([ov_x, ov_y])
                 .with_inner_size([ov_w, ov_h]),
             move |ctx2, _class| {
                 clipboard_bridge_begin(ctx2);
@@ -6084,6 +6302,7 @@ impl PalisadesApp {
         let prof_overlay_call_ms = prof_t_overlay.elapsed().as_secs_f64() * 1000.0;
         // ---------- Plugin Ambient : mode plein ecran sur le moniteur choisi ----------
         if self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_scene_enabled
             && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
         {
@@ -6191,7 +6410,7 @@ impl PalisadesApp {
                     .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([iw, ih])
-                    .with_position([island_x, island_y]),
+                    .with_position([ov_x + island_x, ov_y + island_y]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
                     app.draw_island(ctx2);
@@ -6209,10 +6428,7 @@ impl PalisadesApp {
             if self.menu_fade_start.is_none() {
                 let entries = self.island_menu_entries(expanded, &key);
                 let (pw, ph) = menu::popup_size(ctx, &entries, 230.0);
-                let ppp = ctx.pixels_per_point().max(0.01);
-                let (sw_px, sh_px) = dwm::screen_size();
-                let sw_pt = sw_px as f32 / ppp;
-                let sh_pt = sh_px as f32 / ppp;
+                let (sw_pt, sh_pt) = self.desk_size;
                 let px = (mpos.x - 8.0).clamp(0.0, (sw_pt - pw).max(0.0));
                 let py = (mpos.y - 8.0).clamp(0.0, (sh_pt - ph).max(0.0));
                 let entries_ref = &entries;
@@ -6227,7 +6443,7 @@ impl PalisadesApp {
                         .with_taskbar(false)
                         .with_always_on_top()
                         .with_inner_size([pw, ph])
-                        .with_position([px, py]),
+                        .with_position([ov_x + px, ov_y + py]),
                     |ctx2, _class| {
                         egui::CentralPanel::default()
                             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
@@ -6280,8 +6496,9 @@ impl PalisadesApp {
         // always-on-top pour rester utilisable depuis l'îlot sans être rognée.
         if self.radio.show_search {
             let (vw, vh) = (372.0f32, 492.0f32);
-            let px = ((sw - vw) * 0.5).max(0.0);
-            let py = ((sh - vh) * 0.5).max(0.0);
+            let pr = self.primary_rect;
+            let px = pr.left() + ((pr.width() - vw) * 0.5).max(0.0);
+            let py = pr.top() + ((pr.height() - vh) * 0.5).max(0.0);
             let app = &mut *self;
             let cmd = app.radio_cmd.clone();
             let opts = radio_g::RadioOptions {
@@ -6297,7 +6514,7 @@ impl PalisadesApp {
                     .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([vw, vh])
-                    .with_position([px, py]),
+                    .with_position([ov_x + px, ov_y + py]),
                 move |ctx2, _class| {
                     app.radio.draw_search_viewport(ctx2, &cmd, &opts);
                 },
@@ -6306,8 +6523,9 @@ impl PalisadesApp {
         // Follow teams Football (FootballTeamSearchWindow du .NET) : viewport dédié.
         if self.football.show_favorites {
             let (vw, vh) = (380.0f32, 520.0f32);
-            let px = ((sw - vw) * 0.5).max(0.0);
-            let py = ((sh - vh) * 0.5).max(0.0);
+            let pr = self.primary_rect;
+            let px = pr.left() + ((pr.width() - vw) * 0.5).max(0.0);
+            let py = pr.top() + ((pr.height() - vh) * 0.5).max(0.0);
             let app = &mut *self;
             let cmd = app.foot_cmd.clone();
             ctx.show_viewport_immediate(
@@ -6319,7 +6537,7 @@ impl PalisadesApp {
                     .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([vw, vh])
-                    .with_position([px, py]),
+                    .with_position([ov_x + px, ov_y + py]),
                 move |ctx2, _class| {
                     app.football.draw_favorites_viewport(ctx2, &cmd);
                 },
@@ -6335,9 +6553,11 @@ impl PalisadesApp {
             && (!self.config.settings.nowplaying_bar_hide_fullscreen
                 || !dwm::foreground_is_fullscreen());
         if bar_visible {
+            // Barre toujours sur le moniteur principal.
+            let pr = self.primary_rect;
             let bar_full = self.config.settings.nowplaying_bar_full_width;
-            let bar_w = if bar_full { sw } else { 580.0 };
-            let bar_x = if bar_full { 0.0 } else { ((sw - 580.0) / 2.0).max(0.0) };
+            let bar_w = if bar_full { pr.width() } else { 580.0f32.min(pr.width()) };
+            let bar_x = pr.left() + ((pr.width() - bar_w) / 2.0).max(0.0);
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 bar_id(),
@@ -6348,7 +6568,10 @@ impl PalisadesApp {
                     .with_taskbar(false)
                     .with_always_on_top()
                     .with_inner_size([bar_w, 52.0])
-                    .with_position([bar_x, (sh - 104.0).max(0.0)]),
+                    .with_position([
+                        ov_x + bar_x,
+                        ov_y + pr.top() + (pr.height() - 104.0).max(0.0),
+                    ]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
                     app.draw_nowplaying_bar(ctx2);
@@ -6465,7 +6688,10 @@ impl PalisadesApp {
         self.handle_keyboard(ctx, sw, sh);
         let ppp = ctx.pixels_per_point().max(0.01);
         let (cur_x, cur_y) = dwm::cursor_pos();
-        let pointer = Pos2::new(cur_x / ppp, cur_y / ppp);
+        let pointer = Pos2::new(
+            cur_x / ppp - self.desk_origin.0,
+            cur_y / ppp - self.desk_origin.1,
+        );
         let was_dragging = self.drag_last;
         self.drag_idx = None;
         self.snap_guides = None;
@@ -6611,6 +6837,7 @@ impl PalisadesApp {
             self.refresh_desktop_icons(sw, sh);
         }
         let ambient_overlay = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
+            && self.config.settings.ambient_scene_enabled
             && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
         if ambient_overlay {
             let settings = self.config.settings.clone();
@@ -7964,7 +8191,30 @@ impl PalisadesApp {
                             (cc.x, cc.y, cc.width, ch)
                         })
                         .collect();
-                    let (sx, sy, gx, gy) = overlay::snap_position(raw_x, raw_y, w, h, &others, sw, sh, overlay::SNAP_THRESHOLD);
+                    let ppp_snap = ctx.pixels_per_point().max(0.01);
+                    let mons_snap = crate::platform::dwm::monitors_with_primary();
+                    let mons_local: Vec<(f32, f32, f32, f32)> = mons_snap
+                        .iter()
+                        .map(|(mx, my, mw, mh, _)| {
+                            (
+                                *mx as f32 / ppp_snap - self.desk_origin.0,
+                                *my as f32 / ppp_snap - self.desk_origin.1,
+                                *mw as f32 / ppp_snap,
+                                *mh as f32 / ppp_snap,
+                            )
+                        })
+                        .collect();
+                    let (sx, sy, gx, gy) = overlay::snap_position_monitors(
+                        raw_x,
+                        raw_y,
+                        w,
+                        h,
+                        &others,
+                        sw,
+                        sh,
+                        &mons_local,
+                        overlay::SNAP_THRESHOLD,
+                    );
                     nx = sx;
                     ny = sy;
                     if (nx - raw_x).abs() > 0.5 || (ny - raw_y).abs() > 0.5 {
@@ -9458,7 +9708,12 @@ impl PalisadesApp {
                     })
                     .collect();
                 items.push(menu::Entry::sep());
-                items.push(menu::Entry::item("amb_toggle", "Turn off Ambient"));
+                let toggle_label = if self.config.settings.ambient_scene_enabled {
+                    "Disable Ambient Scene"
+                } else {
+                    "Enable Ambient Scene"
+                };
+                items.push(menu::Entry::item("amb_toggle", toggle_label));
                 entries.push(menu::Entry::sub("Ambient Scene", items).with_icon("open"));
                 entries.push(menu::Entry::item("amb_settings", "Ambient Settings..."));
                 entries.push(menu::Entry::sep());
@@ -9513,11 +9768,8 @@ impl PalisadesApp {
                         self.dashboard_focus = 3;
                     }
                     "amb_toggle" => {
-                        let now = !self.config.settings.plugin_enabled(PLUGIN_AMBIENT);
-                        self.config
-                            .settings
-                            .plugins_enabled
-                            .insert(PLUGIN_AMBIENT.to_string(), now);
+                        let now = !self.config.settings.ambient_scene_enabled;
+                        self.config.settings.ambient_scene_enabled = now;
                         if now {
                             self.ambient_screen_open = true;
                         }
@@ -9527,10 +9779,7 @@ impl PalisadesApp {
                     other if other.starts_with("amb:") => {
                         let scene = other.trim_start_matches("amb:").to_string();
                         self.config.settings.ambient_scene = scene;
-                        self.config
-                            .settings
-                            .plugins_enabled
-                            .insert(PLUGIN_AMBIENT.to_string(), true);
+                        self.config.settings.ambient_scene_enabled = true;
                         self.ambient_screen_open = true;
                         self.mark_dirty();
                         ctx.request_repaint();
@@ -9915,12 +10164,12 @@ impl eframe::App for PalisadesApp {
             ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(true));
             self.restore_phase = 2;
         } else if self.restore_phase == 2 {
-            let (cx, cy) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", cx - 1, (cy - 1).max(1));
+            let (cx, cy, cw, ch) = dwm::virtual_desktop();
+            dwm::set_window_rect("Palisades Overlay", cx, cy, (cw - 1).max(1), (ch - 1).max(1));
             self.restore_phase = 3;
         } else if self.restore_phase == 3 {
-            let (cx, cy) = dwm::screen_size();
-            dwm::resize_window("Palisades Overlay", cx, (cy - 1).max(1));
+            let (cx, cy, cw, ch) = dwm::virtual_desktop();
+            dwm::set_window_rect("Palisades Overlay", cx, cy, cw.max(1), (ch - 1).max(1));
             self.restore_phase = 0;
         }
         // Mode Performance : suspend automatiquement quand une app plein écran
@@ -10334,6 +10583,79 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(app.config.macros[0].hotkey, "F24");
+    }
+
+    #[test]
+    fn macro_records_chord_from_dashboard_keys_without_hook() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.settings
+            .plugins_enabled
+            .insert(PLUGIN_MACRO.to_string(), true);
+        cfg.macros.push(MacroEntry::default());
+        let mut app = PalisadesApp::for_test(cfg);
+        app.dash_page = DashPage::Macros;
+        let mk = |key: egui::Key, pressed: bool, modifiers: egui::Modifiers| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        // Ctrl+K sans aucun evenement du hook clavier global.
+        app.macro_recording = Some(0);
+        app.macro_record_egui.reset();
+        hotkeys::begin_record();
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let _ = test_frame_events(&ctx, (1100.0, 720.0), vec![mk(egui::Key::K, true, ctrl)], |ui| {
+            app.draw_dashboard(ui)
+        });
+        let _ = test_frame_events(&ctx, (1100.0, 720.0), vec![mk(egui::Key::K, false, ctrl)], |ui| {
+            app.draw_dashboard(ui)
+        });
+        assert_eq!(app.config.macros[0].hotkey, "Ctrl+K");
+        assert_eq!(app.macro_recording, None);
+        assert!(!hotkeys::record_active());
+
+        // Touche seule F9 et Annulation par Echap.
+        app.macro_recording = Some(0);
+        app.macro_record_egui.reset();
+        hotkeys::begin_record();
+        let none = egui::Modifiers::default();
+        let _ = test_frame_events(&ctx, (1100.0, 720.0), vec![mk(egui::Key::F9, true, none)], |ui| {
+            app.draw_dashboard(ui)
+        });
+        let _ = test_frame_events(&ctx, (1100.0, 720.0), vec![mk(egui::Key::F9, false, none)], |ui| {
+            app.draw_dashboard(ui)
+        });
+        assert_eq!(app.config.macros[0].hotkey, "F9");
+        app.macro_recording = Some(0);
+        app.macro_record_egui.reset();
+        hotkeys::begin_record();
+        let _ = test_frame_events(&ctx, (1100.0, 720.0), vec![mk(egui::Key::Escape, true, none)], |ui| {
+            app.draw_dashboard(ui)
+        });
+        assert_eq!(app.macro_recording, None);
+        assert_eq!(app.config.macros[0].hotkey, "F9");
+        hotkeys::cancel_record();
+    }
+
+    #[test]
+    fn ambient_scene_disabled_keeps_plugin_and_page_visible() {
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.config
+            .settings
+            .plugins_enabled
+            .insert(PLUGIN_AMBIENT.to_string(), true);
+        app.config.settings.ambient_scene_enabled = false;
+        assert!(app.page_visible(DashPage::Ambient));
+        // Le plugin lui-meme reste actif : seule la scene est coupee.
+        assert!(app.config.settings.plugin_enabled(PLUGIN_AMBIENT));
+        app.config.settings.ambient_scene_enabled = true;
+        assert!(app.page_visible(DashPage::Ambient));
     }
 
     #[test]
@@ -12494,7 +12816,7 @@ mod tests {
         app.ui_ppp = 2.0;
         app.push_snapshot("Manual", Some("Test".to_string()));
         let snap = app.config.snapshots.last().expect("snapshot créé").clone();
-        let (sw_px, sh_px) = dwm::screen_size();
+        let (_, _, sw_px, sh_px) = dwm::virtual_desktop();
         assert_eq!(snap.name, "Test");
         assert!((snap.screen_w - sw_px as f32 / 2.0).abs() < 0.01);
         assert!((snap.screen_h - sh_px as f32 / 2.0).abs() < 0.01);
