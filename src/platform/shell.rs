@@ -381,6 +381,14 @@ pub fn move_paths_into(dir: &str, paths: &[String]) -> bool {
     sh_file_op(FO_MOVE, paths, Some(dir))
 }
 
+/// Copie des fichiers/dossiers dans le dossier `dir` (drop externe sur un Folder Portal).
+pub fn copy_paths_into(dir: &str, paths: &[String]) -> bool {
+    if dir.is_empty() || paths.is_empty() {
+        return false;
+    }
+    sh_file_op(FO_COPY, paths, Some(dir))
+}
+
 /// Supprime un fichier/dossier en le mettant dans la corbeille.
 pub fn recycle_path(path: &str) -> bool {
     if path.is_empty() {

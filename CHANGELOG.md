@@ -1,5 +1,10 @@
 # Changelog
 
+### Drag & drop depuis l'Explorateur et GPU Ambient réduit (2026-12-23, 0.3.24)
+- **Glisser-déposer externe** : on peut maintenant glisser des fichiers et dossiers depuis l'Explorateur (ou une autre app) sur l'overlay : ils sont ajoutés au conteneur sous le curseur (ou au panneau Android ouvert), sinon au premier conteneur visible. Un Folder Portal reçoit une vraie copie des fichiers dans son dossier ; les doublons sont ignorés.
+- **GPU Ambient réduit** : cadence plafonnée à 30 FPS (les anciennes sauvegardes à 240/60 sont ramenées à 30, réglage 10–30, fondu à la même cadence), MSAA 4x retiré, et scène allégée (2 blobs par nuage au lieu de 3, moins de bancs de nuages, pluie/éclaboussures/reflets réduits). Mesure sur la config réelle (Rain 2) : compteur GPU Engine 3D passé d'environ 8 % à environ 3 % (10 % chez l'utilisateur), CPU ~0,43 → ~0,23 cœur.
+- Version 0.3.24 ; 153 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Dialogue Export/Import, widgets masquables et GPU Ambient reduit (2026-12-22, 0.3.23)
 - **Export / Import selectif dans un menu** : les boutons Export/Import JSON ouvrent maintenant une fen�tre d�di�e (chemin, cases � cocher, Tout/Aucun, Exporter/Importer, Annuler) au lieu d'afficher les cases dans la page. La liste reste g�n�r�e automatiquement depuis la config.
 - **Masquer aussi les widgets** : nouvelle option dans Desk Settings � Also hide widgets (gadgets, Dynamic Island, Now Playing bar) �. Quand elle est active, masquer les conteneurs/raccourcis (double-clic, menu ou switch) masque aussi les gadgets, l'Island, la barre Now Playing et les favoris Football ; les widgets restent en place et reviennent d�s qu'on r�affiche le bureau.

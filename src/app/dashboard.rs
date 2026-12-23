@@ -6088,8 +6088,8 @@ impl PalisadesApp {
                         ui,
                         &mut s.ambient_fps,
                         10.0,
-                        60.0,
-                        "Animation FPS (max 60)",
+                        30.0,
+                        "Animation FPS (max 30)",
                     );
                     let selected_ref = s.ambient_scene.clone();
                     if let Some(idx) =

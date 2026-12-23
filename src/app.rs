@@ -5941,52 +5941,129 @@ impl PalisadesApp {
             self.last_football_refresh = Instant::now();
         }
     }
-    fn handle_dropped(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx
-            .input(|i| i.raw.dropped_files.iter().filter_map(|f| { let p = f.path(); if p.as_os_str().is_empty() { None } else { Some(p.to_path_buf()) } }).collect());
+    /// Ajoute des fichiers/dossiers deposes depuis l'Explorateur (ou une
+    /// autre app) : conteneur sous le curseur, sinon premier conteneur visible.
+    /// Un Folder Portal recoit une copie reelle des fichiers dans son dossier.
+    fn drop_external_paths(
+        &mut self,
+        paths: &[PathBuf],
+        pointer: Pos2,
+        sw: f32,
+        sh: f32,
+    ) -> bool {
+        if paths.is_empty() || self.config.settings.desktop_overlay_hidden {
+            return false;
+        }
+        let mut target = self.container_at_drop_pos_for_desktop(pointer, sw, sh);
+        if let Some((ci, r)) = self.android_panel_rect {
+            if r.contains(pointer) && ci < self.config.containers.len() {
+                target = Some(ci);
+            }
+        }
+        let idx = match target {
+            Some(i) if i < self.config.containers.len() => i,
+            _ => match self.config.containers.iter().position(|c| c.is_visible) {
+                Some(i) => i,
+                None => {
+                    self.config.containers.push(Container::default());
+                    self.config.containers.len() - 1
+                }
+            },
+        };
+        let portal_dir = self.config.containers[idx]
+            .folder_portal_path
+            .trim()
+            .to_string();
+        if !portal_dir.is_empty() && std::path::Path::new(&portal_dir).is_dir() {
+            let srcs: Vec<String> = paths
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|p| {
+                    !p.is_empty()
+                        && std::path::Path::new(p).exists()
+                        && !path_within(p, &portal_dir)
+                })
+                .collect();
+            if srcs.is_empty() {
+                return false;
+            }
+            if shell::copy_paths_into(&portal_dir, &srcs) {
+                self.portal_cache.remove(&portal_dir);
+                self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                self.mark_dirty();
+                return true;
+            }
+            return false;
+        }
+        let mut added = 0usize;
+        let mut first_new = None;
+        for p in paths {
+            let raw = p.to_string_lossy().to_string();
+            if raw.is_empty() {
+                continue;
+            }
+            let file_name = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let lower = file_name.to_lowercase();
+            let name =
+                if (lower.ends_with(".lnk") || lower.ends_with(".url")) && file_name.len() > 4 {
+                    file_name[..file_name.len() - 4].to_string()
+                } else {
+                    file_name
+                };
+            let exists = self.config.containers[idx].shortcuts.iter().any(|it| {
+                let cur = if !it.target_path.is_empty() {
+                    &it.target_path
+                } else {
+                    &it.shortcut_path
+                };
+                cur.eq_ignore_ascii_case(&raw)
+            });
+            if exists {
+                continue;
+            }
+            if first_new.is_none() {
+                first_new = Some(self.config.containers[idx].shortcuts.len());
+            }
+            self.config.containers[idx].shortcuts.push(Item {
+                name,
+                target_path: raw,
+                ..Default::default()
+            });
+            added += 1;
+        }
+        if added == 0 {
+            return false;
+        }
+        if let Some(si) = first_new {
+            self.selected_item = Some((idx, si));
+        }
+        self.mark_dirty();
+        true
+    }
+    fn handle_dropped(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| {
+                    let p = f.path();
+                    if p.as_os_str().is_empty() {
+                        None
+                    } else {
+                        Some(p.to_path_buf())
+                    }
+                })
+                .collect()
+        });
         if dropped.is_empty() {
             return;
         }
-        let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let scr = ctx.content_rect();
-        let (sw, sh) = (scr.width(), scr.height());
-        let wb = overlay_work_bottom(sh);
-        let target_idx = if let Some(p) = pointer {
-            (0..self.config.containers.len()).rev().find(|&i| {
-                let c = &self.config.containers[i];
-                if !c.is_visible {
-                    return false;
-                }
-                if c.is_android_folder {
-                    let r = Rect::from_min_size(
-                        Pos2::new(c.x, c.y),
-                        Vec2::new(c.width.max(48.0), c.height.max(48.0)),
-                    );
-                    return r.contains(p);
-                }
-                let open = self.open_curtains.contains(&c.id) || c.is_curtain_pinned;
-                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
-                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh)).contains(p)
-            })
-        } else {
-            (0..self.config.containers.len()).next()
-        };
-        let idx = match target_idx.or(Some(0)) {
-            Some(i) if i < self.config.containers.len() => i,
-            _ => {
-                self.config.containers.push(Container::default());
-                self.config.containers.len() - 1
-            }
-        };
-        for p in dropped {
-            let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            self.config.containers[idx].shortcuts.push(Item {
-                name,
-                target_path: p.to_string_lossy().to_string(),
-                ..Default::default()
-            });
+        if self.drop_external_paths(&dropped, pointer, sw, sh) {
+            ctx.request_repaint();
         }
-        self.mark_dirty();
     }
     /// Supprime la sélection courante de raccourcis (mono ou multi, conteneur
     /// classique, panneau Android ou dossier portail). Retourne vrai si quelque
@@ -6335,7 +6412,6 @@ impl PalisadesApp {
         }
 
         self.poll_channels(ctx);
-        self.handle_dropped(ctx);
         let ppp_now = ctx.pixels_per_point().max(0.01);
         self.ui_ppp = ppp_now;
         // Les raccourcis/macros globaux restent actifs meme en mode Performance
@@ -6547,7 +6623,6 @@ impl PalisadesApp {
             let idx = self.config.settings.ambient_monitor.min(mons.len().saturating_sub(1));
             let (mx, my, mw, mh) = mons[idx];
             let ppp_amb = ctx.pixels_per_point().max(0.01);
-            let screen_fading = amb_frame.animating;
             let screen_cur_ref = amb_frame
                 .layers
                 .last()
@@ -6622,8 +6697,7 @@ impl PalisadesApp {
                     let frame_us = (1_000_000.0
                         / crate::window::ambient::effective_fps(settings))
                     .max(1000.0) as u64;
-                    let wait_us = if screen_fading { 16_000 } else { frame_us };
-                    ctx2.request_repaint_after(Duration::from_micros(wait_us));
+                    ctx2.request_repaint_after(Duration::from_micros(frame_us));
                 },
             );
             if close_ambient {
@@ -7143,7 +7217,10 @@ impl PalisadesApp {
         let amb_fade_tick = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled;
         if amb_overlay_fading && amb_fade_tick {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            let fade_us = (1_000_000.0
+                / crate::window::ambient::effective_fps(&self.config.settings))
+            .max(1000.0) as u64;
+            ctx.request_repaint_after(Duration::from_micros(fade_us));
         }
         let mut ambient_media_hit = false;
         if ambient_overlay {
@@ -7189,7 +7266,7 @@ impl PalisadesApp {
                 && self.config.settings.ambient_media_enabled
                 && crate::window::ambient::media_rect(screen, &self.config.settings)
                     .contains(ui_ptr);
-            let wait_us = if amb_overlay_fading { 16_000 } else { ambient_frame_us };
+            let wait_us = ambient_frame_us;
             ctx.request_repaint_after(Duration::from_micros(wait_us));
         }
         self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy || ambient_media_hit, any_menu_open, pointer, sw, sh);
@@ -10239,6 +10316,7 @@ impl PalisadesApp {
                 self.menu_outside_since = None;
             }
         }
+        self.handle_dropped(ctx, pointer, sw, sh);
         self.frame_stats.record(frame_now, any_anim);
         let frame_end = Instant::now();
         if self.prof_enabled && (any_anim || self.prof_prev_anim) {
@@ -10713,8 +10791,10 @@ pub fn run() {
             .with_position([0.0, 0.0])
             .with_inner_size([1.0, 1.0]),
         renderer: eframe::Renderer::Glow,
-        // Rendu lisse : MSAA 4x (bords des rubans d'aurore, pluie, formes douces).
-        multisampling: 4,
+        // Anti-aliasing : egui feutre deja ses formes ; le MSAA 4x plein ecran
+        // sur une surface transparente coute ~1 % de GPU supplementaire sans
+        // gain visible sur les nuages/pluies (deja a bords alpha).
+        multisampling: 0,
         // egui-winit est compilé sans la feature "clipboard" (arboard absent
         // offline) : on traduit nous-mêmes Ctrl+C/X/V via raw_input_hook et le
         // presse-papiers Windows (platform::shell).
@@ -12460,6 +12540,147 @@ mod tests {
         let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
         assert!(!out.shapes.is_empty());
         assert!(app.config_io_dialog.is_some(), "dialogue reste ouvert");
+    }
+
+    #[test]
+    fn external_drop_adds_items_to_container_under_pointer() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        let mut a = Container::default();
+        a.id = "drop-a".into();
+        a.is_visible = true;
+        a.is_expanded = true;
+        a.x = 40.0;
+        a.y = 40.0;
+        a.width = 300.0;
+        a.height = 260.0;
+        let mut b = a.clone();
+        b.id = "drop-b".into();
+        b.x = 500.0;
+        b.y = 80.0;
+        cfg.containers.push(a);
+        cfg.containers.push(b);
+        let mut app = PalisadesApp::for_test(cfg);
+        let size = (1280.0, 720.0);
+        let wb = overlay_work_bottom(size.1);
+        let c = app.config.containers[1].clone();
+        let (rx, ry, rw, rh) = crate::window::overlay::container_rect(&c, false, size.0, size.1, wb);
+        let target = Pos2::new(rx + rw * 0.5, ry + rh * 0.5);
+        let paths = vec![PathBuf::from("C:\\TempGame\\Palisades DnD Test.txt")];
+        assert!(app.drop_external_paths(&paths, target, size.0, size.1));
+        assert_eq!(app.config.containers[1].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[0].shortcuts.len(), 0);
+        assert_eq!(
+            app.config.containers[1].shortcuts[0].target_path,
+            "C:\\TempGame\\Palisades DnD Test.txt"
+        );
+        // Meme fichier deja present : ignore.
+        assert!(!app.drop_external_paths(&paths, target, size.0, size.1));
+        assert_eq!(app.config.containers[1].shortcuts.len(), 1);
+        // Hors conteneur : premier conteneur visible ; nom .lnk sans extension.
+        let folder = vec![PathBuf::from("C:\\TempGame\\Dossier Test")];
+        assert!(app.drop_external_paths(
+            &folder,
+            Pos2::new(1200.0, 650.0),
+            size.0,
+            size.1
+        ));
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[0].shortcuts[0].name, "Dossier Test");
+        // Bureau masque : drop ignore.
+        app.config.settings.desktop_overlay_hidden = true;
+        assert!(!app.drop_external_paths(
+            &[PathBuf::from("C:\\TempGame\\Autre.txt")],
+            target,
+            size.0,
+            size.1
+        ));
+    }
+
+    #[test]
+    fn egui_dropped_file_event_is_consumed_by_handle_dropped() {
+        #[derive(Debug)]
+        struct TestDropped(PathBuf);
+        impl egui::DroppedFile for TestDropped {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                Ok(Vec::new())
+            }
+        }
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        let mut c = Container::default();
+        c.id = "drop-event".into();
+        c.is_visible = true;
+        c.is_expanded = true;
+        c.x = 20.0;
+        c.y = 20.0;
+        c.width = 300.0;
+        c.height = 240.0;
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        let ctx = test_ctx();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+            dropped_files: vec![std::sync::Arc::new(TestDropped(PathBuf::from(
+                "C:\\TempGame\\Depose.txt",
+            )))],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.handle_dropped(ui.ctx(), Pos2::new(80.0, 80.0), 1280.0, 720.0);
+        });
+        out.textures_delta.clear();
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1);
+        assert_eq!(app.config.containers[0].shortcuts[0].name, "Depose.txt");
+    }
+
+    #[test]
+    fn external_drop_on_folder_portal_copies_file_into_folder() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!(
+            "palisades_portal_drop_{}_{}",
+            std::process::id(),
+            stamp
+        ));
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        let _ = std::fs::create_dir_all(&src_dir);
+        let _ = std::fs::create_dir_all(&dst_dir);
+        let src_file = src_dir.join("portal_drop.txt");
+        let _ = std::fs::write(&src_file, b"palisades");
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        let mut c = Container::default();
+        c.id = "portal-drop".into();
+        c.is_visible = true;
+        c.is_expanded = true;
+        c.x = 100.0;
+        c.y = 100.0;
+        c.width = 320.0;
+        c.height = 260.0;
+        c.folder_portal_path = dst_dir.to_string_lossy().to_string();
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        let size = (1280.0, 720.0);
+        let wb = overlay_work_bottom(size.1);
+        let (rx, ry, rw, rh) = crate::window::overlay::container_rect(
+            &app.config.containers[0],
+            false,
+            size.0,
+            size.1,
+            wb,
+        );
+        let target = Pos2::new(rx + rw * 0.5, ry + rh * 0.5);
+        assert!(app.drop_external_paths(&[src_file.clone()], target, size.0, size.1));
+        assert!(dst_dir.join("portal_drop.txt").exists());
+        assert!(app.config.containers[0].shortcuts.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

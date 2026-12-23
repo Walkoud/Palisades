@@ -528,5 +528,6 @@
   "Also hide widgets (gadgets, Dynamic Island, Now Playing bar)": "Masquer aussi les widgets (gadgets, Dynamic Island, barre Now Playing)",
   "Animation FPS (max 60)": "Images par seconde (max 60)",
   "Export config JSON...": "Exporter la configuration JSON...",
-  "Import config JSON...": "Importer la configuration JSON..."
+  "Import config JSON...": "Importer la configuration JSON...",
+  "Animation FPS (max 30)": "Images par seconde (max 30)"
 }
