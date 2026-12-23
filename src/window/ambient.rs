@@ -61,6 +61,14 @@ pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
 /// Cle de scene speciale "aucune scene" (masque l'ambiance).
 pub const SCENE_NONE: &str = "none";
 
+/// Plafond de cadence du rendu Ambient : au-dela, le plein ecran transparent
+/// et les gros nuages/pluies saturent le GPU pour un gain visuel negligeable.
+pub const MAX_AMBIENT_FPS: f32 = 60.0;
+
+pub fn effective_fps(s: &Settings) -> f32 {
+    s.ambient_fps.clamp(10.0, MAX_AMBIENT_FPS)
+}
+
 pub fn is_none_scene(scene_ref: &str) -> bool {
     let t = scene_ref.trim();
     t.is_empty() || t.eq_ignore_ascii_case(SCENE_NONE) || t.eq_ignore_ascii_case("off")
@@ -605,7 +613,9 @@ fn add_soft_blob(
         uv: WHITE_UV,
         color: fade(col, a),
     });
-    const RINGS: [(f32, f32); 3] = [(0.30, 0.92), (0.62, 0.44), (1.0, 0.0)];
+    // Deux anneaux (centre opaque -> mi-teinte -> bord transparent) : rendu
+    // radial lisse avec ~1/3 de triangles en moins pour les gros nuages.
+    const RINGS: [(f32, f32); 2] = [(0.52, 0.56), (1.0, 0.0)];
     for (rf, af) in RINGS {
         for i in 0..seg {
             let th = i as f32 / seg as f32 * std::f32::consts::TAU;
@@ -623,7 +633,7 @@ fn add_soft_blob(
         let a1 = base + 1 + (i + 1) % su;
         mesh.indices.extend_from_slice(&[base, a0, a1]);
     }
-    for ring in 0..2u32 {
+    for ring in 0..(RINGS.len() as u32 - 1) {
         let b0 = base + 1 + ring * su;
         let b1 = base + 1 + (ring + 1) * su;
         for i in 0..su {
@@ -817,17 +827,10 @@ fn draw_cloud_deck(
         let bw = r.width() * size.0 * (0.65 + hash(seed + 3) * 0.75);
         let bh = r.height() * size.1 * (0.65 + hash(seed + 4) * 0.70);
         let a_base = alpha * (0.65 + hash(seed + 5) * 0.55) * (0.45 + 0.55 * k);
-        let seg = if bw > r.width() * 0.24 { 26 } else { 18 };
-        // Masse sombre principale + lobes lateraux.
+        let seg = if bw > r.width() * 0.24 { 18 } else { 12 };
+        // Masse sombre principale + lobe lateral + crete eclairee (3 blobs
+        // au lieu de 5 : moins de surcharge de transparence plein ecran).
         add_soft_blob(&mut mesh, Pos2::new(cx, cy), Vec2::new(bw, bh), dark, a_base, seg);
-        add_soft_blob(
-            &mut mesh,
-            Pos2::new(cx - bw * 0.55, cy + bh * 0.14),
-            Vec2::new(bw * 0.62, bh * 0.72),
-            dark,
-            a_base * 0.85,
-            seg,
-        );
         add_soft_blob(
             &mut mesh,
             Pos2::new(cx + bw * 0.58, cy + bh * 0.10),
@@ -845,14 +848,7 @@ fn draw_cloud_deck(
             a_base * 0.52,
             seg,
         );
-        add_soft_blob(
-            &mut mesh,
-            Pos2::new(cx + bw * 0.30, cy - bh * 0.24),
-            Vec2::new(bw * 0.42, bh * 0.46),
-            light,
-            a_base * 0.42,
-            seg,
-        );
+
     }
     p.add(egui::Shape::mesh(mesh));
 }
@@ -900,10 +896,10 @@ fn draw_rain2_precip(
     }
     // 4 plans de gouttes : fine bruine -> grosses gouttes proches.
     let layers: [(usize, f32, f32, f32, f32); 4] = [
-        (180, 0.018, 1.05, 0.75, 0.30),
-        (120, 0.032, 1.50, 0.95, 0.46),
-        (58, 0.052, 2.00, 1.30, 0.64),
-        (22, 0.082, 2.50, 1.90, 0.80),
+        (120, 0.018, 1.05, 0.75, 0.30),
+        (80, 0.032, 1.50, 0.95, 0.46),
+        (42, 0.052, 2.00, 1.30, 0.64),
+        (16, 0.082, 2.50, 1.90, 0.80),
     ];
     for (li, (count, lenf, sp, width, am)) in layers.iter().enumerate() {
         let col = mix(
@@ -1046,19 +1042,19 @@ fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
                 let far_dark = mix(Color32::from_rgb(54, 70, 94), tint, 0.22);
                 let far_light = mix(Color32::from_rgb(138, 162, 192), secondary, 0.14);
                 draw_cloud_deck(
-                    &p, r, t, speed, wind, k, 8200, 14, (0.0, 0.26), (0.24, 0.11),
+                    &p, r, t, speed, wind, k, 8200, 10, (0.0, 0.26), (0.24, 0.11),
                     far_dark, far_light, 0.24, 0.011,
                 );
                 let mid_dark = mix(Color32::from_rgb(26, 36, 52), secondary, 0.14);
                 let mid_light = mix(Color32::from_rgb(108, 132, 164), tint, 0.28);
                 draw_cloud_deck(
-                    &p, r, t, speed, wind, k, 8400, 16, (-0.02, 0.27), (0.31, 0.14),
+                    &p, r, t, speed, wind, k, 8400, 12, (-0.02, 0.27), (0.31, 0.14),
                     mid_dark, mid_light, 0.40, 0.017,
                 );
                 let near_dark = mix(Color32::from_rgb(10, 15, 25), secondary, 0.16);
                 let near_light = mix(Color32::from_rgb(62, 82, 110), tint, 0.24);
                 draw_cloud_deck(
-                    &p, r, t, speed, wind, k, 8600, 12, (-0.03, 0.24), (0.39, 0.17),
+                    &p, r, t, speed, wind, k, 8600, 9, (-0.03, 0.24), (0.39, 0.17),
                     near_dark, near_light, 0.56, 0.024,
                 );
                 // Franges de pluie sous les nuages proches.
@@ -1197,7 +1193,7 @@ fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
                     wind,
                     k,
                     5200,
-                    13,
+                    10,
                     (0.02, 0.26),
                     (0.24, 0.105),
                     far_dark,
@@ -1215,7 +1211,7 @@ fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
                     wind,
                     k,
                     5400,
-                    15,
+                    11,
                     (-0.01, 0.27),
                     (0.30, 0.135),
                     mid_dark,
@@ -1233,7 +1229,7 @@ fn draw_scene_modern(p: &Painter, _screen: Rect, s: &Settings, t: f32) {
                     wind,
                     k,
                     5600,
-                    11,
+                    8,
                     (-0.03, 0.23),
                     (0.38, 0.165),
                     near_dark,
@@ -2072,6 +2068,21 @@ mod tests {
         }
         assert_eq!(scene_key("unknown"), "aurora");
         assert_eq!(scene_label("rain"), "Rain");
+    }
+
+    #[test]
+    fn ambient_fps_is_capped_for_gpu() {
+        let mut s = Settings::default();
+        assert_eq!(MAX_AMBIENT_FPS, 60.0);
+        s.ambient_fps = 240.0;
+        assert_eq!(effective_fps(&s), 60.0);
+        s.ambient_fps = 5.0;
+        assert_eq!(effective_fps(&s), 10.0);
+        // Les sauvegardes existantes a 240 sont ramenees a 60 au chargement.
+        let mut old = Settings::default();
+        old.ambient_fps = 240.0;
+        old.migrate_ambient_schedule();
+        assert_eq!(old.ambient_fps, 60.0);
     }
 
     #[test]

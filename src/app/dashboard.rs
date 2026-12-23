@@ -2084,6 +2084,281 @@ impl PalisadesApp {
         )
     }
 
+    /// Dialogue modal Export / Import selectif : cases a cocher generees
+    /// automatiquement depuis les chemins JSON de la config (aucune liste a
+    /// maintenir quand un champ est ajoute).
+    pub(super) fn draw_config_io_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dlg) = self.config_io_dialog.take() else {
+            return;
+        };
+        if dlg.kind == ConfigIoKind::Export {
+            if let Ok(v) = serde_json::to_value(&self.config) {
+                dlg.paths = crate::core::config::config_leaf_paths(&v);
+            }
+        }
+        let mut open = true;
+        let mut keep = true;
+        let is_export = dlg.kind == ConfigIoKind::Export;
+        let title = if is_export {
+            crate::i18n::tr("Export config")
+        } else {
+            crate::i18n::tr("Import config")
+        };
+        egui::Window::new(title)
+            .id(Id::new("config_io_dialog_window"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(GUI_BG)
+                    .stroke(Stroke::new(1.0, GUI_BORDER))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(14)),
+            )
+            .show(ctx, |ui| {
+                arctic_style(ui);
+                ui.set_min_width(520.0);
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr(
+                        "Check what to include: new sections and settings appear automatically.",
+                    ))
+                    .size(11.0)
+                    .color(SMALL),
+                );
+                ui.add_space(4.0);
+                if is_export {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(crate::i18n::tr("Export file"));
+                        let w = (ui.available_width() - 170.0).clamp(180.0, 360.0);
+                        arctic_text_edit(ui, &mut dlg.path, w, "config_export.json");
+                        if ui.button(crate::i18n::tr("Choose export file...")).clicked() {
+                            let (y, mo, d, _, _, _, _) = clock::now_parts();
+                            let default_name =
+                                format!("Palisades_config_{:04}{:02}{:02}.json", y, mo, d);
+                            if let Some(path) =
+                                dialogs::save_file("Export config JSON", &default_name)
+                            {
+                                dlg.path = path.to_string_lossy().to_string();
+                            }
+                        }
+                    });
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr("Sections to export"))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    let paths = dlg.paths.clone();
+                    config_selection_ui(ui, &paths, &mut dlg.excluded, "config_io_export_sel");
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(crate::i18n::tr("Export")).clicked() {
+                            if dlg.path.trim().is_empty() {
+                                dlg.msg = crate::i18n::tr("Choose an export file first.");
+                            } else {
+                                let path =
+                                    std::path::PathBuf::from(dlg.path.trim());
+                                let selected: HashSet<String> = paths
+                                    .iter()
+                                    .filter(|p| !dlg.excluded.contains(*p))
+                                    .cloned()
+                                    .collect();
+                                if selected.is_empty() {
+                                    dlg.msg =
+                                        crate::i18n::tr("Select at least one section to export.");
+                                } else {
+                                    match self.config.export_selected_to(&path, &selected) {
+                                        Ok(()) => {
+                                            self.config_io_path = dlg.path.trim().to_string();
+                                            self.config_io_msg = crate::i18n::tr_fmt(
+                                                "Exported to {}",
+                                                &[path.display().to_string()],
+                                            );
+                                            keep = false;
+                                        }
+                                        Err(e) => {
+                                            dlg.msg = crate::i18n::tr_fmt(
+                                                "Export failed: {}",
+                                                &[e.to_string()],
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                            keep = false;
+                        }
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(crate::i18n::tr("Import file"));
+                        let w = (ui.available_width() - 170.0).clamp(180.0, 360.0);
+                        arctic_text_edit(ui, &mut dlg.path, w, "config_import.json");
+                        if ui.button(crate::i18n::tr("Choose import file...")).clicked() {
+                            if let Some(path) = dialogs::open_file("Import config JSON") {
+                                let ps = path.to_string_lossy().to_string();
+                                dlg.path = ps.clone();
+                                match AppConfig::import_file_leaf_paths(&path) {
+                                    Ok(paths) => {
+                                        let n = paths.len();
+                                        dlg.paths = paths;
+                                        dlg.loaded_path = ps;
+                                        dlg.excluded.clear();
+                                        dlg.msg = crate::i18n::tr_fmt(
+                                            "File loaded ({} sections).",
+                                            &[n.to_string()],
+                                        );
+                                    }
+                                    Err(e) => {
+                                        dlg.paths.clear();
+                                        dlg.loaded_path.clear();
+                                        dlg.msg = crate::i18n::tr_fmt(
+                                            "Import failed: {}",
+                                            &[e.to_string()],
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    if !dlg.paths.is_empty() {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr(
+                                "Sections to import (from file)",
+                            ))
+                            .size(11.0)
+                            .color(MUTED),
+                        );
+                        let paths = dlg.paths.clone();
+                        config_selection_ui(
+                            ui,
+                            &paths,
+                            &mut dlg.excluded,
+                            "config_io_import_sel",
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(crate::i18n::tr("Import")).clicked() {
+                                let path_str = dlg.path.trim().to_string();
+                                if path_str.is_empty() {
+                                    dlg.msg = crate::i18n::tr("Choose an import file first.");
+                                } else {
+                                    let path = std::path::PathBuf::from(&path_str);
+                                    let mut loaded_ok = dlg.loaded_path == path_str;
+                                    if !loaded_ok {
+                                        match AppConfig::import_file_leaf_paths(&path) {
+                                            Ok(paths) => {
+                                                dlg.paths = paths;
+                                                dlg.loaded_path = path_str.clone();
+                                                dlg.excluded.clear();
+                                                loaded_ok = true;
+                                            }
+                                            Err(e) => {
+                                                dlg.paths.clear();
+                                                dlg.loaded_path.clear();
+                                                dlg.msg = crate::i18n::tr_fmt(
+                                                    "Import failed: {}",
+                                                    &[e.to_string()],
+                                                );
+                                            }
+                                        }
+                                    }
+                                    if loaded_ok {
+                                        let cur_paths = dlg.paths.clone();
+                                        let selected: HashSet<String> = cur_paths
+                                            .iter()
+                                            .filter(|p| !dlg.excluded.contains(*p))
+                                            .cloned()
+                                            .collect();
+                                        if selected.is_empty() {
+                                            dlg.msg = crate::i18n::tr(
+                                                "Select at least one section to import.",
+                                            );
+                                        } else {
+                                            match AppConfig::import_selected_into(
+                                                &self.config,
+                                                &path,
+                                                &selected,
+                                            ) {
+                                                Ok((cfg, warn, applied)) => {
+                                                    if applied.is_empty() {
+                                                        dlg.msg = crate::i18n::tr(
+                                                            "No matching sections to import.",
+                                                        );
+                                                    } else {
+                                                        let n = applied.len();
+                                                        self.config = cfg;
+                                                        self.unlocked.clear();
+                                                        self.unlocked_at.clear();
+                                                        for c in &self.config.containers {
+                                                            if !c.is_password_locked {
+                                                                self.unlocked
+                                                                    .insert(c.id.clone());
+                                                            }
+                                                        }
+                                                        self.config_io_path = path_str.clone();
+                                                        self.config_io_msg = warn.unwrap_or_else(|| {
+                                                            crate::i18n::tr_fmt(
+                                                                "Imported {} section(s) from {}",
+                                                                &[
+                                                                    n.to_string(),
+                                                                    path.display().to_string(),
+                                                                ],
+                                                            )
+                                                        });
+                                                        self.mark_dirty();
+                                                        keep = false;
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    dlg.msg = crate::i18n::tr_fmt(
+                                                        "Import failed: {}",
+                                                        &[e.to_string()],
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                                keep = false;
+                            }
+                        });
+                    } else {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tr(
+                                "Choose an import file to see the sections to include.",
+                            ))
+                            .size(11.0)
+                            .color(SMALL),
+                        );
+                        ui.add_space(4.0);
+                        if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                            keep = false;
+                        }
+                    }
+                }
+                if !dlg.msg.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(&dlg.msg)
+                            .size(11.0)
+                            .color(ACCENT),
+                    );
+                }
+            });
+        if !open {
+            keep = false;
+        }
+        if keep {
+            self.config_io_dialog = Some(dlg);
+        }
+    }
+
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
 
         if ui.ctx().input(|i| i.viewport().close_requested()) {
@@ -2672,6 +2947,8 @@ impl PalisadesApp {
                 egui::StrokeKind::Inside,
             );
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let dctx = ui.ctx().clone();
+        self.draw_config_io_dialog(&dctx);
     }
 
     /// Barre de titre 48 px maison (le XAML n'a pas de chrome Windows :
@@ -4541,6 +4818,11 @@ impl PalisadesApp {
                 &mut self.config.settings.desktop_overlay_hidden,
                 "Hide desktop containers & shortcuts",
             );
+            changed |= arctic_switch(
+                ui,
+                &mut self.config.settings.desktop_hide_widgets,
+                "Also hide widgets (gadgets, Dynamic Island, Now Playing bar)",
+            );
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tr("Double-click toggle button"));
                 let cur = crate::core::config::desktop_toggle_button_key(
@@ -5806,8 +6088,8 @@ impl PalisadesApp {
                         ui,
                         &mut s.ambient_fps,
                         10.0,
-                        240.0,
-                        "Animation FPS (max 240)",
+                        60.0,
+                        "Animation FPS (max 60)",
                     );
                     let selected_ref = s.ambient_scene.clone();
                     if let Some(idx) =
@@ -6959,192 +7241,38 @@ impl PalisadesApp {
                     .size(11.0)
                     .color(SMALL),
             );
-            // ---- Export / import selectifs (chemins auto-decouverts) ----
+            // ---- Export / import selectifs : ouvre un dialogue avec cases a cocher ----
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(crate::i18n::tr(
-                    "Check what to include: new sections and settings appear automatically.",
-                ))
-                .size(11.0)
-                .color(SMALL),
-            );
-            let export_paths = serde_json::to_value(&self.config)
-                .map(|v| crate::core::config::config_leaf_paths(&v))
-                .unwrap_or_default();
             ui.horizontal_wrapped(|ui| {
-                ui.label(crate::i18n::tr("Export file"));
-                let btn_w = 150.0f32;
-                let w = (ui.available_width() - btn_w - 16.0).clamp(90.0, 420.0);
-                arctic_text_edit(ui, &mut self.config_io_path, w, "config_export.json");
-                if ui.button(crate::i18n::tr("Choose export file...")).clicked() {
+                if ui.button(crate::i18n::tr("Export config JSON...")).clicked() {
                     let (y, mo, d, _, _, _, _) = clock::now_parts();
                     let default_name = format!("Palisades_config_{:04}{:02}{:02}.json", y, mo, d);
                     if let Some(path) = dialogs::save_file("Export config JSON", &default_name) {
                         self.config_io_path = path.to_string_lossy().to_string();
                     }
+                    let paths = serde_json::to_value(&self.config)
+                        .map(|v| crate::core::config::config_leaf_paths(&v))
+                        .unwrap_or_default();
+                    self.config_io_dialog = Some(ConfigIoDialog {
+                        kind: ConfigIoKind::Export,
+                        path: self.config_io_path.clone(),
+                        paths,
+                        excluded: HashSet::new(),
+                        loaded_path: String::new(),
+                        msg: String::new(),
+                    });
                 }
-                if ui.button(crate::i18n::tr("Export config JSON")).clicked() {
-                    let path = std::path::PathBuf::from(self.config_io_path.trim());
-                    let selected: HashSet<String> = export_paths
-                        .iter()
-                        .filter(|p| !self.config_export_excluded.contains(*p))
-                        .cloned()
-                        .collect();
-                    if selected.is_empty() {
-                        self.config_io_msg =
-                            crate::i18n::tr("Select at least one section to export.");
-                    } else {
-                        match self.config.export_selected_to(&path, &selected) {
-                            Ok(()) => {
-                                self.config_io_msg = crate::i18n::tr_fmt(
-                                    "Exported to {}",
-                                    &[path.display().to_string()],
-                                )
-                            }
-                            Err(e) => {
-                                self.config_io_msg = crate::i18n::tr_fmt(
-                                    "Export failed: {}",
-                                    &[e.to_string()],
-                                )
-                            }
-                        }
-                    }
+                if ui.button(crate::i18n::tr("Import config JSON...")).clicked() {
+                    self.config_io_dialog = Some(ConfigIoDialog {
+                        kind: ConfigIoKind::Import,
+                        path: self.config_io_path.clone(),
+                        paths: Vec::new(),
+                        excluded: HashSet::new(),
+                        loaded_path: String::new(),
+                        msg: String::new(),
+                    });
                 }
             });
-            ui.label(
-                egui::RichText::new(crate::i18n::tr("Sections to export"))
-                    .size(11.0)
-                    .color(MUTED),
-            );
-            config_selection_ui(
-                ui,
-                &export_paths,
-                &mut self.config_export_excluded,
-                "config_export_sel",
-            );
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(crate::i18n::tr("Choose import file...")).clicked() {
-                    if let Some(path) = dialogs::open_file("Import config JSON") {
-                        let path_str = path.to_string_lossy().to_string();
-                        self.config_io_path = path_str.clone();
-                        match AppConfig::import_file_leaf_paths(&path) {
-                            Ok(paths) => {
-                                let n = paths.len();
-                                self.config_import_paths = paths;
-                                self.config_import_loaded_path = path_str;
-                                self.config_import_excluded.clear();
-                                self.config_io_msg = crate::i18n::tr_fmt(
-                                    "File loaded ({} sections).",
-                                    &[n.to_string()],
-                                );
-                            }
-                            Err(e) => {
-                                self.config_import_paths.clear();
-                                self.config_import_loaded_path.clear();
-                                self.config_io_msg = crate::i18n::tr_fmt(
-                                    "Import failed: {}",
-                                    &[e.to_string()],
-                                );
-                            }
-                        }
-                    }
-                }
-                if ui.button(crate::i18n::tr("Import config JSON")).clicked() {
-                    let path_str = self.config_io_path.trim().to_string();
-                    if path_str.is_empty() {
-                        self.config_io_msg =
-                            crate::i18n::tr("Choose an import file first.");
-                    } else {
-                        let path = std::path::PathBuf::from(&path_str);
-                        let mut loaded_ok = self.config_import_loaded_path == path_str;
-                        if !loaded_ok {
-                            match AppConfig::import_file_leaf_paths(&path) {
-                                Ok(paths) => {
-                                    self.config_import_paths = paths;
-                                    self.config_import_loaded_path = path_str.clone();
-                                    self.config_import_excluded.clear();
-                                    loaded_ok = true;
-                                }
-                                Err(e) => {
-                                    self.config_import_paths.clear();
-                                    self.config_import_loaded_path.clear();
-                                    self.config_io_msg = crate::i18n::tr_fmt(
-                                        "Import failed: {}",
-                                        &[e.to_string()],
-                                    );
-                                }
-                            }
-                        }
-                        if loaded_ok {
-                            let selected: HashSet<String> = self
-                                .config_import_paths
-                                .iter()
-                                .filter(|p| !self.config_import_excluded.contains(*p))
-                                .cloned()
-                                .collect();
-                            if selected.is_empty() {
-                                self.config_io_msg = crate::i18n::tr(
-                                    "Select at least one section to import.",
-                                );
-                            } else {
-                                match AppConfig::import_selected_into(
-                                    &self.config,
-                                    &path,
-                                    &selected,
-                                ) {
-                                    Ok((cfg, warn, applied)) => {
-                                        if applied.is_empty() {
-                                            self.config_io_msg = crate::i18n::tr(
-                                                "No matching sections to import.",
-                                            );
-                                        } else {
-                                            let n = applied.len();
-                                            self.config = cfg;
-                                            self.unlocked.clear();
-                                            self.unlocked_at.clear();
-                                            for c in &self.config.containers {
-                                                if !c.is_password_locked {
-                                                    self.unlocked.insert(c.id.clone());
-                                                }
-                                            }
-                                            self.config_io_msg = warn.unwrap_or_else(|| {
-                                                crate::i18n::tr_fmt(
-                                                    "Imported {} section(s) from {}",
-                                                    &[
-                                                        n.to_string(),
-                                                        path.display().to_string(),
-                                                    ],
-                                                )
-                                            });
-                                            changed = true;
-                                        }
-                                    }
-                                    Err(e) => {
-                                        self.config_io_msg = crate::i18n::tr_fmt(
-                                            "Import failed: {}",
-                                            &[e.to_string()],
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-            if !self.config_import_paths.is_empty() {
-                ui.label(
-                    egui::RichText::new(crate::i18n::tr("Sections to import (from file)"))
-                        .size(11.0)
-                        .color(MUTED),
-                );
-                config_selection_ui(
-                    ui,
-                    &self.config_import_paths.clone(),
-                    &mut self.config_import_excluded,
-                    "config_import_sel",
-                );
-            }
             if !self.config_io_msg.is_empty() {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
             }

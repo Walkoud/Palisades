@@ -343,6 +343,23 @@ const RADIO_COLORS: [(&str, &str); 12] = [
     ("Sunset Orange", "#FB923C"),
     ("Rose", "#FB7185"),
     ("Lime", "#A3E635"),];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigIoKind {
+    Export,
+    Import,
+}
+
+/// Dialogue Export / Import selectif : s'ouvre par-dessus le dashboard avec
+/// les cases a cocher generees depuis le JSON de config.
+struct ConfigIoDialog {
+    kind: ConfigIoKind,
+    path: String,
+    paths: Vec<String>,
+    excluded: HashSet<String>,
+    loaded_path: String,
+    msg: String,
+}
+
 #[derive(Clone)]
 struct DesktopIcon {
     path: String,
@@ -600,14 +617,8 @@ struct PalisadesApp {
     last_backup: Instant,
     config_io_path: String,
     config_io_msg: String,
-    /// Chemins decoches pour l'export selectif (vide = tout est coche).
-    config_export_excluded: HashSet<String>,
-    /// Chemins decoches pour l'import selectif du fichier choisi.
-    config_import_excluded: HashSet<String>,
-    /// Chemins disponibles dans le fichier d'import actuellement charge.
-    config_import_paths: Vec<String>,
-    /// Chemin du fichier pour lequel `config_import_paths` a ete charge.
-    config_import_loaded_path: String,
+    /// Dialogue modal Export/Import selectif (ouvert depuis Backup & Admin).
+    config_io_dialog: Option<ConfigIoDialog>,
     /// Hotkeys globaux (hook clavier) : chord normalisé -> action.
     hotkey_sig: String,
     hotkey_targets: HashMap<String, HotkeyAction>,
@@ -3362,10 +3373,7 @@ impl PalisadesApp {
             last_backup: Instant::now(),
             config_io_path,
             config_io_msg: String::new(),
-            config_export_excluded: HashSet::new(),
-            config_import_excluded: HashSet::new(),
-            config_import_paths: Vec::new(),
-            config_import_loaded_path: String::new(),
+            config_io_dialog: None,
             hotkey_sig: String::new(),
             hotkey_targets: HashMap::new(),
             macro_recording: None,
@@ -4785,6 +4793,8 @@ impl PalisadesApp {
             self.open_android = None;
             self.android_closing = false;
             self.android_rename = None;
+            self.island_menu = None;
+            self.np_bar_menu = None;
         }
         self.mark_dirty();
         ctx.request_repaint();
@@ -6392,7 +6402,15 @@ impl PalisadesApp {
         // Expand/collapse animé de l'Island (ease-out-cubic, IslandExpandMs) : la
         // progression et la géométrie (taille + position centrée) sont mises à jour
         // avant le rendu de l'overlay pour que les framestats voient l'état exact.
-        let island_geom = if self.config.settings.plugin_enabled(PLUGIN_ISLAND) {
+        // Widgets masques avec le bureau si l'option est active : Island, menus
+        // flottants, favoris Football et barre Now Playing.
+        let widgets_hidden = self.config.settings.desktop_overlay_hidden
+            && self.config.settings.desktop_hide_widgets;
+        if widgets_hidden {
+            self.island_menu = None;
+            self.np_bar_menu = None;
+        }
+        let island_geom = if self.config.settings.plugin_enabled(PLUGIN_ISLAND) && !widgets_hidden {
             let pinned = self.config.settings.island_pin_taskbar;
             let hide_fs = self.config.settings.island_bar_hide_fullscreen
                 && dwm::foreground_is_fullscreen();
@@ -6602,7 +6620,7 @@ impl PalisadesApp {
                             }
                         });
                     let frame_us = (1_000_000.0
-                        / settings.ambient_fps.clamp(10.0, 240.0))
+                        / crate::window::ambient::effective_fps(settings))
                     .max(1000.0) as u64;
                     let wait_us = if screen_fading { 16_000 } else { frame_us };
                     ctx2.request_repaint_after(Duration::from_micros(wait_us));
@@ -6773,7 +6791,7 @@ impl PalisadesApp {
             );
         }
         // Follow teams Football (FootballTeamSearchWindow du .NET) : viewport dédié.
-        if self.football.show_favorites {
+        if self.football.show_favorites && !widgets_hidden {
             let (vw, vh) = (380.0f32, 520.0f32);
             let pr = self.primary_rect;
             let px = pr.left() + ((pr.width() - vw) * 0.5).max(0.0);
@@ -6802,6 +6820,7 @@ impl PalisadesApp {
         // app plein écran (jeu, vidéo) a le focus.
         let bar_visible = self.config.settings.now_playing_bar
             && self.config.settings.plugin_enabled("NowPlaying")
+            && !widgets_hidden
             && (!self.config.settings.nowplaying_bar_hide_fullscreen
                 || !dwm::foreground_is_fullscreen());
         if bar_visible {
@@ -7072,12 +7091,16 @@ impl PalisadesApp {
             }
         }
         let ui_ptr = ctx.input(|i| i.pointer.latest_pos()).unwrap_or(pointer);
-        let gadget_hit = self.config.gadgets.iter().any(|g| {
-            ui_ptr.x >= g.x && ui_ptr.x <= g.x + g.width && ui_ptr.y >= g.y && ui_ptr.y <= g.y + g.height.max(80.0)
-        });
+        let widgets_hidden = self.config.settings.desktop_overlay_hidden
+            && self.config.settings.desktop_hide_widgets;
+        let gadget_hit = !widgets_hidden
+            && self.config.gadgets.iter().any(|g| {
+                ui_ptr.x >= g.x && ui_ptr.x <= g.x + g.width && ui_ptr.y >= g.y && ui_ptr.y <= g.y + g.height.max(80.0)
+            });
         let container_hit = !self.config.settings.desktop_overlay_hidden
             && overlay::any_hit(ui_ptr.x, ui_ptr.y, &self.config.containers, &self.open_curtains, sw, sh, work_bottom);
-        let fav_hit = self.football.show_favorites
+        let fav_hit = !widgets_hidden
+            && self.football.show_favorites
             && self
                 .football
                 .fav_rect
@@ -7143,7 +7166,7 @@ impl PalisadesApp {
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
             let ambient_frame_us = (1_000_000.0
-                / self.config.settings.ambient_fps.clamp(10.0, 240.0))
+                / crate::window::ambient::effective_fps(&self.config.settings))
             .max(1000.0) as u64;
             egui::Area::new(Id::new("ambient_overlay_layer"))
                 .fixed_pos(Pos2::ZERO)
@@ -9231,9 +9254,14 @@ impl PalisadesApp {
         let prof_postcont_ms = prof_t_postcont.elapsed().as_secs_f64() * 1000.0;
         let prof_t_gad = Instant::now();
         // ---------- Gadgets (wrapper fidèle à PluginGadgetWrapper.xaml) ----------
+        let widgets_hidden = self.config.settings.desktop_overlay_hidden
+            && self.config.settings.desktop_hide_widgets;
         let n_gadgets = self.config.gadgets.len();
         let mut delete_gadget: Option<usize> = None;
         for gi in 0..n_gadgets {
+            if widgets_hidden {
+                continue;
+            }
             let g = self.config.gadgets[gi].clone();
             let is_postit = g.kind == GadgetKind::PostIt;
             // Post-it : le .NET stocke le texte dans XamlText (FlowDocument). Sans
@@ -12384,6 +12412,54 @@ mod tests {
             app.config.settings.desktop_overlay_hidden,
             "bouton Mouse 4 configurable masque le bureau"
         );
+    }
+
+    #[test]
+    fn desktop_hide_widgets_hides_gadgets_headless() {
+        let ctx = test_ctx();
+        let size = (1280.0, 720.0);
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets = vec![GadgetInstance::new(GadgetKind::Clock, "Clock", 220.0, 160.0)];
+        cfg.settings.desktop_overlay_hidden = true;
+        cfg.settings.desktop_hide_widgets = false;
+        let mut app = PalisadesApp::for_test(cfg);
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let with_widgets = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert!(
+            !with_widgets.shapes.is_empty(),
+            "gadget visible quand l'option widgets est desactivee"
+        );
+        app.config.settings.desktop_hide_widgets = true;
+        let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        let hidden = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        assert!(
+            hidden.shapes.is_empty(),
+            "gadgets masques avec le bureau quand l'option est active ({} formes)",
+            hidden.shapes.len()
+        );
+    }
+
+    #[test]
+    fn config_io_dialog_renders_headless() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.dash_page = DashPage::AppSettings;
+        let paths = serde_json::to_value(&app.config)
+            .map(|v| crate::core::config::config_leaf_paths(&v))
+            .unwrap_or_default();
+        app.config_io_dialog = Some(ConfigIoDialog {
+            kind: ConfigIoKind::Export,
+            path: "config_export.json".into(),
+            paths,
+            excluded: HashSet::new(),
+            loaded_path: String::new(),
+            msg: String::new(),
+        });
+        let _ = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, (1100.0, 720.0), |ui| app.draw_dashboard(ui));
+        assert!(!out.shapes.is_empty());
+        assert!(app.config_io_dialog.is_some(), "dialogue reste ouvert");
     }
 
     #[test]

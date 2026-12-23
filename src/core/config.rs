@@ -489,6 +489,10 @@ pub struct Settings {
     // ---- Bureau : masquer conteneurs/raccourcis + bouton de bascule ----
     #[serde(default)]
     pub desktop_overlay_hidden: bool,
+    /// Quand les elements du bureau sont masques, masquer aussi les widgets
+    /// (gadgets, Dynamic Island, barre Now Playing, favoris Football).
+    #[serde(default)]
+    pub desktop_hide_widgets: bool,
     #[serde(default = "d_desk_toggle_button")]
     pub desktop_toggle_button: String,
     // ---- Macros : notifications et son au declenchement ----
@@ -509,8 +513,12 @@ fn d_amb_fade() -> f32 {
 }
 
 impl Settings {
-    /// Convertit l'ancien format debut/fin (0.3.20) en creneaux horaires.
+    /// Convertit l'ancien format debut/fin (0.3.20) en creneaux horaires et
+    /// borne les FPS Ambient (les anciennes sauvegardes a 240 surchargent le GPU).
     pub fn migrate_ambient_schedule(&mut self) {
+        self.ambient_fps = self
+            .ambient_fps
+            .clamp(10.0, crate::window::ambient::MAX_AMBIENT_FPS);
         if self.ambient_schedule.is_empty()
             && self.ambient_schedule_enabled
             && crate::window::ambient::parse_hhmm(&self.ambient_schedule_start).is_some()
@@ -783,6 +791,7 @@ impl Default for Settings {
             ambient_fade_seconds: d_amb_fade(),
             ambient_custom_scenes: Vec::new(),
             desktop_overlay_hidden: false,
+            desktop_hide_widgets: false,
             desktop_toggle_button: d_desk_toggle_button(),
             macro_notifications: true,
             macro_sound: true,

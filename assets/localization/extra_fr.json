@@ -517,5 +517,16 @@
   "General": "Général",
   "GUI": "Interface",
   "Desktop": "Bureau",
-  "Dynamic Island": "Dynamic Island"
+  "Dynamic Island": "Dynamic Island",
+  "Export config": "Exporter la configuration",
+  "Import config": "Importer la configuration",
+  "Import file": "Fichier d'import",
+  "Export": "Exporter",
+  "Import": "Importer",
+  "Choose an export file first.": "Choisissez d'abord un fichier d'export.",
+  "Choose an import file to see the sections to include.": "Choisissez un fichier d'import pour voir les sections à inclure.",
+  "Also hide widgets (gadgets, Dynamic Island, Now Playing bar)": "Masquer aussi les widgets (gadgets, Dynamic Island, barre Now Playing)",
+  "Animation FPS (max 60)": "Images par seconde (max 60)",
+  "Export config JSON...": "Exporter la configuration JSON...",
+  "Import config JSON...": "Importer la configuration JSON..."
 }

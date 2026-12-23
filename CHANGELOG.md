@@ -1,5 +1,11 @@
 # Changelog
 
+### Dialogue Export/Import, widgets masquables et GPU Ambient reduit (2026-12-22, 0.3.23)
+- **Export / Import selectif dans un menu** : les boutons Export/Import JSON ouvrent maintenant une fen�tre d�di�e (chemin, cases � cocher, Tout/Aucun, Exporter/Importer, Annuler) au lieu d'afficher les cases dans la page. La liste reste g�n�r�e automatiquement depuis la config.
+- **Masquer aussi les widgets** : nouvelle option dans Desk Settings � Also hide widgets (gadgets, Dynamic Island, Now Playing bar) �. Quand elle est active, masquer les conteneurs/raccourcis (double-clic, menu ou switch) masque aussi les gadgets, l'Island, la barre Now Playing et les favoris Football ; les widgets restent en place et reviennent d�s qu'on r�affiche le bureau.
+- **Ambient Scene moins gourmand en GPU** : cadence plafonn�e � 60 FPS (les anciennes sauvegardes � 240 sont ramen�es � 60, r�glage 10-60), nuages simplifi�s (3 blobs au lieu de 5, moins de bancs et de segments), halos en 2 anneaux au lieu de 3 et pluie all�g�e (258 gouttes au lieu de 380). Le rendu est conserv� visuellement avec beaucoup moins de surcharge de transparence.
+- Version 0.3.23 ; 150 tests verts (+ 2 tests r�els ignor�s), release build�e et relanc�e.
+
 ### Fondu en transition, planning dans sa carte, touche Windows et export/import selectif automatique (2026-12-22, 0.3.22)
 - **Ambient Scene** : le planning horaire et le fondu sont maintenant dans une carte d�di�e � Ambient Schedule � sur la m�me page, s�par�e des r�glages de sc�ne.
 - **Fondu en transition** : lors d'un changement de sc�ne, l'ancienne reste affich�e dessous pendant que la nouvelle appara�t progressivement par-dessus (plus de disparition puis r�apparition). Vers/depuis None, la sc�ne s'efface ou appara�t progressivement.
