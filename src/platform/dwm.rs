@@ -13,11 +13,43 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub fn cursor_pos() -> (f32, f32) {
+    #[cfg(test)]
+    if let Some(p) = TEST_CURSOR_OVERRIDE.with(|c| c.get()) {
+        return p;
+    }
     let mut p = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
     }
     (p.x as f32, p.y as f32)
+}
+
+/// Surcharge de curseur pour les tests headless qui dependent du survol
+/// (evite qu'un vrai curseur pose sur un onglet de curtain fausse le test).
+#[cfg(test)]
+thread_local! {
+    static TEST_CURSOR_OVERRIDE: std::cell::Cell<Option<(f32, f32)>> =
+        const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+pub fn set_test_cursor(pos: Option<(f32, f32)>) {
+    TEST_CURSOR_OVERRIDE.with(|c| c.set(pos));
+}
+
+/// Temps ecoule (ms) depuis la derniere entree clavier/souris de la session.
+pub fn last_input_idle_ms() -> u64 {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    unsafe {
+        if !GetLastInputInfo(&mut info).as_bool() {
+            return 0;
+        }
+        GetTickCount().wrapping_sub(info.dwTime) as u64
+    }
 }
 /// Rectangle écran (x, y, w, h) d'une fenêtre par titre.
 pub fn window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
@@ -1065,4 +1097,72 @@ pub fn install_mouse_hook(ctx: egui::Context) {
 }
 static HOOK_MOUSE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
-
+/// Fenetre Ambient overlay dediee : opaque (pas de WS_EX_LAYERED, pas de
+/// composition alpha plein ecran a chaque frame), sans decoration, hors
+/// Alt+Tab/barre des taches, non activable, placee juste DERRIERE la fenetre
+/// overlay (au-dessus du fond d'ecran Windows) pour que les conteneurs,
+/// gadgets et icones de l'overlay restent visibles par-dessus.
+pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
+    const STRIP: isize = 0x00C0_0000
+        | 0x0004_0000
+        | 0x0008_0000
+        | 0x0002_0000
+        | 0x0001_0000;
+    const WS_POPUP: isize = 0x8000_0000u32 as isize;
+    const WS_EX_LAYERED: isize = 0x0008_0000;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GWL_STYLE};
+    let Some(hwnd) = find_by_title(title) else {
+        return false;
+    };
+    let Some(overlay) = find_by_title(overlay_title) else {
+        return false;
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let new_style = (style & !STRIP) | WS_POPUP;
+        if new_style != style {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.0 as isize)
+            & !WS_EX_APPWINDOW
+            & !WS_EX_LAYERED
+            & !WS_EX_TRANSPARENT;
+        if new_ex != ex {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+        }
+        let no_border: u32 = 0xFFFF_FFFE;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+            (&no_border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let no_round: u32 = 1;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+            (&no_round as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        // Insere la fenetre Ambient juste derriere l'overlay (et donc au-dessus
+        // de Progman/du fond d'ecran), sans changer sa position ni sa taille.
+        let _ = SetWindowPos(
+            hwnd,
+            Some(overlay),
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER
+                | windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED,
+        );
+    }
+    true
+}

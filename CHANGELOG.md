@@ -1,5 +1,10 @@
 # Changelog
 
+### Ambient opaque indépendant de l'overlay et cadence réduite à l'inactivité (2026-12-23, 0.3.25)
+- **GPU Ambient réduit** : en cible Overlay avec un fond opaque et sans carte Now Playing, la scène n'est plus redessinée en continu dans la grande fenêtre transparente de l'overlay. Elle vit dans sa propre fenêtre opaque dédiée, calée juste derrière l'overlay : les conteneurs, icônes, gadgets et l'Island restent affichés par-dessus. L'overlay ne se rafraîchit plus 30 fois par seconde : sur la config réelle (Rain 2, 30 FPS), le compteur GPU Engine 3D passe d'environ 3,1-3,3 % à environ 2,2 %, et le CPU de 0,32 à 0,04-0,05 cœur.
+- **Veille d'inactivité** : après 60 s sans clavier/souris, l'animation Ambient redescend à 10 FPS (environ 0,8 % de GPU 3D au lieu de 2,2 %) ; elle reprend sa cadence dès la prochaine entrée. Les cas fond transparent et carte Now Playing dans la scène gardent le rendu dans l'overlay (transparence et clics sur la carte).
+- Version 0.3.25 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Drag & drop depuis l'Explorateur et GPU Ambient réduit (2026-12-23, 0.3.24)
 - **Glisser-déposer externe** : on peut maintenant glisser des fichiers et dossiers depuis l'Explorateur (ou une autre app) sur l'overlay : ils sont ajoutés au conteneur sous le curseur (ou au panneau Android ouvert), sinon au premier conteneur visible. Un Folder Portal reçoit une vraie copie des fichiers dans son dossier ; les doublons sont ignorés.
 - **GPU Ambient réduit** : cadence plafonnée à 30 FPS (les anciennes sauvegardes à 240/60 sont ramenées à 30, réglage 10–30, fondu à la même cadence), MSAA 4x retiré, et scène allégée (2 blobs par nuage au lieu de 3, moins de bancs de nuages, pluie/éclaboussures/reflets réduits). Mesure sur la config réelle (Rain 2) : compteur GPU Engine 3D passé d'environ 8 % à environ 3 % (10 % chez l'utilisateur), CPU ~0,43 → ~0,23 cœur.

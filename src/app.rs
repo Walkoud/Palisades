@@ -13,6 +13,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Sense, Stroke,
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum DashPage {
@@ -290,6 +291,19 @@ fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))}
 fn ambient_vp_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_ambient_screen"))}
+fn ambient_overlay_vp_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_ambient_overlay_deferred"))}
+/// L'Ambient cible overlay plein ecran opaque sans carte media est delegue a
+/// un viewport differe dedie : la fenetre overlay transparente (layered) n'est
+/// plus recomposee a chaque frame, seul le fond Ambient se rafraichit.
+fn ambient_overlay_uses_deferred(s: &crate::core::config::Settings, embed_viewports: bool) -> bool {
+    !embed_viewports
+        && s.plugin_enabled(PLUGIN_AMBIENT)
+        && s.ambient_scene_enabled
+        && s.ambient_target.eq_ignore_ascii_case("overlay")
+        && !s.ambient_transparent_bg
+        && !s.ambient_media_enabled
+}
 fn radio_search_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_radio_search"))}
 fn football_fav_id() -> egui::ViewportId {
@@ -359,6 +373,20 @@ struct ConfigIoDialog {
     loaded_path: String,
     msg: String,
 }
+
+/// Instantane de la scene Ambient dessinee par le viewport differe dedie
+/// (fenetre opaque independante, sans re-rendre l'overlay transparent a
+/// chaque frame). Mis a jour a chaque passe root (~2 s ou interaction).
+struct AmbientDeferredFrame {
+    screen: Rect,
+    settings: crate::core::config::Settings,
+    prev: Option<(crate::core::config::Settings, f32)>,
+    opacity: f32,
+    media: crate::gadgets::nowplaying::MediaState,
+    tex: Option<egui::TextureHandle>,
+    frame_us: u64,
+}
+type AmbientDeferredSlot = Arc<Mutex<Option<Arc<AmbientDeferredFrame>>>>;
 
 #[derive(Clone)]
 struct DesktopIcon {
@@ -672,6 +700,16 @@ struct PalisadesApp {
     desk_wheel_last: Option<(i8, Instant)>,
     /// Fondu enchaine entre scenes Ambient (horaires / manuelles / None).
     ambient_fade: crate::window::ambient::AmbientFade,
+    /// Ambient overlay rendu dans une fenetre opaque differee (hors overlay
+    /// transparent) : etat partage avec le callback du viewport.
+    ambient_deferred: AmbientDeferredSlot,
+    /// Vrai quand la scene overlay est deleguee au viewport differe.
+    ambient_overlay_external: bool,
+    /// Fenetre differee stylée/placee derriere l'overlay.
+    ambient_deferred_styled: bool,
+    /// Dernier intervalle de frame pousse au viewport differe (reveil immediat
+    /// quand la cadence change, ex. sortie du throttle d'inactivite).
+    ambient_deferred_wake_us: u64,
     /// Icône bureau à lancer au relâchement (mode « un seul clic »).
     desktop_press_launch: Option<String>,
     desktop_scan_at: Instant,
@@ -3402,6 +3440,10 @@ impl PalisadesApp {
             desktop_last_click: None,
             desk_wheel_last: None,
             ambient_fade: Default::default(),
+            ambient_deferred: Arc::new(Mutex::new(None)),
+            ambient_overlay_external: false,
+            ambient_deferred_styled: false,
+            ambient_deferred_wake_us: 0,
             desktop_press_launch: None,
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
@@ -6422,6 +6464,11 @@ impl PalisadesApp {
             // Retour anticipe : les viewports enfants ne sont pas appeles ce frame
             // et eframe ferme leurs fenetres (overlay, island, barre, dashboard).
             self.overlay_styled = false;
+            if let Ok(mut slot) = self.ambient_deferred.lock() {
+                *slot = None;
+            }
+            self.ambient_deferred_styled = false;
+            self.ambient_deferred_wake_us = 0;
             // La fenetre hote reste le point de reveil du hook clavier.
             dwm::install_no_minimize("Palisades Host");
             // Aucun overlay affiche : le hook souris ne doit rien reveiller.
@@ -6583,6 +6630,16 @@ impl PalisadesApp {
             None
         };        let prof_t_overlay = Instant::now();
         let prof_top_ms = prof_t_overlay.saturating_duration_since(prof_upd_start).as_secs_f64() * 1000.0;
+        // Scene overlay opaque (fond non transparent, sans carte media) :
+        // deleguee a un viewport differe opaque pour ne pas re-rendre la
+        // fenetre overlay transparente (layered) a chaque frame. Les cas
+        // transparent_bg / media restent dessines dans l'overlay (controles
+        // cliquables et transparence sur le fond d'ecran Windows).
+        {
+            let s = &self.config.settings;
+            self.ambient_overlay_external =
+                ambient_overlay_uses_deferred(s, ctx.embed_viewports());
+        }
         let app = &mut *self;
         ctx.show_viewport_immediate(
             overlay_id(),
@@ -6694,9 +6751,10 @@ impl PalisadesApp {
                                 close_ambient = true;
                             }
                         });
-                    let frame_us = (1_000_000.0
-                        / crate::window::ambient::effective_fps(settings))
-                    .max(1000.0) as u64;
+                    let frame_us = crate::window::ambient::frame_interval_us(
+                        settings,
+                        dwm::last_input_idle_ms(),
+                    );
                     ctx2.request_repaint_after(Duration::from_micros(frame_us));
                 },
             );
@@ -6962,6 +7020,15 @@ impl PalisadesApp {
                 // passer au-dessus de la barre des taches et avaler le 1er clic.
                 dwm::send_to_bottom("Palisades Overlay");
             }
+            if self.ambient_overlay_external {
+                if dwm::enforce_ambient_bottom_window(
+                    "Palisades Ambient Overlay",
+                    "Palisades Overlay",
+                ) {
+                    self.ambient_deferred_styled = true;
+                }
+                dwm::install_no_minimize("Palisades Ambient Overlay");
+            }
             self.last_bottom = Instant::now();
         }
         // Pas d'écriture disque par frame pendant un drag/resize (sauvegarde au
@@ -7202,9 +7269,11 @@ impl PalisadesApp {
             ));
         }
         let amb_overlay_time = ctx.input(|i| i.time);
+        let amb_idle_ms = dwm::last_input_idle_ms();
         let amb_overlay_on = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled
-            && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay");
+            && self.config.settings.ambient_target.eq_ignore_ascii_case("overlay")
+            && !self.ambient_overlay_external;
         let amb_overlay_target =
             crate::window::ambient::resolve_active_scene(&self.config.settings);
         let amb_overlay_frame = self.ambient_fade.step(
@@ -7217,9 +7286,10 @@ impl PalisadesApp {
         let amb_fade_tick = self.config.settings.plugin_enabled(PLUGIN_AMBIENT)
             && self.config.settings.ambient_scene_enabled;
         if amb_overlay_fading && amb_fade_tick {
-            let fade_us = (1_000_000.0
-                / crate::window::ambient::effective_fps(&self.config.settings))
-            .max(1000.0) as u64;
+            let fade_us = crate::window::ambient::frame_interval_us(
+                &self.config.settings,
+                amb_idle_ms,
+            );
             ctx.request_repaint_after(Duration::from_micros(fade_us));
         }
         let mut ambient_media_hit = false;
@@ -7242,9 +7312,10 @@ impl PalisadesApp {
             let media = self.media.clone();
             let tex = self.media_tex.clone();
             let cmd = self.media_cmd.clone();
-            let ambient_frame_us = (1_000_000.0
-                / crate::window::ambient::effective_fps(&self.config.settings))
-            .max(1000.0) as u64;
+            let ambient_frame_us = crate::window::ambient::frame_interval_us(
+                &self.config.settings,
+                amb_idle_ms,
+            );
             egui::Area::new(Id::new("ambient_overlay_layer"))
                 .fixed_pos(Pos2::ZERO)
                 .constrain(false)
@@ -7268,6 +7339,98 @@ impl PalisadesApp {
                     .contains(ui_ptr);
             let wait_us = ambient_frame_us;
             ctx.request_repaint_after(Duration::from_micros(wait_us));
+        } else if self.ambient_overlay_external && !amb_overlay_frame.layers.is_empty() {
+            let base = &self.config.settings;
+            let (cur_ref, cur_op) = match amb_overlay_frame.layers.last() {
+                Some((r, o)) => (r.clone(), *o),
+                None => (String::new(), 1.0),
+            };
+            let settings = crate::window::ambient::apply_scene_ref(base, &cur_ref);
+            let prev_settings = if amb_overlay_frame.layers.len() > 1 {
+                let (p_ref, p_op) = &amb_overlay_frame.layers[0];
+                Some((
+                    crate::window::ambient::apply_scene_ref(base, p_ref),
+                    *p_op,
+                ))
+            } else {
+                None
+            };
+            let frame_us = crate::window::ambient::frame_interval_us(base, amb_idle_ms);
+            let snapshot = Arc::new(AmbientDeferredFrame {
+                screen,
+                settings,
+                prev: prev_settings,
+                opacity: cur_op,
+                media: self.media.clone(),
+                tex: self.media_tex.clone(),
+                frame_us,
+            });
+            if let Ok(mut slot) = self.ambient_deferred.lock() {
+                *slot = Some(snapshot);
+            }
+            let shared = self.ambient_deferred.clone();
+            ctx.show_viewport_deferred(
+                ambient_overlay_vp_id(),
+                with_logo_icon(egui::ViewportBuilder::default())
+                    .with_title("Palisades Ambient Overlay")
+                    .with_decorations(false)
+                    .with_transparent(false)
+                    .with_active(false)
+                    .with_taskbar(false)
+                    .with_window_level(egui::WindowLevel::AlwaysOnBottom)
+                    .with_position([self.desk_origin.0, self.desk_origin.1])
+                    .with_inner_size([screen.width(), screen.height()]),
+                move |ui, _class| {
+                    let frame = shared.lock().ok().and_then(|slot| slot.clone());
+                    let Some(frame) = frame else {
+                        ui.ctx().request_repaint_after(Duration::from_millis(100));
+                        return;
+                    };
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(Color32::BLACK))
+                        .show(ui, |ui| {
+                            crate::window::ambient::draw_ambient(
+                                ui,
+                                frame.screen,
+                                &frame.settings,
+                                frame.prev.as_ref().map(|(s, o)| (s, *o)),
+                                &frame.media,
+                                frame.tex.as_ref(),
+                                None,
+                                frame.opacity,
+                                false,
+                            );
+                        });
+                    ui.ctx()
+                        .request_repaint_after(Duration::from_micros(frame.frame_us));
+                },
+            );
+            if self.ambient_deferred_wake_us != frame_us {
+                self.ambient_deferred_wake_us = frame_us;
+                ctx.request_repaint_of(ambient_overlay_vp_id());
+            }
+            if !self.ambient_deferred_styled {
+                if dwm::enforce_ambient_bottom_window(
+                    "Palisades Ambient Overlay",
+                    "Palisades Overlay",
+                ) {
+                    self.ambient_deferred_styled = true;
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(40));
+                }
+            }
+        } else if self.ambient_overlay_external {
+            if let Ok(mut slot) = self.ambient_deferred.lock() {
+                *slot = None;
+            }
+            self.ambient_deferred_styled = false;
+            self.ambient_deferred_wake_us = 0;
+        } else {
+            if let Ok(mut slot) = self.ambient_deferred.lock() {
+                *slot = None;
+            }
+            self.ambient_deferred_styled = false;
+            self.ambient_deferred_wake_us = 0;
         }
         self.desktop_pointer(ctx, container_hit || gadget_hit || fav_hit || android_modal || shortcut_busy || ambient_media_hit, any_menu_open, pointer, sw, sh);
         self.dragging = false;
@@ -10665,6 +10828,15 @@ impl eframe::App for PalisadesApp {
             } else {
                 dwm::send_to_bottom("Palisades Overlay");
             }
+            if self.ambient_overlay_external {
+                if dwm::enforce_ambient_bottom_window(
+                    "Palisades Ambient Overlay",
+                    "Palisades Overlay",
+                ) {
+                    self.ambient_deferred_styled = true;
+                }
+                dwm::install_no_minimize("Palisades Ambient Overlay");
+            }
             if dwm::is_minimized("Palisades Island") {
                 dwm::restore_window("Palisades Island");
             }
@@ -11288,6 +11460,32 @@ mod tests {
     }
 
     #[test]
+    fn ambient_overlay_deferred_routing_requires_opaque_fullscreen() {
+        let mut s = AppConfig::default_config().settings;
+        s.plugins_enabled.insert(PLUGIN_AMBIENT.to_string(), true);
+        s.ambient_scene_enabled = true;
+        s.ambient_target = "overlay".into();
+        s.ambient_transparent_bg = false;
+        s.ambient_media_enabled = false;
+        assert!(ambient_overlay_uses_deferred(&s, false));
+        // Jamais en viewports embarques (backend sans fenetres natives).
+        assert!(!ambient_overlay_uses_deferred(&s, true));
+        // Fond transparent ou carte media : l'overlay garde la main (clics
+        // sur les controles, transparence sur le fond d'ecran Windows).
+        s.ambient_transparent_bg = true;
+        assert!(!ambient_overlay_uses_deferred(&s, false));
+        s.ambient_transparent_bg = false;
+        s.ambient_media_enabled = true;
+        assert!(!ambient_overlay_uses_deferred(&s, false));
+        s.ambient_media_enabled = false;
+        s.ambient_target = "screen".into();
+        assert!(!ambient_overlay_uses_deferred(&s, false));
+        s.ambient_target = "overlay".into();
+        s.plugins_enabled.insert(PLUGIN_AMBIENT.to_string(), false);
+        assert!(!ambient_overlay_uses_deferred(&s, false));
+    }
+
+    #[test]
     fn ambient_scenes_and_styled_nowplaying_render_headless() {
         let ctx = test_ctx();
         let mut cfg = AppConfig::default_config();
@@ -11877,8 +12075,12 @@ mod tests {
         let size = (1280.0, 720.0);
         let mut app = PalisadesApp::for_test(cfg);
         app.open_curtains.clear();
+        // Curseur reel hors de l'onglet : le test ne doit pas dependre de la
+        // position de la souris a l'ecran (survol d'un curtain = ouverture).
+        dwm::set_test_cursor(Some((-10000.0, -10000.0)));
         let _ = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
         let out = test_frame(&ctx, size, |ui| app.overlay_frame(ui.ctx()));
+        dwm::set_test_cursor(None);
         let wb = overlay_work_bottom(size.1);
         let (rx, ry, rw, rh) = overlay::container_rect(&app.config.containers[0], false, size.0, size.1, wb);
         assert_eq!(rh, 52.0);

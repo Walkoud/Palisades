@@ -71,6 +71,23 @@ pub fn effective_fps(s: &Settings) -> f32 {
     s.ambient_fps.clamp(10.0, MAX_AMBIENT_FPS)
 }
 
+/// Au-dela de ce temps sans entree utilisateur (ms), la cadence Ambient est
+/// plafonnee a `IDLE_AMBIENT_FPS` : session inactive, l'animation ne justifie
+/// plus 30 compositions plein ecran par seconde.
+pub const IDLE_THROTTLE_MS: u64 = 60_000;
+pub const IDLE_AMBIENT_FPS: f32 = 10.0;
+
+/// Intervalle entre deux frames Ambient (microsecondes), plafonne quand la
+/// session est inactive.
+pub fn frame_interval_us(s: &Settings, idle_ms: u64) -> u64 {
+    let fps = if idle_ms >= IDLE_THROTTLE_MS {
+        effective_fps(s).min(IDLE_AMBIENT_FPS)
+    } else {
+        effective_fps(s)
+    };
+    (1_000_000.0 / fps.max(1.0)).max(1000.0) as u64
+}
+
 pub fn is_none_scene(scene_ref: &str) -> bool {
     let t = scene_ref.trim();
     t.is_empty() || t.eq_ignore_ascii_case(SCENE_NONE) || t.eq_ignore_ascii_case("off")
@@ -2209,5 +2226,19 @@ mod tests {
         assert_eq!(old.ambient_schedule[0].scene, "rain2");
         assert_eq!(old.ambient_schedule[1].time, "07:00");
         assert_eq!(old.ambient_schedule[1].scene, "none");
+    }
+
+    #[test]
+    fn frame_interval_throttles_when_session_idle() {
+        let mut s = Settings::default();
+        s.ambient_fps = 30.0;
+        assert_eq!(frame_interval_us(&s, 0), 33_333);
+        assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS - 1), 33_333);
+        assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS), 100_000);
+        // Une cadence deja basse n'est jamais relevee par le plafonnement.
+        s.ambient_fps = 15.0;
+        assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS), 100_000);
+        s.ambient_fps = 10.0;
+        assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS), 100_000);
     }
 }
