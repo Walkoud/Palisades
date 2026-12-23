@@ -45,6 +45,19 @@ Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` insta
 6. Aucun chargement au démarrage au-delà de la config et de l'overlay : gadgets réseau paresseux (première ouverture).
 7. Profil release : LTO fat, codegen-units 1, panic abort, strip (voir Cargo.toml).
 
+## Ambient Scene - rendu logiciel + thumbnail DWM (2026-12-23, 0.3.26)
+
+Config réelle `rain2`, cible Overlay opaque, 4480x1439, dashboard ouvert, release 0.3.26 :
+
+| État | GPU Engine 3D | CPU (cœurs) | RAM privée | Working set |
+|---|---|---|---|---|
+| 0.3.24 actif 30 FPS | ~3,1-3,3 % | ~0,32 | ~456 Mo (0.3.25) | ~284 Mo (0.3.25) |
+| 0.3.25 actif 30 FPS | ~2,2 % | ~0,04-0,05 | ~456 Mo | ~284 Mo |
+| 0.3.25 inactif 10 FPS | ~0,75-0,81 % | ~0,04 | ~456 Mo | ~284 Mo |
+| 0.3.26 actif 30 FPS | ~0,04 % | ~0,41 | ~405 Mo | ~278 Mo |
+| 0.3.26 inactif 10 FPS (60 s) | ~0,04 % | ~0,16 | ~405 Mo | ~278 Mo |
+
+Le GPU ne fait plus que composer le bureau/thumbnail ; le coût passe en CPU (rendu logiciel 1/5 = 896x288, 30 FPS actif / 10 FPS inactif). Profil interne temporaire par frame à 896x288 : run_ui ~0,22 ms, tess ~0,11 ms, rast ~12,7 ms, present ~0,18 ms. Fenêtres : `Palisades Ambient Source` (896x288, GDI) derrière `Palisades Ambient Overlay` (4480x1439, opaque sans GL, thumbnail DWM), sous `Palisades Overlay`. Cas fond transparent, carte Now Playing et textes Ambient : ancien chemin overlay (GPU).
 ## Anti-patterns à refuser
 
 - WebView / navigateur embarqué, runtime wgpu complet, runtime async lourd : voir ADR-001/002.
