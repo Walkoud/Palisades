@@ -1,10 +1,8 @@
 # Changelog
 
-### Ambient en rendu logiciel basse résolution : GPU quasi nul et RAM réduite (2026-12-23, 0.3.26)
-- **GPU Ambient presque éteint** : en cible Overlay avec fond opaque, sans carte Now Playing ni texte, la scène n'est plus dessinée par le GPU. Un petit rendu logiciel 1/5 (source 896×288 sur un écran 4480×1439) est étiré en plein écran par Windows (thumbnail DWM) dans une fenêtre opaque sans OpenGL placée derrière l'overlay ; l'overlay transparent n'est plus recomposé 30 fois par seconde. Sur la config réelle (Rain 2), le compteur GPU Engine 3D passe d'environ 2,2 % à environ 0,04 % (-98 %), à 30 FPS comme après 60 s d'inactivité.
-- **RAM réduite** : la mémoire privée passe d'environ 456 Mo à environ 405 Mo (-51 Mo) et le working set d'environ 284 à 278 Mo (plus de seconde fenêtre plein écran OpenGL, icône de fenêtre mise en cache).
-- **Contrepartie CPU assumée** : le rendu logiciel coûte environ 0,16 cœur au repos à 10 FPS (contre ~0,04 avant) et ~0,41 cœur à 30 FPS pendant l'activité ; en échange, le GPU ne travaille plus pour l'ambiance. Les cas fond d'écran transparent, carte Now Playing et textes Ambient gardent l'ancien rendu dans l'overlay (textes nets et carte cliquable).
-- Version 0.3.26 ; 156 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+### Retour arrière Ambient Scene (2026-12-23, 0.3.27)
+- **Ambient Scene revient au rendu de la 0.3.25** : le rendu logiciel basse résolution avec fenêtre source GDI et thumbnail DWM (0.3.26) est retiré. La scène opaque en cible Overlay repasse par le viewport différé dédié et le throttle d'inactivité (30 FPS actif, 10 FPS après 60 s, ~2,2 % de GPU 3D sur Rain 2), et les cas texte / carte Now Playing / fond transparent restent dans l'overlay.
+- Version 0.3.27 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
 
 ### Ambient opaque indépendant de l'overlay et cadence réduite à l'inactivité (2026-12-23, 0.3.25)
 - **GPU Ambient réduit** : en cible Overlay avec un fond opaque et sans carte Now Playing, la scène n'est plus redessinée en continu dans la grande fenêtre transparente de l'overlay. Elle vit dans sa propre fenêtre opaque dédiée, calée juste derrière l'overlay : les conteneurs, icônes, gadgets et l'Island restent affichés par-dessus. L'overlay ne se rafraîchit plus 30 fois par seconde : sur la config réelle (Rain 2, 30 FPS), le compteur GPU Engine 3D passe d'environ 3,1-3,3 % à environ 2,2 %, et le CPU de 0,32 à 0,04-0,05 cœur.

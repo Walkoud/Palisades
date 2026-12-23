@@ -1097,27 +1097,12 @@ pub fn install_mouse_hook(ctx: egui::Context) {
 }
 static HOOK_MOUSE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
-unsafe extern "system" fn ambient_backdrop_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> windows::Win32::Foundation::LRESULT {
-    const WM_PAINT: u32 = 0x000F;
-    const WM_ERASEBKGND: u32 = 0x0014;
-    if msg == WM_ERASEBKGND {
-        return windows::Win32::Foundation::LRESULT(1);
-    }
-    if msg == WM_PAINT {
-        let _ = windows::Win32::Graphics::Gdi::ValidateRect(Some(hwnd), None);
-        return windows::Win32::Foundation::LRESULT(0);
-    }
-    windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(hwnd, msg, wp, lp)
-}
-
-/// Style commun des fenetres Ambient : popup opaque sans chrome ni alpha,
-/// hors Alt+Tab/barre des taches, non activable.
-unsafe fn style_ambient_popup(hwnd: HWND) {
+/// Fenetre Ambient overlay dediee : opaque (pas de WS_EX_LAYERED, pas de
+/// composition alpha plein ecran a chaque frame), sans decoration, hors
+/// Alt+Tab/barre des taches, non activable, placee juste DERRIERE la fenetre
+/// overlay (au-dessus du fond d'ecran Windows) pour que les conteneurs,
+/// gadgets et icones de l'overlay restent visibles par-dessus.
+pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
     const STRIP: isize = 0x00C0_0000
         | 0x0004_0000
         | 0x0008_0000
@@ -1129,193 +1114,6 @@ unsafe fn style_ambient_popup(hwnd: HWND) {
     const WS_EX_APPWINDOW: isize = 0x0004_0000;
     const WS_EX_TRANSPARENT: isize = 0x0000_0020;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GWL_STYLE};
-    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    let new_style = (style & !STRIP) | WS_POPUP;
-    if new_style != style {
-        let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
-    }
-    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    let new_ex = (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.0 as isize)
-        & !WS_EX_APPWINDOW
-        & !WS_EX_LAYERED
-        & !WS_EX_TRANSPARENT;
-    if new_ex != ex {
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-    }
-    let no_border: u32 = 0xFFFF_FFFE;
-    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-        hwnd,
-        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
-        (&no_border as *const u32).cast(),
-        std::mem::size_of::<u32>() as u32,
-    );
-    let no_round: u32 = 1;
-    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-        hwnd,
-        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-        (&no_round as *const u32).cast(),
-        std::mem::size_of::<u32>() as u32,
-    );
-}
-
-/// Cree la fenetre opaque de fond Ambient (sans contexte GL) sur le bureau
-/// virtuel. Le DWM y projette la source basse resolution en plein ecran.
-pub fn create_ambient_backdrop(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
-    use windows::Win32::Foundation::HINSTANCE;
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, RegisterClassExW, ShowWindow, SW_SHOWNOACTIVATE, WNDCLASSEXW,
-        WINDOW_EX_STYLE, WS_POPUP,
-    };
-    let hinst = HINSTANCE(unsafe { GetModuleHandleW(None).ok()?.0 });
-    let wc = WNDCLASSEXW {
-        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES(0),
-        lpfnWndProc: Some(ambient_backdrop_proc),
-        cbClsExtra: 0,
-        cbWndExtra: 0,
-        hInstance: hinst,
-        hIcon: windows::Win32::UI::WindowsAndMessaging::HICON::default(),
-        hCursor: windows::Win32::UI::WindowsAndMessaging::HCURSOR::default(),
-        hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH::default(),
-        lpszMenuName: PCWSTR::null(),
-        lpszClassName: windows::core::w!("PalisadesAmbientBackdrop"),
-        hIconSm: windows::Win32::UI::WindowsAndMessaging::HICON::default(),
-    };
-    unsafe {
-        let _ = RegisterClassExW(&wc);
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0x0800_0000 | 0x0000_0080),
-            windows::core::w!("PalisadesAmbientBackdrop"),
-            windows::core::w!("Palisades Ambient Overlay"),
-            WS_POPUP,
-            x,
-            y,
-            w.max(1),
-            h.max(1),
-            None,
-            None,
-            Some(hinst),
-            None,
-        )
-        .ok()?;
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        Some(hwnd.0 as isize)
-    }
-}
-
-/// Source GDI basse resolution, creee masquee ; l'UI la place derriere le fond
-/// opaque puis l'affiche (`show_ambient_source_behind`). Le worker logiciel y
-/// copie ses pixels sans contexte OpenGL.
-pub fn create_ambient_source_window(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
-    use windows::Win32::Foundation::HINSTANCE;
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, RegisterClassExW, WNDCLASSEXW, WINDOW_EX_STYLE, WS_POPUP,
-    };
-    let hinst = HINSTANCE(unsafe { GetModuleHandleW(None).ok()?.0 });
-    let wc = WNDCLASSEXW {
-        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES(0),
-        lpfnWndProc: Some(ambient_backdrop_proc),
-        cbClsExtra: 0,
-        cbWndExtra: 0,
-        hInstance: hinst,
-        hIcon: windows::Win32::UI::WindowsAndMessaging::HICON::default(),
-        hCursor: windows::Win32::UI::WindowsAndMessaging::HCURSOR::default(),
-        hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH::default(),
-        lpszMenuName: PCWSTR::null(),
-        lpszClassName: windows::core::w!("PalisadesAmbientSource"),
-        hIconSm: windows::Win32::UI::WindowsAndMessaging::HICON::default(),
-    };
-    unsafe {
-        let _ = RegisterClassExW(&wc);
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0x0800_0000 | 0x0000_0080),
-            windows::core::w!("PalisadesAmbientSource"),
-            windows::core::w!("Palisades Ambient Source"),
-            WS_POPUP,
-            x,
-            y,
-            w.max(1),
-            h.max(1),
-            None,
-            None,
-            Some(hinst),
-            None,
-        )
-        .ok()?;
-        Some(hwnd.0 as isize)
-    }
-}
-
-pub fn fit_ambient_source_window(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
-    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER};
-    unsafe {
-        let _ = SetWindowPos(
-            HWND(hwnd as *mut core::ffi::c_void),
-            None,
-            x,
-            y,
-            w.max(1),
-            h.max(1),
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
-}
-
-/// Affiche la source juste derriere le fond opaque (donc invisible a l'ecran,
-/// mais composee par le DWM pour le thumbnail).
-pub fn show_ambient_source_behind(source_title: &str, backdrop_title: &str) -> bool {
-    let Some(hwnd) = find_by_title(source_title) else {
-        return false;
-    };
-    let Some(dest) = find_by_title(backdrop_title) else {
-        return false;
-    };
-    unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(dest),
-            0,
-            0,
-            0,
-            0,
-            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER
-                | windows::Win32::UI::WindowsAndMessaging::SWP_SHOWWINDOW,
-        );
-    }
-    true
-}
-
-pub fn destroy_ambient_backdrop(hwnd: isize) {
-    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
-    unsafe {
-        let _ = DestroyWindow(HWND(hwnd as *mut core::ffi::c_void));
-    }
-}
-
-pub fn fit_ambient_backdrop(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
-    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER};
-    unsafe {
-        let _ = SetWindowPos(
-            HWND(hwnd as *mut core::ffi::c_void),
-            None,
-            x,
-            y,
-            w.max(1),
-            h.max(1),
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
-}
-
-/// Insere la fenetre Ambient opaque juste derriere l'overlay (et donc
-/// au-dessus de Progman/du fond d'ecran), sans changer position ni taille.
-pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
     let Some(hwnd) = find_by_title(title) else {
         return false;
     };
@@ -1323,7 +1121,35 @@ pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
         return false;
     };
     unsafe {
-        style_ambient_popup(hwnd);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let new_style = (style & !STRIP) | WS_POPUP;
+        if new_style != style {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.0 as isize)
+            & !WS_EX_APPWINDOW
+            & !WS_EX_LAYERED
+            & !WS_EX_TRANSPARENT;
+        if new_ex != ex {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+        }
+        let no_border: u32 = 0xFFFF_FFFE;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+            (&no_border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let no_round: u32 = 1;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+            (&no_round as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        // Insere la fenetre Ambient juste derriere l'overlay (et donc au-dessus
+        // de Progman/du fond d'ecran), sans changer sa position ni sa taille.
         let _ = SetWindowPos(
             hwnd,
             Some(overlay),
@@ -1339,61 +1165,4 @@ pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
         );
     }
     true
-}
-
-pub fn window_exists(hwnd: isize) -> bool {
-    unsafe {
-        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(
-            hwnd as *mut core::ffi::c_void,
-        )))
-        .as_bool()
-    }
-}
-
-/// Enregistre le thumbnail DWM source -> fond opaque, et l'etire sur tout le
-/// client de la destination (w x h pixels physiques).
-pub fn link_ambient_thumbnail(
-    dest: isize,
-    source_title: &str,
-    w: i32,
-    h: i32,
-) -> Option<isize> {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Dwm::{
-        DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
-        DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
-        DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
-    };
-    let src = find_by_title(source_title)?;
-    let dw = HWND(dest as *mut core::ffi::c_void);
-    unsafe {
-        let thumb = DwmRegisterThumbnail(dw, src).ok()?;
-        let props = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION
-                | DWM_TNP_VISIBLE
-                | DWM_TNP_OPACITY
-                | DWM_TNP_SOURCECLIENTAREAONLY,
-            rcDestination: RECT {
-                left: 0,
-                top: 0,
-                right: w.max(1),
-                bottom: h.max(1),
-            },
-            rcSource: RECT::default(),
-            opacity: 255,
-            fVisible: windows::core::BOOL(1),
-            fSourceClientAreaOnly: windows::core::BOOL(1),
-        };
-        if DwmUpdateThumbnailProperties(thumb, &props).is_err() {
-            let _ = DwmUnregisterThumbnail(thumb);
-            return None;
-        }
-        Some(thumb)
-    }
-}
-
-pub fn unlink_ambient_thumbnail(thumb: isize) {
-    unsafe {
-        let _ = windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail(thumb);
-    }
 }

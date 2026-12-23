@@ -88,18 +88,6 @@ pub fn frame_interval_us(s: &Settings, idle_ms: u64) -> u64 {
     (1_000_000.0 / fps.max(1.0)).max(1000.0) as u64
 }
 
-/// Resolution interne de la source Ambient etiree par le DWM : 1/5 par axe
-/// (1/25 des pixels rendus par Palisades). Assez doux pour un fond d'ecran
-/// anime, tout en divisant par ~5 le cout CPU du rendu logiciel.
-pub const THUMB_SOURCE_SCALE: f32 = 0.2;
-
-pub fn thumbnail_source_size(width: f32, height: f32) -> (f32, f32) {
-    (
-        (width * THUMB_SOURCE_SCALE).round().max(64.0),
-        (height * THUMB_SOURCE_SCALE).round().max(64.0),
-    )
-}
-
 pub fn is_none_scene(scene_ref: &str) -> bool {
     let t = scene_ref.trim();
     t.is_empty() || t.eq_ignore_ascii_case(SCENE_NONE) || t.eq_ignore_ascii_case("off")
@@ -2252,13 +2240,5 @@ mod tests {
         assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS), 100_000);
         s.ambient_fps = 10.0;
         assert_eq!(frame_interval_us(&s, IDLE_THROTTLE_MS), 100_000);
-    }
-
-    #[test]
-    fn thumbnail_source_is_one_fifth_of_screen() {
-        assert_eq!(thumbnail_source_size(4480.0, 1439.0), (896.0, 288.0));
-        assert_eq!(thumbnail_source_size(2560.0, 1440.0), (512.0, 288.0));
-        // Taille minimale protegee pour les petits ecrans/test.
-        assert_eq!(thumbnail_source_size(12.0, 12.0), (64.0, 64.0));
     }
 }
