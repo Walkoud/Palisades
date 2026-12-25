@@ -1,5 +1,10 @@
 # Changelog
 
+### Caractères spéciaux réparés dans les raccourcis et configs (2026-12-25, 0.3.30)
+- **Noms et chemins mojibake réparés** : les anciennes configs .NET et les raccourcis écrits par des outils tiers contenaient des caractères spéciaux abîmés par des conversions UTF-8 → Windows-1252 répétées (ex. [HÎ›P] / [HÃŽâ€ºP] au lieu de [HΛP], cafÃ© au lieu de café). Palisades détecte ces chaînes et les décode couche par couche jusqu'au texte d'origine, sans jamais toucher un accent, un grec ou un emoji déjà correct.
+- Appliqué à l'affichage des raccourcis (Item::display_name), aux icônes du bureau scannées, aux dépôts de fichiers, au renommage initial et au chargement/import de config (noms des conteneurs, raccourcis, snapshots). Les chemins ne sont remplacés que si la couche décodée correspond à un fichier réellement présent ; sinon le chemin brut est conservé.
+- Version 0.3.30 ; 158 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Correctif clic sur le bureau vide avec Ambient Scene (2026-12-25, 0.3.29)
 - **Raccourcis/conteneurs qui disparaissent au clic sur le bureau vide en Ambient Scene** : chaque clic donnait le focus clavier à l'overlay en le renvoyant au fond de l'ordre des fenêtres, ce qui le faisait passer DERRIÈRE la fenêtre opaque de l'Ambient ; celle-ci recouvrait alors les raccourcis et avalait les clics jusqu'au prochain rafraîchissement. L'Ambient est maintenant replacé juste derrière l'overlay dans la même opération : l'overlay reste au-dessus en permanence.
 - Au passage, le calcul du rectangle de la fenêtre Ambient (remontée d'1 px du correctif 0.3.28) utilise correctement window_rect en (x, y, largeur, hauteur) : plus de réelignement inutile de la fenêtre.

@@ -856,8 +856,13 @@ fn map_container(l: &LegacyContainer, d: &LegacyContainer) -> Container {
 }
 
 fn map_item(l: &LegacyShortcut) -> Item {
+    let name = l.name.clone().unwrap_or_default();
     Item {
-        name: l.name.clone().unwrap_or_default(),
+        name: if name.is_empty() {
+            name
+        } else {
+            crate::core::encoding::repair_mojibake(&name)
+        },
         target_path: l.target_path.clone().unwrap_or_default(),
         arguments: l.arguments.clone().unwrap_or_default(),
         working_directory: l.working_directory.clone().unwrap_or_default(),
@@ -1146,8 +1151,13 @@ pub fn parse_shortcuts_json(text: &str) -> Vec<Item> {
             o.get(snake).or_else(|| o.get(pascal)).and_then(|x| x.as_i64()).unwrap_or(0) as i32
         };
         let svg = gs("svg_content", "SvgContent");
+        let raw_name = gs("name", "Name");
         Some(Item {
-            name: gs("name", "Name"),
+            name: if raw_name.is_empty() {
+                raw_name
+            } else {
+                crate::core::encoding::repair_mojibake(&raw_name)
+            },
             target_path: gs("target_path", "TargetPath"),
             arguments: gs("arguments", "Arguments"),
             working_directory: gs("working_directory", "WorkingDirectory"),

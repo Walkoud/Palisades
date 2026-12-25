@@ -1034,9 +1034,48 @@ impl AppConfig {
         }
     }
 
+    /// Repare les noms/chemins mojibakes herites (anciennes configs .NET,
+    /// raccourcis ecrits par des outils tiers) : UTF-8 relu en Windows-1252
+    /// une ou plusieurs fois. Un chemin n'est remplace que si une couche
+    /// decodee correspond a un fichier/dossier reellement present.
+    pub fn repair_legacy_text(&mut self) {
+        use crate::core::encoding::{repair_existing_path, repair_mojibake};
+        fn container(c: &mut crate::core::container::Container) {
+            c.name = repair_mojibake(&c.name);
+            if !c.folder_portal_path.is_empty() {
+                c.folder_portal_path = repair_existing_path(&c.folder_portal_path);
+            }
+            for it in &mut c.shortcuts {
+                it.name = repair_mojibake(&it.name);
+                it.target_path = repair_existing_path(&it.target_path);
+                it.shortcut_path = repair_existing_path(&it.shortcut_path);
+                it.icon_path = repair_existing_path(&it.icon_path);
+            }
+        }
+        for c in &mut self.containers {
+            container(c);
+        }
+        container(&mut self.defaults);
+        for c in self.type_defaults.values_mut() {
+            container(c);
+        }
+        for snap in &mut self.snapshots {
+            for c in &mut snap.containers {
+                container(c);
+            }
+        }
+        let mut fixed_positions = std::collections::HashMap::new();
+        for (p, pos) in self.desktop_icon_positions.drain() {
+            let fixed = if p.is_empty() { p } else { repair_existing_path(&p) };
+            fixed_positions.insert(fixed, pos);
+        }
+        self.desktop_icon_positions = fixed_positions;
+    }
+
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let mut cfg: Self = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        cfg.repair_legacy_text();
         cfg.settings.migrate_ambient_schedule();
         Ok(cfg)
     }
@@ -1135,16 +1174,19 @@ impl AppConfig {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         if let Some(native) = value.get("RustConfig") {
-            let cfg: Self = serde_json::from_value(native.clone()).map_err(|e| e.to_string())?;
+            let mut cfg: Self = serde_json::from_value(native.clone()).map_err(|e| e.to_string())?;
+            cfg.repair_legacy_text();
             let warn = config_version_warning(cfg.version);
             return Ok((cfg, warn));
         }
         if value.get("version").is_some() && value.get("containers").is_some() {
-            let cfg: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            let mut cfg: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            cfg.repair_legacy_text();
             let warn = config_version_warning(cfg.version);
             return Ok((cfg, warn));
         }
-        let cfg = crate::core::import_legacy::import_text(&text).expect("import du format .NET");
+        let mut cfg = crate::core::import_legacy::import_text(&text).expect("import du format .NET");
+        cfg.repair_legacy_text();
         Ok((cfg, None))
     }
 
@@ -1255,6 +1297,7 @@ impl AppConfig {
             }
         }
         let mut cfg: Self = serde_json::from_value(cur_val).map_err(|e| e.to_string())?;
+        cfg.repair_legacy_text();
         cfg.settings.migrate_ambient_schedule();
         Ok((cfg, config_version_warning(src_ver), applied))
     }

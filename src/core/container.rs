@@ -37,13 +37,14 @@ pub struct Item {
 
 impl Item {
     pub fn display_name(&self) -> String {
-        if !self.name.is_empty() {
+        let raw = if !self.name.is_empty() {
             self.name.clone()
         } else if self.is_url {
             self.url_target.clone()
         } else {
             self.target_path.clone()
-        }
+        };
+        crate::core::encoding::repair_mojibake(&raw)
     }
     pub fn launch_path(&self) -> String {
         if self.is_url {

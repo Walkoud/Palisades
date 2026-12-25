@@ -3542,10 +3542,11 @@ impl PalisadesApp {
         let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) else {
             return;
         };
-        let name = std::path::Path::new(path)
+        let raw_name = std::path::Path::new(path)
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| ic.item.display_name());
+        let name = crate::core::encoding::repair_mojibake(&raw_name);
         self.desktop_menu = None;
         self.menu_rect = None;
         self.menu_outside_since = None;
@@ -4705,6 +4706,7 @@ impl PalisadesApp {
                 } else {
                     name.clone()
                 };
+                let display = crate::core::encoding::repair_mojibake(&display);
                 let shortcut = if is_shortcut { ps.clone() } else { String::new() };
                 let item = Item {
                     name: display,
@@ -6055,6 +6057,7 @@ impl PalisadesApp {
                 } else {
                     file_name
                 };
+            let name = crate::core::encoding::repair_mojibake(&name);
             let exists = self.config.containers[idx].shortcuts.iter().any(|it| {
                 let cur = if !it.target_path.is_empty() {
                     &it.target_path
@@ -6430,6 +6433,7 @@ impl PalisadesApp {
         } else {
             file_name
         };
+        let display = crate::core::encoding::repair_mojibake(&display);
         Item {
             name: display,
             target_path: path.to_string(),
