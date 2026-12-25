@@ -1,6 +1,6 @@
 [package]
 name = "palisades"
-version = "0.3.28"
+version = "0.3.29"
 edition = "2021"
 description = "Desktop containers and gadgets for Windows, native Rust, low memory"
 license = "MIT"

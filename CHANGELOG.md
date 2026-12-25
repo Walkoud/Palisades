@@ -1,5 +1,10 @@
 # Changelog
 
+### Correctif clic sur le bureau vide avec Ambient Scene (2026-12-25, 0.3.29)
+- **Raccourcis/conteneurs qui disparaissent au clic sur le bureau vide en Ambient Scene** : chaque clic donnait le focus clavier à l'overlay en le renvoyant au fond de l'ordre des fenêtres, ce qui le faisait passer DERRIÈRE la fenêtre opaque de l'Ambient ; celle-ci recouvrait alors les raccourcis et avalait les clics jusqu'au prochain rafraîchissement. L'Ambient est maintenant replacé juste derrière l'overlay dans la même opération : l'overlay reste au-dessus en permanence.
+- Au passage, le calcul du rectangle de la fenêtre Ambient (remontée d'1 px du correctif 0.3.28) utilise correctement window_rect en (x, y, largeur, hauteur) : plus de réelignement inutile de la fenêtre.
+- Version 0.3.29 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Correctif barre blanche 1 px en haut de l'Ambient Scene (2026-12-25, 0.3.28)
 - **Barre blanche en haut de l'écran avec Ambient Scene** : en cible Overlay opaque, la fenêtre dédiée de l'Ambient est décalée de 1 px vers le haut (même bord bas) pour que sa zone client couvre la première rangée de l'écran ; la rangée 0 n'est plus une bande claire non peinte. L'overlay et les conteneurs restent au-dessus, la marge de 1 px en bas est conservée.
 - Version 0.3.28 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.

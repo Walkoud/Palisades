@@ -51,6 +51,10 @@ Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` insta
 ## Correctif affichage Ambient Scene 0.3.28 (2026-12-25)
  rangee 0 de la fenetre opaque `Palisades Ambient Overlay` n'etait pas couverte par la zone client (decalee de 1 px sous le bord haut du HWND sous Windows) : bord haut remonte d'1 px dans `enforce_ambient_bottom_window`, aucun impact perf (meme taille client 1439 px, meme cout GPU/CPU).
 
+## Correctif z-order overlay / Ambient au clic (0.3.29, 2026-12-25)
+
+`focus_keyboard` renvoyait l'overlay sous l'Ambient opaque a chaque clic (raccourcis masques et clics avales jusqu'au tick de 2 s) ; l'Ambient est replace juste derriere l'overlay dans la meme operation. Aucun impact perf.
+
 ## Anti-patterns à refuser
 
 - WebView / navigateur embarqué, runtime wgpu complet, runtime async lourd : voir ADR-001/002.

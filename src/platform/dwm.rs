@@ -329,6 +329,21 @@ pub fn focus_keyboard() {
             0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         );
+        // Envoyer l'overlay au fond le passe derriere la fenetre Ambient
+        // opaque dediee (qui masquerait raccourcis/conteneurs et avalerait
+        // les clics jusqu'au prochain housekeeping) : replacer l'Ambient
+        // juste derriere l'overlay pour garder Overlay > Ambient.
+        if let Some(amb) = find_by_title("Palisades Ambient Overlay") {
+            let _ = SetWindowPos(
+                amb,
+                Some(hwnd),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
     }
 }
 
@@ -1161,23 +1176,22 @@ pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
             | windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER
             | windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED;
         let (mut nx, mut ny, mut nw, mut nh) = (0, 0, 0, 0);
-        match (ov, amb) {
-            (Some(ov), Some(amb)) => {
-                let want = (ov.0, ov.1 - 1, ov.2, ov.3);
-                if amb != want {
-                    nx = want.0;
-                    ny = want.1;
-                    nw = (want.2 - want.0).max(1);
-                    nh = (want.3 - want.1).max(1);
-                } else {
-                    flags |= windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
-                }
-            }
-            _ => {
+        if let (Some(ov), Some(amb)) = (ov, amb) {
+            // window_rect renvoie (x, y, largeur, hauteur) : on garde la meme
+            // largeur et le meme bord bas, en remontant le bord haut d'1 px.
+            let want = (ov.0, ov.1 - 1, ov.2, ov.3 + 1);
+            if amb != want {
+                nx = want.0;
+                ny = want.1;
+                nw = want.2.max(1);
+                nh = want.3.max(1);
+            } else {
                 flags |= windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
                     | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
             }
+        } else {
+            flags |= windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
         }
         let _ = SetWindowPos(hwnd, Some(overlay), nx, ny, nw, nh, flags);
     }
