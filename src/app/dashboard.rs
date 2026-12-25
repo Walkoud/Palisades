@@ -2870,8 +2870,17 @@ impl PalisadesApp {
                     .unwrap_or((false, false));
                 ui.horizontal(|ui| {
                     if toc_sections.len() >= 2 {
+                        // Bouton accent plein : visible d'emblée comme point
+                        // d'entrée vers le sommaire des catégories de la page.
+                        let cat_btn = egui::Button::new(
+                            egui::RichText::new(crate::i18n::tr("Categories"))
+                                .strong()
+                                .color(GUI_BG),
+                        )
+                        .fill(ACCENT)
+                        .stroke(Stroke::new(1.0, ACCENT));
                         if ui
-                            .button(crate::i18n::tr("Categories"))
+                            .add(cat_btn)
                             .on_hover_text(crate::i18n::tr("Show or hide the page categories"))
                             .clicked()
                         {

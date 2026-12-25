@@ -1,5 +1,9 @@
 # Changelog
 
+### Dashboard : bouton Catégories en accent plein (2026-12-25, 0.3.35)
+- **Bouton « Categories » / « Catégories » mis en avant** : fond accent plein (#7DD3FC) avec texte sombre et bordure accent, pour qu'on voie tout de suite qu'il faut cliquer là pour ouvrir le sommaire de la page. Même comportement qu'avant (ouvre/ferme le panneau des catégories à gauche).
+- Version 0.3.35 ; 160 tests verts (+ 2 ignorés) ; validation visuelle à faire par l'utilisateur.
+
 ### Dashboard : sommaire de catégories repliable dans chaque page (2026-12-25, 0.3.34)
 - **Retour de la sidebar d'origine** : une seule colonne de pages + recherche globale (le double menu pages de la 0.3.33 est retiré) ; largeur mini de fenêtre remise à 900 px.
 - **Menu des catégories par page** : un bouton « Categories » (FR « Catégories ») en haut de chaque page ouvre un panneau à gauche, fermé par défaut. Il liste les cartes de la page (Settings : Application Settings, Desktop Auto-Sort, Discord Rich Presence, Snapshots & Auto-backup, Backup & Administration, Performance, Updates, Palisades, Contributors ; Defaults : Default Options, Preview, Colors, Header, Behavior, Default Colors ; etc.).

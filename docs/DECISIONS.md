@@ -596,3 +596,11 @@ Decision : ADR-081 (rail de categories + sous-menu de pages) est retire : la sid
 Raison : precision de l'utilisateur : la demande portait sur les categories a l'interieur de chaque page (ex. Defaults, Settings) et non sur une navigation entre pages. Le menu doit etre replie par defaut, l'utilisateur l'ouvre a gauche pour naviguer dans les categories, et un clic focus l'endroit correspondant dans la page ; la sidebar d'origine doit rester et les cartes de la page doivent rester visibles.
 
 Consequence : aucune dependance nouvelle ; config inchangee ; 160 tests verts (+ 2 ignores), tests adaptes (regroupement des cartes/reglages par page + ouverture du menu, clic categorie et clic reglage ciblant le bon libelle en headless) ; version 0.3.34. Validation visuelle par l'utilisateur a faire.
+
+## ADR-083 - Bouton Categories en accent plein (2026-12-25, accepte)
+
+Decision : dans la barre de recherche de page du dashboard, le bouton « Categories » (FR « Categories ») passe du bouton egui neutre a un `egui::Button` rempli en ACCENT (#7DD3FC) avec texte GUI_BG sombre, gras, et bordure ACCENT. Meme action (ouvre/ferme le panneau `dash_page_toc`), meme visibilite (pages avec au moins 2 cartes).
+
+Raison : demande utilisateur : le bouton doit etre beaucoup plus mis en avant, juste en changeant la couleur, pour que l'utilisateur voie immediatement qu'il peut cliquer la pour ouvrir le menu des categories.
+
+Consequence : aucun changement fonctionnel ; 160 tests verts (+ 2 ignores) ; version 0.3.35. Validation visuelle par l'utilisateur a faire.
