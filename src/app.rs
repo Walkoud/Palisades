@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 enum DashPage {
     #[default]
     Dashboard,
@@ -586,6 +586,10 @@ struct PalisadesApp {
     dash_search: String,
     /// Recherche locale de la page courante du dashboard (barre en haut).
     dash_page_search: String,
+    /// Menu des catégories de la page courante (replié par défaut).
+    dash_toc_open: bool,
+    /// Catégories dépliées dans ce menu : (page, titre de carte).
+    dash_toc_expanded: HashSet<(DashPage, String)>,
     /// Mode strict de la recherche de page : toutes les mots doivent correspondre.
     dash_page_strict: bool,
     /// Type de conteneur cible de la page Defaults (`container`, `android`, `svg`, `portal`).
@@ -3375,6 +3379,8 @@ impl PalisadesApp {
             dash_container_list: false,
             dash_search: String::new(),
             dash_page_search: String::new(),
+            dash_toc_open: false,
+            dash_toc_expanded: HashSet::new(),
             dash_page_strict: false,
             dash_default_type: "container".to_string(),
             dash_match_key: String::new(),
@@ -6782,7 +6788,7 @@ impl PalisadesApp {
                     .with_decorations(false)
                     .with_transparent(true)
                     .with_inner_size([1100.0, 720.0])
-                    .with_min_inner_size([950.0, 550.0])
+                    .with_min_inner_size([900.0, 550.0])
                     .with_position([70.0, 30.0]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
@@ -11403,40 +11409,71 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_two_level_nav_click_category_and_subpage() {
+    fn dashboard_page_categories_menu_scrolls_to_target() {
         let ctx = test_ctx();
         let size = (1100.0, 720.0);
         let mut app = PalisadesApp::for_test(rich_config());
-        app.dash_page = DashPage::Dashboard;
-        app.dash_search = "football".into();
-        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
-        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
-        let find_text = |out: &egui::FullOutput, text: &str| -> Option<Pos2> {
+        app.dash_page = DashPage::Defaults;
+        let find_in_toc = |out: &egui::FullOutput, text: &str| -> Option<Pos2> {
             out.shapes.iter().find_map(|cs| {
                 if let egui::Shape::Text(t) = &cs.shape {
-                    if t.angle.abs() < 0.01 && t.galley.text().trim() == text {
-                        return Some(t.pos + t.galley.rect.center().to_vec2());
+                    let pos = t.pos + t.galley.rect.center().to_vec2();
+                    if t.angle.abs() < 0.01 && t.galley.text().trim() == text && pos.x < 470.0 {
+                        return Some(pos);
                     }
                 }
                 None
             })
         };
-        // Clic sur la categorie Apparence dans le rail gauche : saute sur sa
-        // premiere page et vide la recherche globale.
-        let pos = find_text(&out, "Appearance").expect("categorie Apparence dessinee");
-        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
-        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
-        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
-        assert_eq!(app.dash_page, DashPage::Themes);
-        assert!(app.dash_search.is_empty());
-        // Puis clic sur la sous-page Defaults dans le sous-menu.
+        let click = |app: &mut PalisadesApp, pos: Pos2| {
+            let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
+        };
+        // Menu ferme par defaut, le bouton Categories l'ouvre a gauche.
         let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
         let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
-        let pos = find_text(&out, "Defaults").expect("ligne Defaults dessinee");
-        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
-        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
-        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
-        assert_eq!(app.dash_page, DashPage::Defaults);
+        assert!(!app.dash_toc_open);
+        let cat_btn = out
+            .shapes
+            .iter()
+            .find_map(|cs| {
+                if let egui::Shape::Text(t) = &cs.shape {
+                    if t.angle.abs() < 0.01 && t.galley.text().trim() == "Categories" {
+                        return Some(t.pos + t.galley.rect.center().to_vec2());
+                    }
+                }
+                None
+            })
+            .expect("bouton Categories dessine");
+        click(&mut app, cat_btn);
+        assert!(app.dash_toc_open);
+        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        // Clic sur une categorie : deplie + cible la carte dans la page.
+        let pos = find_in_toc(&out, "Default Options").expect("categorie dans le menu");
+        click(&mut app, pos);
+        assert!(app
+            .dash_toc_expanded
+            .contains(&(DashPage::Defaults, "Default Options".to_string())));
+        let (sec, lbl, _) = app
+            .dash_highlight_label
+            .clone()
+            .expect("carte ciblee mise en evidence");
+        assert_eq!((sec.as_str(), lbl.as_str()), ("default options", "default options"));
+        // Clic sur un reglage dans la categorie depliee : cible le libelle exact.
+        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let pos = find_in_toc(&out, "Use existing container").expect("reglage dans la categorie");
+        click(&mut app, pos);
+        let (sec, lbl, _) = app
+            .dash_highlight_label
+            .clone()
+            .expect("reglage cible mis en evidence");
+        assert_eq!(
+            (sec.as_str(), lbl.as_str()),
+            ("default options", "use existing container")
+        );
     }
 
     #[test]

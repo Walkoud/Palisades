@@ -530,6 +530,6 @@
   "Export config JSON...": "Exporter la configuration JSON...",
   "Import config JSON...": "Importer la configuration JSON...",
   "Animation FPS (max 30)": "Images par seconde (max 30)",
-  "Plugins": "Plugins",
-  "System": "Système"
+  "Categories": "Catégories",
+  "Show or hide the page categories": "Afficher ou masquer les catégories de la page"
 }

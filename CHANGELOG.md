@@ -1,5 +1,12 @@
 # Changelog
 
+### Dashboard : sommaire de catégories repliable dans chaque page (2026-12-25, 0.3.34)
+- **Retour de la sidebar d'origine** : une seule colonne de pages + recherche globale (le double menu pages de la 0.3.33 est retiré) ; largeur mini de fenêtre remise à 900 px.
+- **Menu des catégories par page** : un bouton « Categories » (FR « Catégories ») en haut de chaque page ouvre un panneau à gauche, fermé par défaut. Il liste les cartes de la page (Settings : Application Settings, Desktop Auto-Sort, Discord Rich Presence, Snapshots & Auto-backup, Backup & Administration, Performance, Updates, Palisades, Contributors ; Defaults : Default Options, Preview, Colors, Header, Behavior, Default Colors ; etc.).
+- **Catégories rétractables** : chaque catégorie s'ouvre/se referme d'un clic (une seule ouverte à la fois, fermée par défaut) et affiche ses réglages. Cliquer une catégorie fait défiler jusqu'à sa carte et illumine son titre ; cliquer un réglage fait défiler jusqu'au libellé exact et le met en évidence ~2 s. Les cartes restent visibles à droite du panneau ; un clic sur Close (ou un changement de page) referme le menu.
+- Masque automatiquement les cartes conditionnelles (Android Folder, SVG Button) et les pages à une seule carte (Dashboard, Snapshots, Themes, Plugins) ; traductions FR « Catégories » + info-bulle ajoutées.
+- Version 0.3.34 ; 160 tests verts (+ 2 ignorés ; 2 tests adaptés : regroupement des catégories + clic catégorie/réglage avec ciblage headless) ; validation visuelle à faire par l'utilisateur.
+
 ### Dashboard : menu à deux niveaux à gauche (2026-12-25, 0.3.33)
 - **Catégories puis pages** : le menu de gauche devient un rail principal (Desktop, Appearance, Plugins, System) et un petit sous-menu accolé qui liste les pages de la catégorie active — fini la longue colonne unique où les pages se mélangeaient.
 - **Desktop** : Dashboard, Containers, Desk Settings. **Appearance** : Themes Manager, Defaults. **Plugins** : Plugins Manager, Dynamic Island, Macros, Ambient Scene. **System** : Snapshots, App Settings.
