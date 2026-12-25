@@ -301,7 +301,7 @@ pub fn cut_top_line(title: &str) {
 pub fn focus_keyboard() {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-    use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SWP_NOOWNERZORDER};
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
     let Some(hwnd) = find_by_title("Palisades Overlay") else {
         return;
     };
@@ -321,29 +321,185 @@ pub fn focus_keyboard() {
         if attached {
             let _ = AttachThreadInput(our_thread, fg_thread, false);
         }
-        // HWND_BOTTOM (et non Progman, qui remonte la fenetre au-dessus de la
-        // barre des taches quand le bureau est seul au premier plan).
-        let _ = SetWindowPos(
-            hwnd,
-            Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
-            0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
-        // Envoyer l'overlay au fond le passe derriere la fenetre Ambient
-        // opaque dediee (qui masquerait raccourcis/conteneurs et avalerait
-        // les clics jusqu'au prochain housekeeping) : replacer l'Ambient
-        // juste derriere l'overlay pour garder Overlay > Ambient.
-        if let Some(amb) = find_by_title("Palisades Ambient Overlay") {
+        // Replacer l'overlay juste au-dessus du bureau (Progman/WorkerW) et
+        // l'Ambient juste derriere lui. HWND_BOTTOM le passait sous Progman
+        // quand Win+D remonte le bureau (Show Desktop) : overlay masque.
+        stack_overlay_above_desktop();
+    }
+}
+
+/// Fenetre hote des icones du bureau : Progman (Win11 24H2+) ou le WorkerW
+/// visible qui contient SHELLDLL_DefView (Win10 / Win11 plus ancien).
+fn desktop_icons_host_window() -> Option<HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let progman_cls = wide("Progman");
+    let defview_cls = wide("SHELLDLL_DefView");
+    let worker_cls = wide("WorkerW");
+    unsafe {
+        let progman = FindWindowW(PCWSTR(progman_cls.as_ptr()), PCWSTR::null())
+            .ok()
+            .filter(|h| !h.0.is_null());
+        if let Some(p) = progman {
+            if let Ok(dv) = FindWindowExW(
+                Some(p),
+                None,
+                PCWSTR(defview_cls.as_ptr()),
+                PCWSTR::null(),
+            ) {
+                if !dv.0.is_null() {
+                    return Some(p);
+                }
+            }
+        }
+        let mut worker = HWND::default();
+        for _ in 0..64 {
+            match FindWindowExW(
+                None,
+                Some(worker),
+                PCWSTR(worker_cls.as_ptr()),
+                PCWSTR::null(),
+            ) {
+                Ok(next) if !next.0.is_null() => {
+                    worker = next;
+                    if let Ok(dv) = FindWindowExW(
+                        Some(worker),
+                        None,
+                        PCWSTR(defview_cls.as_ptr()),
+                        PCWSTR::null(),
+                    ) {
+                        if !dv.0.is_null() {
+                            return Some(worker);
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+        progman
+    }
+}
+
+/// Place `Palisades Overlay` juste au-dessus de la fenetre du bureau et
+/// `Palisades Ambient Overlay` juste derriere l'overlay, sous toutes les
+/// autres fenetres. Contrairement a HWND_BOTTOM, reste visible quand Win+D
+/// (Show Desktop) remonte Progman/WorkerW au-dessus des fenetres normales.
+pub fn stack_overlay_above_desktop() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_HWNDNEXT, GW_HWNDPREV};
+    let Some(ov) = find_by_title("Palisades Overlay") else {
+        return;
+    };
+    let Some(host) = desktop_icons_host_window() else {
+        // Repli : comportement precedent si le bureau n'est pas identifiable.
+        unsafe {
             let _ = SetWindowPos(
-                amb,
-                Some(hwnd),
-                0,
-                0,
-                0,
-                0,
+                ov,
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
+                0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
+        keep_ambient_behind_overlay();
+        return;
+    };
+    let amb = find_by_title("Palisades Ambient Overlay");
+    unsafe {
+        let is_topmost = |h: HWND| (GetWindowLongPtrW(h, GWL_EXSTYLE) & 0x8) != 0;
+        let above_host = GetWindow(host, GW_HWNDPREV)
+            .ok()
+            .filter(|h| !h.0.is_null());
+        // Le bureau est remonte (Win+D / Show Desktop) quand son voisin direct
+        // est une fenetre topmost (barre des taches...) ou qu'il est tout en haut
+        // de la bande normale. Sinon il est au fond sous les fenetres normales.
+        let host_raised = above_host.map_or(true, |h| is_topmost(h));
+        let mut moved = false;
+        if host_raised {
+            // Overlay en haut de la bande non-topmost : au-dessus du bureau
+            // remonte, mais sous la barre des taches et les fenetres topmost.
+            let above_ov = GetWindow(ov, GW_HWNDPREV)
+                .ok()
+                .filter(|h| !h.0.is_null());
+            let ov_at_top = above_ov.map_or(true, |h| is_topmost(h));
+            if !ov_at_top || is_topmost(ov) {
+                let _ = SetWindowPos(
+                    ov,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOP),
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+                moved = true;
+            }
+        } else if above_host != Some(ov) {
+            // Deja en place avec l'Ambient intercale (overlay > ambient > bureau) ?
+            let ambient_interleaved = match (amb, above_host) {
+                (Some(a), Some(above)) if above == a => GetWindow(a, GW_HWNDPREV)
+                    .ok()
+                    .filter(|h| !h.0.is_null())
+                    == Some(ov),
+                _ => false,
+            };
+            if !ambient_interleaved {
+                let insert = above_host.unwrap_or(
+                    windows::Win32::UI::WindowsAndMessaging::HWND_TOP,
+                );
+                let _ = SetWindowPos(
+                    ov,
+                    Some(insert),
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+                moved = true;
+            }
+        }
+        if let Some(a) = amb {
+            let below_ov = GetWindow(ov, GW_HWNDNEXT)
+                .ok()
+                .filter(|h| !h.0.is_null());
+            if below_ov != Some(a) {
+                let _ = SetWindowPos(
+                    a,
+                    Some(ov),
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+                moved = true;
+            }
+        }
+        if moved {
+            embed_log(&format!(
+                "stack_overlay_above_desktop: overlay replace au-dessus du bureau (host=0x{:X}, raised={}, above_host={:?})",
+                host.0 as usize,
+                host_raised,
+                above_host.map(|h| h.0 as usize)
+            ));
+        }
+    }
+}
+
+/// Reinsere la fenetre Ambient opaque dediee juste derriere l'overlay
+/// (`Palisades Ambient Overlay` apres `Palisades Overlay` dans le z-order).
+/// A appeler apres tout envoi de l'overlay au fond (focus, Win+D, resize).
+pub fn keep_ambient_behind_overlay() {
+    let Some(ov) = find_by_title("Palisades Overlay") else {
+        return;
+    };
+    let Some(amb) = find_by_title("Palisades Ambient Overlay") else {
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(
+            amb,
+            Some(ov),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 
@@ -414,14 +570,39 @@ pub fn restore_window(title: &str) {
 
 pub fn restore_and_bottom(title: &str) {
     restore_window(title);
+    if title == "Palisades Overlay" {
+        if let Some(h) = find_by_title(title) {
+            unsafe {
+                let cx = GetSystemMetrics(SM_CXSCREEN);
+                let cy = (GetSystemMetrics(SM_CYSCREEN) - 1).max(1);
+                let _ = SetWindowPos(
+                    h, None, 0, 0, (cx - 1).max(1), cy,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                );
+                let _ = SetWindowPos(
+                    h, None, 0, 0, cx, cy,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                );
+            }
+        } else {
+            embed_log(&format!("restore_and_bottom {} NOT FOUND by title", title));
+        }
+        stack_overlay_above_desktop();
+        return;
+    }
     send_to_bottom(title);
     if let Some(h) = find_by_title(title) {
         unsafe {
             let cx = GetSystemMetrics(SM_CXSCREEN);
             let cy = (GetSystemMetrics(SM_CYSCREEN) - 1).max(1);
-            let bottom = Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM);
-            let _ = SetWindowPos(h, bottom, 0, 0, (cx - 1).max(1), cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            let _ = SetWindowPos(h, bottom, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                h, None, 0, 0, (cx - 1).max(1), cy,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+            );
+            let _ = SetWindowPos(
+                h, None, 0, 0, cx, cy,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+            );
         }
     } else {
         embed_log(&format!("restore_and_bottom {} NOT FOUND by title", title));
@@ -669,20 +850,31 @@ pub fn resize_window(title: &str, w: i32, h: i32) {
 pub fn set_window_rect(title: &str, x: i32, y: i32, w: i32, h: i32) {
     if let Some(hw) = find_by_title(title) {
         unsafe {
-            let _ = SetWindowPos(
-                hw,
-                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
-                x,
-                y,
-                w.max(1),
-                h.max(1),
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
-            );
+            let flags = if title == "Palisades Overlay" {
+                // Le z-order est pose ensuite (juste au-dessus du bureau) pour
+                // rester visible meme quand Win+D a remonte Progman.
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW
+            } else {
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW
+            };
+            let insert = if title == "Palisades Overlay" {
+                None
+            } else {
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM)
+            };
+            let _ = SetWindowPos(hw, insert, x, y, w.max(1), h.max(1), flags);
+        }
+        if title == "Palisades Overlay" {
+            stack_overlay_above_desktop();
         }
     }
 }
 
 pub fn send_to_bottom(title: &str) {
+    if title == "Palisades Overlay" {
+        stack_overlay_above_desktop();
+        return;
+    }
     if let Some(hwnd) = find_by_title(title) {
         unsafe {
             let _ = SetWindowPos(
@@ -712,6 +904,55 @@ pub fn take_hotkey_events() -> Vec<u32> {
 /// Vrai si Win+D/Win+M a minimisé une de nos fenêtres (consommé par la boucle UI).
 pub fn take_minimize_event() -> bool {
     MINIMIZE_EVENT.swap(false, Ordering::Relaxed)
+}
+
+/// Vrai si la fenetre au premier plan a change (Win+D / Show Desktop remonte
+/// Progman sans envoyer de message a l'overlay : il faut replacer l'overlay
+/// au-dessus du bureau tout de suite, pas au prochain tick de 2 s).
+static FOREGROUND_EVENT: AtomicBool = AtomicBool::new(false);
+static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
+
+pub fn take_foreground_event() -> bool {
+    FOREGROUND_EVENT.swap(false, Ordering::Relaxed)
+}
+
+unsafe extern "system" fn foreground_event_proc(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    _hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if event == windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_FOREGROUND {
+        FOREGROUND_EVENT.store(true, Ordering::Relaxed);
+        // Poste le message de reveil (pas d'appel egui depuis ce callback).
+        wake_ui();
+    }
+}
+
+/// Installe l'ecoute des changements de fenetre au premier plan (idempotent).
+pub fn install_foreground_hook() {
+    use windows::Win32::UI::Accessibility::SetWinEventHook;
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT};
+    if FOREGROUND_HOOK.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    unsafe {
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(foreground_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        if !hook.0.is_null() {
+            FOREGROUND_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Active/désactive le clic-traversant via WM_NCHITTEST (HTTRANSPARENT).
@@ -782,11 +1023,13 @@ unsafe extern "system" fn minimize_watch_proc(
     }
     if msg == WM_SYSCOMMAND && (wp.0 & 0xFFF0) == SC_MINIMIZE {
         MINIMIZE_EVENT.store(true, Ordering::Relaxed);
+        embed_log("minimize hook: WM_SYSCOMMAND SC_MINIMIZE annule");
         return LRESULT(0);
     }
     if msg == WM_SIZE && wp.0 == 1 {
         // SIZE_MINIMIZED : on annule et on ne transmet pas a winit.
         MINIMIZE_EVENT.store(true, Ordering::Relaxed);
+        embed_log("minimize hook: WM_SIZE(SIZE_MINIMIZED) annule");
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         if style & WS_MINIMIZE != 0 {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
@@ -823,6 +1066,7 @@ unsafe extern "system" fn minimize_watch_proc(
                 let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_MINIMIZE);
             }
             MINIMIZE_EVENT.store(true, Ordering::Relaxed);
+            embed_log("minimize hook: WINDOWPOS -32000 redirige vers le rect normal");
         } else if let Some(i) = slot {
             if p.cx > 0 && p.cy > 0 && (p.flags.0 & windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE.0) == 0 {
                 HOOK_RECT[i][0].store(p.x, Ordering::Relaxed);

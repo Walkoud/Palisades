@@ -62,3 +62,6 @@ Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` insta
 - Recharger/reparser la config à chaque frame.
 - Logger en boucle au repos.
 - Threads workers qui tournent sans travail (sleep interruptible propre à l'arrêt).
+## Correctif Win+D / Show Desktop (0.3.31, 2026-12-25)
+
+`stack_overlay_above_desktop` ne fait que quelques lectures de z-order et des `SetWindowPos` uniquement quand l'overlay n'est pas deja juste au-dessus du bureau (au demarrage, au retour de Win+D, au focus clavier/housekeeping). Le hook WinEvent `EVENT_SYSTEM_FOREGROUND` ne fait qu'un store atomique + le reveil UI existant (`PostMessage`) a chaque changement de fenetre au premier plan ; aucun timer ni polling supplementaire, housekeeping toujours a 2 s. Cout au repos inchange.

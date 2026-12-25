@@ -7000,6 +7000,7 @@ impl PalisadesApp {
             dwm::enforce_tool_window("Palisades Now Playing");
             dwm::set_mouse_passthrough(self.passthrough);
             dwm::install_mouse_hook(ctx.clone());
+            dwm::install_foreground_hook();
             crate::platform::hotkeys::install_keyboard_hook();
         }
         if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
@@ -7025,6 +7026,9 @@ impl PalisadesApp {
                 dwm::send_to_bottom("Palisades Overlay");
             }
             if self.ambient_overlay_external {
+                if dwm::is_minimized("Palisades Ambient Overlay") {
+                    dwm::restore_window("Palisades Ambient Overlay");
+                }
                 if dwm::enforce_ambient_bottom_window(
                     "Palisades Ambient Overlay",
                     "Palisades Overlay",
@@ -7419,6 +7423,7 @@ impl PalisadesApp {
                     "Palisades Overlay",
                 ) {
                     self.ambient_deferred_styled = true;
+                    dwm::install_no_minimize("Palisades Ambient Overlay");
                 } else {
                     ctx.request_repaint_after(Duration::from_millis(40));
                 }
@@ -10812,7 +10817,14 @@ impl eframe::App for PalisadesApp {
         // Win+D/Win+M intercepté : on force la recréation de la surface GL
         // (Visible false -> true + maximized + resize échelonné) pour retrouver
         // la transparence, comme en ADR-011.
-        if dwm::take_minimize_event() && self.restore_phase == 0 && !self.suspended {
+        dwm::install_foreground_hook();
+        let minimize_event = dwm::take_minimize_event();
+        let foreground_event = dwm::take_foreground_event();
+        if minimize_event || foreground_event {
+            dwm::stack_overlay_above_desktop();
+            ctx.request_repaint();
+        }
+        if minimize_event && self.restore_phase == 0 && !self.suspended {
             ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(false));
             self.restore_phase = 1;
             ctx.request_repaint();
@@ -10833,6 +10845,9 @@ impl eframe::App for PalisadesApp {
                 dwm::send_to_bottom("Palisades Overlay");
             }
             if self.ambient_overlay_external {
+                if dwm::is_minimized("Palisades Ambient Overlay") {
+                    dwm::restore_window("Palisades Ambient Overlay");
+                }
                 if dwm::enforce_ambient_bottom_window(
                     "Palisades Ambient Overlay",
                     "Palisades Overlay",
