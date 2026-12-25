@@ -57,25 +57,18 @@ jobs:
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
-            - Discord Rich Presence : ligne de statut « Ecoute <Titre> - <Artiste> » (status_display_type Details) au lieu de « Ecoute Palisades » ; textes d'infobulle sans « Palisades »
-            - View mode : mode « Details + Date » (icone, nom, date de modification) dans les conteneurs et dossiers Android
-            - Discord Rich Presence : en-tete « Listening to {titre} » + details = titre + state = artiste, cover dynamique (iTunes / YouTube), pause, prive, idle et effacement quand rien ne joue ; reconnexion auto si Discord demarre apres Palisades
-            - Menu hamburger : position fixe a l'ouverture (ne descend plus quand le conteneur/curtain se ferme), curtain maintenu ouvert tant que le menu est affiche
-            - Discord : type Listening (musique) ou Watching (videos/navigateur) selon l'app
-            - Correctif menus : les sous-menus imbriques restent ouverts ; les conteneurs auto-hide ne se replient plus tant que leur menu est ouvert
-            - Football : les ligues par defaut ne sont plus ajoutees aux ligues suivies (seules les equipes/ligues favorites comptent)
-            - Containers : copier les reglages d'un autre conteneur sans ses raccourcis depuis Edit Properties
-            - App Settings : carte Performance au-dessus d'Updates ; footer Palisades et Contributors
-            - Football : defauts .NET pour les nouveaux utilisateurs sans favoris (DateFormat daynumeric)
-            - Snapshots : capture du bureau en PNG affichee en miniature et en apercu agrandi
-            - Export config au format de l'ancien Palisades .NET (import .NET et Rust compatible)
-            - Mise a jour auto : verification au demarrage et toutes les 6 h, telechargement silencieux de l'installeur
-            - Installeur : Palisades_setup.exe (par utilisateur, %LOCALAPPDATA%\Programs\Palisades)
-            - Mise a jour depuis Palisades .NET : detecte et desinstalle l'ancien, reprend ses donnees (containers, gadgets, snapshots, ilot, reglages) et son autostart
-            - Portable : palisades-rust-portable.zip (palisades.exe)
-            - Overlay bureau, containers, gadgets, Dynamic Island AMOLED, tray
-            - Radio : design vectoriel, auto-relance du flux, timeout global supprime
-            - Dynamic Island : widgets reels, portails de dossiers, options par widget, import .NET
+            - Dashboard : sommaire de categories repliable dans chaque page (bouton « Categories » mis en avant, categories a gauche fermees par defaut, clic = defile et met en evidence la carte ou le reglage exact) ; sidebar d'origine conservee
+            - Win+D / Show Desktop : l'overlay reste visible (repositionnement au-dessus du bureau, hook premier plan sans polling)
+            - Memoire : fuite de threads SMTC corrigee (une seule requete en vol, backoff) ; icones plafonnees a 96 px
+            - Noms et chemins : caracteres speciaux / mojibake UTF-8 redecodes sans toucher les accents, le grec ou les emojis
+            - Multi-ecrans : overlay etendu au bureau virtuel complet, positions par signature d'ecran
+            - Ambient Scene : 7 scenes procedurales + scenes personnalisees, planning horaire, fondus, cartes media, textes
+            - Dynamic Island : widgets reels (Now Playing, horloge, systeme, radio, football, post-it), portails, options par widget, verre/acrylique
+            - Macros : raccourcis clavier/souris/Fn/Menu, actions application/raccourci/fichier/dossier/URL/commande/texte, notifications et son
+            - Conteneurs, dossiers Android, Folder Portal, boutons SVG, curtain, snapshots PNG, themes .xaml et themes verre
+            - Radio, Football (ESPN), Discord Rich Presence, Now Playing, mise a jour auto
+            - Installeur Windows Palisades_setup.exe (par utilisateur) + portable palisades-rust-portable.zip
+            - Import / migration depuis l'ancien Palisades .NET et export config compatible
           files: |
             dist/palisades-rust-portable.zip
             dist/Palisades_setup.exe
