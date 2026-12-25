@@ -65,3 +65,6 @@ Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` insta
 ## Correctif Win+D / Show Desktop (0.3.31, 2026-12-25)
 
 `stack_overlay_above_desktop` ne fait que quelques lectures de z-order et des `SetWindowPos` uniquement quand l'overlay n'est pas deja juste au-dessus du bureau (au demarrage, au retour de Win+D, au focus clavier/housekeeping). Le hook WinEvent `EVENT_SYSTEM_FOREGROUND` ne fait qu'un store atomique + le reveil UI existant (`PostMessage`) a chaque changement de fenetre au premier plan ; aucun timer ni polling supplementaire, housekeeping toujours a 2 s. Cout au repos inchange.
+## Correctif RAM SMTC / icones (0.3.32, 2026-12-25)
+
+Le worker SMTC n'enchaine plus les `RequestAsync` en boucle sur timeout : une seule operation en vol, attente bloquee sans polling (thread parque via `pollster`), retry uniquement sur echec immediat avec backoff 2->60 s. Supprime la creation d'un thread WinRT/RPC toutes les ~3,5 s (769 threads / ~4463 handles / +82 Mo WS / +190 Mo prives apres ~45 min) et les ecritures de log toutes les 15 s. Icones extraites en 96 px au lieu de 128 (-44 % de pixels par texture). Aucun polling ni reveil ajoute.

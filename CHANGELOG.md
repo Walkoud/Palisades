@@ -1,5 +1,10 @@
 # Changelog
 
+### RAM : fin de la fuite de threads SMTC + icones plus legeres (2026-12-25, 0.3.32)
+- **Fuite SMTC corrigee** : quand le service Windows Media (SMTC) ne repond pas, l'ancienne boucle annulait puis relancait `RequestAsync` toutes les ~3,5 s ; chaque tentative laissait un thread WinRT/RPC bloque cote processus (mesure : 789 threads dont 769 en LpcReply, 4463 handles, +82 Mo WS / +190 Mo prives en ~45 min). Le worker garde maintenant une seule operation en vol, l'attend sans polling (`pollster::block_on`) et ne retente qu'en cas d'echec immediat avec backoff 2->60 s ; plus de nouveaux threads ni de log "timeout, retry" toutes les 15 s.
+- **Icones** : taille max d'extraction 128 -> 96 px (icones affichees 52 px en config, jusqu'a 72 px ; ~44 % de pixels en moins par icone, mipmaps compris), sans changement visuel a l'echelle 100/125 %.
+- Version 0.3.32 ; 158 tests verts (+ 2 ignores), release relancee : WS ~274 Mo / prive ~393 Mo / 23 threads / 532 handles au repos apres 1 min (avant : 360 Mo / 594 Mo / 789 threads / 4463 handles).
+
 ### Win+D / Show Desktop ne masque plus l'overlay (2026-12-25, 0.3.31)
 - **Overlay visible apres Win+D** : le bureau (Progman/WorkerW) etait remonte au-dessus des fenetres et l'overlay etait renvoye en HWND_BOTTOM, donc masque derriere le fond d'ecran. L'overlay est desormais replace juste au-dessus de la fenetre du bureau (sous les fenetres normales et la barre des taches), avec l'Ambient Overlay garde juste derriere lui.
 - **Reaction immediate** : ecoute WinEvent du changement de fenetre au premier plan (aucun polling ajoute, housekeeping 2 s inchange) pour replacer l'overlay des que Win+D remonte le bureau ; meme correction appliquee au focus clavier, au redimensionnement, a la restauration et au housekeeping.

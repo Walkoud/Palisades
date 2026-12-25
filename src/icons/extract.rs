@@ -24,7 +24,9 @@ pub struct IconImage {
     pub rgba: Vec<u8>,
 }
 
-const MAX_ICON_DIM: u32 = 128;
+// 96 px couvre les icones affichees jusqu'a 72 px (52 px en config) meme a
+// 125 % de mise a l'echelle, avec ~44 % de pixels en moins que 128 px.
+const MAX_ICON_DIM: u32 = 96;
 
 pub fn extract(path: &str) -> Option<IconImage> {
     if path.is_empty() {

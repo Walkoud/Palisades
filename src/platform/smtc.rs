@@ -19,47 +19,32 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
             )
         };
         crate::platform::dwm::log_line(&format!("smtc RoInitialize: {:?}", init.is_ok()));
-        // RequestAsync peut echouer ou rester bloque (service SMTC occupe) :
-        // on attend la completion avec timeout puis on reessaie toutes les 2 s
-        // au lieu de figer le worker pour toute la session.
-        let mut last_wait_log = std::time::Instant::now() - Duration::from_secs(30);
+        // RequestAsync peut ne jamais repondre (service SMTC fige) : chaque
+        // Cancel + nouvelle requete laissait un thread RPC WinRT bloque cote
+        // processus (fuite mesuree : ~790 threads, +190 Mo prives). On garde
+        // donc une seule operation en vol et on l'attend avec pollster (thread
+        // parque, aucun polling) ; seul un echec immediat est retente, avec
+        // backoff exponentiel.
+        let mut backoff = Duration::from_secs(2);
         let manager = loop {
+            crate::platform::dwm::log_line("smtc manager wait");
             match GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
-                Ok(op) => {
-                    let started = std::time::Instant::now();
-                    let mut completed = false;
-                    while started.elapsed() < Duration::from_millis(1500) {
-                        match op.Status().map(|s| s.0) {
-                            Ok(1) => {
-                                completed = true;
-                                break;
-                            }
-                            Ok(2) | Ok(3) => break,
-                            _ => std::thread::sleep(Duration::from_millis(25)),
-                        }
+                Ok(op) => match pollster::block_on(op) {
+                    Ok(m) => {
+                        crate::platform::dwm::log_line("smtc manager ready");
+                        break m;
                     }
-                    if completed {
-                        match op.GetResults() {
-                            Ok(m) => break m,
-                            Err(e) => {
-                                crate::platform::dwm::log_line(&format!("smtc results err: {:?}", e));
-                            }
-                        }
-                    } else {
-                        let _ = op.Cancel();
-                        if last_wait_log.elapsed() >= Duration::from_secs(15) {
-                            last_wait_log = std::time::Instant::now();
-                            crate::platform::dwm::log_line("smtc manager timeout, retry");
-                        }
+                    Err(e) => {
+                        crate::platform::dwm::log_line(&format!("smtc results err: {:?}", e));
                     }
-                }
+                },
                 Err(e) => {
                     crate::platform::dwm::log_line(&format!("smtc request err: {:?}", e));
                 }
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(backoff);
+            backoff = (backoff * 2).min(Duration::from_secs(60));
         };
-        crate::platform::dwm::log_line("smtc manager ready");
         let mut last_key = String::new();
         let mut pinned: Option<String> = None;
         let mut thumb_cache: Option<(String, Vec<u8>)> = None;
