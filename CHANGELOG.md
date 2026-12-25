@@ -1,5 +1,9 @@
 # Changelog
 
+### Correctif barre blanche 1 px en haut de l'Ambient Scene (2026-12-25, 0.3.28)
+- **Barre blanche en haut de l'écran avec Ambient Scene** : en cible Overlay opaque, la fenêtre dédiée de l'Ambient est décalée de 1 px vers le haut (même bord bas) pour que sa zone client couvre la première rangée de l'écran ; la rangée 0 n'est plus une bande claire non peinte. L'overlay et les conteneurs restent au-dessus, la marge de 1 px en bas est conservée.
+- Version 0.3.28 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.
+
 ### Retour arrière Ambient Scene (2026-12-23, 0.3.27)
 - **Ambient Scene revient au rendu de la 0.3.25** : le rendu logiciel basse résolution avec fenêtre source GDI et thumbnail DWM (0.3.26) est retiré. La scène opaque en cible Overlay repasse par le viewport différé dédié et le throttle d'inactivité (30 FPS actif, 10 FPS après 60 s, ~2,2 % de GPU 3D sur Rain 2), et les cas texte / carte Now Playing / fond transparent restent dans l'overlay.
 - Version 0.3.27 ; 155 tests verts (+ 2 tests réels ignorés), release buildée et relancée.

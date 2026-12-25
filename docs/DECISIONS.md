@@ -545,3 +545,10 @@ Decision : annuler la 0.3.26 (revert du commit e88f995) : suppression du worker 
 Raison : demande explicite de l'utilisateur de revenir en arriere pour Ambient Scene apres la 0.3.26.
 
 Consequence : aucune dependance nouvelle ; 155 tests verts (+ 2 tests reels ignores) ; version 0.3.27. Comportement et mesures de nouveau ceux de la 0.3.25 (GPU 3D ~2,2 % actif, ~0,8 % inactif a 10 FPS, CPU ~0,04-0,05 coeur, RAM ~456 Mo privee).
+## ADR-076 - Correctif rangee blanche 1 px en haut de l'Ambient Scene (2026-12-25, accepte)
+
+Decision : dans `platform::dwm::enforce_ambient_bottom_window`, la fenetre `Palisades Ambient Overlay` recoit le rectangle de `Palisades Overlay` avec le bord haut decale d'1 px vers le haut (`top - 1`, memes gauche/droite/bas), via `SetWindowPos` garde par comparaison avec `window_rect` pour ne rien refaire quand le rect est deja bon. Sous Windows, le client d'une fenetre winit sans decoration commence 1 px sous le bord haut du HWND (observe : `ClientToScreen(0,0) = (x, y+1)`, `inner_rect = [0,1]-[4480,1440]` pour `outer = [0,0]-[4480,1439]`) ; la rangee 0 du HWND n'etait donc jamais peinte par le rendu egui/GL de la fenetre opaque et restait claire (barre blanche de 1 px sur toute la largeur, visible uniquement avec Ambient Scene puisque les autres cas restent dans l'overlay transparent). En remontant le bord haut d'1 px, la zone client (meme hauteur 1439, meme bord bas) couvre la rangee 0 de l'ecran ; la rangee du bas hors overlay (marge 1 px anti-detection plein ecran) est inchangee.
+
+Raison : signalement utilisateur : barre blanche de 1 px tout en haut de l'ecran, sur toute la largeur, visible uniquement quand Ambient Scene est active (Rain 2, cible Overlay).
+
+Consequence : aucune dependance nouvelle ; 155 tests verts (+ 2 tests reels ignores) ; version 0.3.28. Verification runtime : fenetre `Palisades Ambient Overlay` rect=(0,-1,4480,1439), client=(0,0)-(4480,1440), la rangee visible en haut de l'ecran (rangee locale 1) porte les couleurs de la scene (32,30,54) au lieu du clair (191-214) ; bord bas inchange.

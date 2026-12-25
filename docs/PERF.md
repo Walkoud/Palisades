@@ -48,6 +48,9 @@ Le polling 100 ms en passthrough est supprimé : `dwm::install_mouse_hook` insta
 ## Ambient Scene - retour arrière 0.3.27 (2026-12-23)
  0.3.26 (rendu logiciel 1/5 + thumbnail DWM, mesures ci-dessous dans l'historique git) a ete retiree en 0.3.27 a la demande de l'utilisateur. Mesures de reference actuelles = celles de la 0.3.25 : config reelle `rain2` cible overlay opaque, 30 FPS actif ~2,2 % GPU Engine 3D, CPU ~0,04-0,05 coeur, RAM privee ~456 Mo / WS ~284 Mo ; apres 60 s d'inactivite 10 FPS ~0,75-0,81 % GPU 3D.
 
+## Correctif affichage Ambient Scene 0.3.28 (2026-12-25)
+ rangee 0 de la fenetre opaque `Palisades Ambient Overlay` n'etait pas couverte par la zone client (decalee de 1 px sous le bord haut du HWND sous Windows) : bord haut remonte d'1 px dans `enforce_ambient_bottom_window`, aucun impact perf (meme taille client 1439 px, meme cout GPU/CPU).
+
 ## Anti-patterns à refuser
 
 - WebView / navigateur embarqué, runtime wgpu complet, runtime async lourd : voir ADR-001/002.

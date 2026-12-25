@@ -1149,20 +1149,37 @@ pub fn enforce_ambient_bottom_window(title: &str, overlay_title: &str) -> bool {
             std::mem::size_of::<u32>() as u32,
         );
         // Insere la fenetre Ambient juste derriere l'overlay (et donc au-dessus
-        // de Progman/du fond d'ecran), sans changer sa position ni sa taille.
-        let _ = SetWindowPos(
-            hwnd,
-            Some(overlay),
-            0,
-            0,
-            0,
-            0,
-            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER
-                | windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED,
-        );
+        // de Progman/du fond d'ecran). Sous Windows, le client d'une fenetre
+        // winit sans decoration commence 1 px sous son bord haut : sans
+        // correction, la rangee 0 (non peinte, fond clair du systeme) reste
+        // visible comme une barre blanche de 1 px en haut de l'ecran. On
+        // remonte donc le bord haut d'1 px (meme bord bas) pour que le client
+        // couvre la rangee 0.
+        let ov = window_rect(overlay_title);
+        let amb = window_rect(title);
+        let mut flags = windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+            | windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER
+            | windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED;
+        let (mut nx, mut ny, mut nw, mut nh) = (0, 0, 0, 0);
+        match (ov, amb) {
+            (Some(ov), Some(amb)) => {
+                let want = (ov.0, ov.1 - 1, ov.2, ov.3);
+                if amb != want {
+                    nx = want.0;
+                    ny = want.1;
+                    nw = (want.2 - want.0).max(1);
+                    nh = (want.3 - want.1).max(1);
+                } else {
+                    flags |= windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
+                }
+            }
+            _ => {
+                flags |= windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE;
+            }
+        }
+        let _ = SetWindowPos(hwnd, Some(overlay), nx, ny, nw, nh, flags);
     }
     true
 }
