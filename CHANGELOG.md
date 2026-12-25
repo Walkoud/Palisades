@@ -1,5 +1,12 @@
 # Changelog
 
+### Dashboard : menu à deux niveaux à gauche (2026-12-25, 0.3.33)
+- **Catégories puis pages** : le menu de gauche devient un rail principal (Desktop, Appearance, Plugins, System) et un petit sous-menu accolé qui liste les pages de la catégorie active — fini la longue colonne unique où les pages se mélangeaient.
+- **Desktop** : Dashboard, Containers, Desk Settings. **Appearance** : Themes Manager, Defaults. **Plugins** : Plugins Manager, Dynamic Island, Macros, Ambient Scene. **System** : Snapshots, App Settings.
+- **Recherche globale conservée** : la barre reste en haut du sous-menu et affiche toujours les résultats de toutes les pages ; cliquer une catégorie vide la recherche et ouvre sa première page visible. Les pages de plugin désactivé restent masquées.
+- **Restart Palisades** reste en bas du sous-menu ; les libellés FR/EN sont conservés (nouvelles entrées Plugins / Système). Largeur mini de la fenêtre portée à 950 px pour garder le Dashboard confortable.
+- Version 0.3.33 ; 160 tests verts (+ 2 ignorés), dont 2 nouveaux tests (regroupement des pages + clic catégorie/sous-page en headless) ; validation visuelle à faire par l'utilisateur.
+
 ### RAM : fin de la fuite de threads SMTC + icones plus legeres (2026-12-25, 0.3.32)
 - **Fuite SMTC corrigee** : quand le service Windows Media (SMTC) ne repond pas, l'ancienne boucle annulait puis relancait `RequestAsync` toutes les ~3,5 s ; chaque tentative laissait un thread WinRT/RPC bloque cote processus (mesure : 789 threads dont 769 en LpcReply, 4463 handles, +82 Mo WS / +190 Mo prives en ~45 min). Le worker garde maintenant une seule operation en vol, l'attend sans polling (`pollster::block_on`) et ne retente qu'en cas d'echec immediat avec backoff 2->60 s ; plus de nouveaux threads ni de log "timeout, retry" toutes les 15 s.
 - **Icones** : taille max d'extraction 128 -> 96 px (icones affichees 52 px en config, jusqu'a 72 px ; ~44 % de pixels en moins par icone, mipmaps compris), sans changement visuel a l'echelle 100/125 %.

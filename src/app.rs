@@ -6782,7 +6782,7 @@ impl PalisadesApp {
                     .with_decorations(false)
                     .with_transparent(true)
                     .with_inner_size([1100.0, 720.0])
-                    .with_min_inner_size([900.0, 550.0])
+                    .with_min_inner_size([950.0, 550.0])
                     .with_position([70.0, 30.0]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
@@ -11400,6 +11400,43 @@ mod tests {
         assert_eq!(app.config.macros[0].hotkey, "Win+K");
         assert_eq!(app.macro_recording, None);
         hotkeys::cancel_record();
+    }
+
+    #[test]
+    fn dashboard_two_level_nav_click_category_and_subpage() {
+        let ctx = test_ctx();
+        let size = (1100.0, 720.0);
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.dash_page = DashPage::Dashboard;
+        app.dash_search = "football".into();
+        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let find_text = |out: &egui::FullOutput, text: &str| -> Option<Pos2> {
+            out.shapes.iter().find_map(|cs| {
+                if let egui::Shape::Text(t) = &cs.shape {
+                    if t.angle.abs() < 0.01 && t.galley.text().trim() == text {
+                        return Some(t.pos + t.galley.rect.center().to_vec2());
+                    }
+                }
+                None
+            })
+        };
+        // Clic sur la categorie Apparence dans le rail gauche : saute sur sa
+        // premiere page et vide la recherche globale.
+        let pos = find_text(&out, "Appearance").expect("categorie Apparence dessinee");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
+        assert_eq!(app.dash_page, DashPage::Themes);
+        assert!(app.dash_search.is_empty());
+        // Puis clic sur la sous-page Defaults dans le sous-menu.
+        let _ = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let out = test_frame(&ctx, size, |ui| app.draw_dashboard(ui));
+        let pos = find_text(&out, "Defaults").expect("ligne Defaults dessinee");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.draw_dashboard(ui));
+        let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.draw_dashboard(ui));
+        assert_eq!(app.dash_page, DashPage::Defaults);
     }
 
     #[test]

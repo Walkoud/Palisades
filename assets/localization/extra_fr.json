@@ -529,5 +529,7 @@
   "Animation FPS (max 60)": "Images par seconde (max 60)",
   "Export config JSON...": "Exporter la configuration JSON...",
   "Import config JSON...": "Importer la configuration JSON...",
-  "Animation FPS (max 30)": "Images par seconde (max 30)"
+  "Animation FPS (max 30)": "Images par seconde (max 30)",
+  "Plugins": "Plugins",
+  "System": "Système"
 }

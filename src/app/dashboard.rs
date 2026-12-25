@@ -286,6 +286,91 @@ fn dash_page_title(page: DashPage) -> &'static str {
     }
 }
 
+/// Catégories du menu principal à gauche ; chaque catégorie affiche ses pages
+/// dans le petit sous-menu juste à sa droite.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DashCategory {
+    Desktop,
+    Appearance,
+    Plugins,
+    System,
+}
+
+const DASH_CATEGORIES: [DashCategory; 4] = [
+    DashCategory::Desktop,
+    DashCategory::Appearance,
+    DashCategory::Plugins,
+    DashCategory::System,
+];
+
+/// Ordre des pages dans les sous-menus : (catégorie, page, libellé, icône, clé texture).
+const DASH_NAV_PAGES: [(DashCategory, DashPage, &str, NavIcon, &str); 11] = [
+    (DashCategory::Desktop, DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
+    (DashCategory::Desktop, DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
+    (DashCategory::Desktop, DashPage::DeskSettings, "Desk Settings", NavIcon::Desk, "DeskBtn"),
+    (DashCategory::Appearance, DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
+    (DashCategory::Appearance, DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
+    (DashCategory::Plugins, DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
+    (DashCategory::Plugins, DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
+    (DashCategory::Plugins, DashPage::Macros, "Macros", NavIcon::Macros, "MacrosBtn"),
+    (DashCategory::Plugins, DashPage::Ambient, "Ambient Scene", NavIcon::Ambient, "AmbientBtn"),
+    (DashCategory::System, DashPage::Snapshots, "Snapshots", NavIcon::Snapshots, "SnapshotsBtn"),
+    (DashCategory::System, DashPage::AppSettings, "App Settings", NavIcon::AppSettings, "AppBtn"),
+];
+
+fn dash_category_label(cat: DashCategory) -> &'static str {
+    match cat {
+        DashCategory::Desktop => "Desktop",
+        DashCategory::Appearance => "Appearance",
+        DashCategory::Plugins => "Plugins",
+        DashCategory::System => "System",
+    }
+}
+
+fn dash_category_icon(cat: DashCategory) -> NavIcon {
+    match cat {
+        DashCategory::Desktop => NavIcon::Desk,
+        DashCategory::Appearance => NavIcon::Themes,
+        DashCategory::Plugins => NavIcon::Plugins,
+        DashCategory::System => NavIcon::AppSettings,
+    }
+}
+
+fn dash_category_of(page: DashPage) -> DashCategory {
+    DASH_NAV_PAGES
+        .iter()
+        .find(|(_, p, _, _, _)| *p == page)
+        .map(|(c, _, _, _, _)| *c)
+        .unwrap_or(DashCategory::Desktop)
+}
+
+/// Pages visibles d'une catégorie dans l'ordre du sous-menu.
+fn dash_category_pages(
+    cat: DashCategory,
+    island: bool,
+    mac: bool,
+    amb: bool,
+) -> Vec<(DashPage, &'static str, NavIcon, &'static str)> {
+    DASH_NAV_PAGES
+        .iter()
+        .filter(|(c, p, _, _, _)| *c == cat && page_visible_with(*p, island, mac, amb))
+        .map(|(_, p, label, icon, key)| (*p, *label, *icon, *key))
+        .collect()
+}
+
+/// Première page visible de la catégorie (cible quand on clique la catégorie).
+fn dash_first_page(
+    cat: DashCategory,
+    island: bool,
+    mac: bool,
+    amb: bool,
+) -> Option<DashPage> {
+    DASH_NAV_PAGES
+        .iter()
+        .find(|(c, p, _, _, _)| *c == cat && page_visible_with(*p, island, mac, amb))
+        .map(|(_, p, _, _, _)| *p)
+}
+
 /// Résultats de recherche du dashboard (page, section/carte, libellé).
 fn dash_search_results(
     query: &str,
@@ -381,8 +466,8 @@ fn search_result_row(ui: &mut Ui, page: &str, label: &str) -> bool {
     if resp.hovered() {
         p.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x14));
     }
-    let x = rect.left() + 24.0;
-    let max_w = (rect.width() - 32.0).max(20.0);
+    let x = rect.left() + 14.0;
+    let max_w = (rect.width() - 22.0).max(20.0);
     let page_t = crate::i18n::tr(page);
     let label_t = crate::i18n::tr(label);
     let title = truncate_to_width(ui, &page_t, egui::FontId::proportional(9.0), max_w);
@@ -643,9 +728,8 @@ fn paint_nav_icon(p: &egui::Painter, r: Rect, icon: NavIcon, c: Color32) {
     }
 }
 
-/// Bouton de sidebar calqué sur SidebarBtnStyle / SidebarBtnActiveStyle du XAML :
-/// hauteur 44, marge verticale 4, bord gauche 4 px accent si actif, padding 18,
-/// icône 16 px puis texte à +14 (colonne 22), fond #0F7DD3FC actif / #087DD3FC survol.
+/// Ligne du sous-menu (2e colonne à gauche), calquée sur SidebarBtnStyle :
+/// hauteur 40, bord gauche 4 px accent si actif, icône 15 px à x=14, texte à +40.
 fn sidebar_button(
     ui: &mut Ui,
     label: &str,
@@ -653,8 +737,8 @@ fn sidebar_button(
     icon: NavIcon,
     active: bool,
 ) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
-    let painter = ui.painter();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+    let painter = ui.painter().clone();
     let bg = if active {
         Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0F)
     } else if resp.hovered() {
@@ -677,8 +761,7 @@ fn sidebar_button(
     } else {
         MUTED
     };
-    // BorderThickness 4 + Padding 18 = contenu à x=22 ; colonne icône 22 px.
-    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 22.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
+    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.center().y - 7.5), Vec2::new(15.0, 15.0));
     if let Some(t) = tex {
         painter.image(
             t.id(),
@@ -687,14 +770,60 @@ fn sidebar_button(
             color,
         );
     } else {
-        paint_nav_icon(painter, icon_rect, icon, color);
+        paint_nav_icon(&painter, icon_rect, icon, color);
     }
     let label = crate::i18n::tr(label);
+    let max_w = (rect.width() - 40.0 - 8.0).max(20.0);
+    let label = truncate_to_width(ui, &label, semibold(13.0), max_w);
     painter.text(
-        Pos2::new(rect.left() + 22.0 + 22.0 + 14.0, rect.center().y),
+        Pos2::new(rect.left() + 40.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         semibold(13.0),
+        color,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// Ligne du menu principal (rail gauche) : icône 15 px à x=12, texte à +35.
+fn rail_button(ui: &mut Ui, label: &str, icon: NavIcon, active: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+    let painter = ui.painter().clone();
+    let bg = if active {
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0F)
+    } else if resp.hovered() {
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x08)
+    } else {
+        Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+    if active {
+        painter.rect_filled(
+            Rect::from_min_size(rect.left_top(), Vec2::new(4.0, rect.height())),
+            CornerRadius::ZERO,
+            ACCENT,
+        );
+    }
+    let color = if active {
+        ACCENT
+    } else if resp.hovered() {
+        GUI_TEXT
+    } else {
+        MUTED
+    };
+    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.center().y - 7.5), Vec2::new(15.0, 15.0));
+    paint_nav_icon(&painter, icon_rect, icon, color);
+    let label = crate::i18n::tr(label);
+    let max_w = (rect.width() - 35.0 - 6.0).max(20.0);
+    let label = truncate_to_width(ui, &label, semibold(12.5), max_w);
+    painter.text(
+        Pos2::new(rect.left() + 35.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        semibold(12.5),
         color,
     );
     if resp.hovered() {
@@ -2397,36 +2526,27 @@ impl PalisadesApp {
         let mut nav_pick: Option<DashPage> = None;
         let mut nav_section: Option<&'static str> = None;
         let mut nav_label: Option<&'static str> = None;
+        let mut cat_pick: Option<DashCategory> = None;
         let mut do_reboot = false;
         let nav_enabled = (
             self.config.settings.plugin_enabled(PLUGIN_ISLAND),
             self.config.settings.plugin_enabled(PLUGIN_MACRO),
             self.config.settings.plugin_enabled(PLUGIN_AMBIENT),
         );
-        let nav_pages: [(DashPage, &str, NavIcon, &str); 10] = [
-            (DashPage::Dashboard, "Dashboard", NavIcon::Dashboard, "DashboardBtn"),
-            (DashPage::Containers, "Containers", NavIcon::Containers, "ContainersBtn"),
-            (DashPage::Defaults, "Defaults", NavIcon::Defaults, "DefaultsBtn"),
-            (DashPage::DeskSettings, "Desk Settings", NavIcon::Desk, "DeskBtn"),
-            (DashPage::Snapshots, "Snapshots", NavIcon::Snapshots, "SnapshotsBtn"),
-            (DashPage::Themes, "Themes Manager", NavIcon::Themes, "ThemesBtn"),
-            (DashPage::Plugins, "Plugins Manager", NavIcon::Plugins, "PluginsBtn"),
-            (DashPage::Island, "Dynamic Island", NavIcon::Island, "IslandBtn"),
-            (DashPage::Macros, "Macros", NavIcon::Macros, "MacrosBtn"),
-            (DashPage::Ambient, "Ambient Scene", NavIcon::Ambient, "AmbientBtn"),
-        ];
-        egui::Panel::left("dash_nav")
-            .exact_size(220.0)
+        let active_cat = dash_category_of(self.dash_page);
+
+        // Menu principal (rail gauche) : les catégories.
+        egui::Panel::left("dash_nav_rail")
+            .exact_size(124.0)
             .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
-                ui.set_min_width(220.0);
+                ui.set_min_width(124.0);
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                // StackPanel Margin=24,24,24,32 : logo 54x54, PALISADES 18 bold, sous-titre 10.
-                ui.add_space(24.0);
-                let (logo_slot, _) = ui.allocate_exact_size(Vec2::new(220.0, 54.0), Sense::hover());
+                ui.add_space(16.0);
+                let (logo_slot, _) = ui.allocate_exact_size(Vec2::new(124.0, 40.0), Sense::hover());
                 let logo_rect = Rect::from_min_size(
-                    Pos2::new(logo_slot.left() + 24.0, logo_slot.top()),
-                    Vec2::new(54.0, 54.0),
+                    Pos2::new(logo_slot.left() + 12.0, logo_slot.top()),
+                    Vec2::new(40.0, 40.0),
                 );
                 if let Some(t) = &logo_tex {
                     ui.painter().image(
@@ -2436,90 +2556,116 @@ impl PalisadesApp {
                         Color32::WHITE,
                     );
                 }
-                ui.add_space(12.0);
-                ui.allocate_ui_with_layout(Vec2::new(220.0, 34.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        ui.label(egui::RichText::new(crate::i18n::tr("P A L I S A D E S")).font(semibold(18.0)).color(GUI_TEXT));
-                    });
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        ui.label(egui::RichText::new(crate::i18n::tr("Desktop Customization Suite")).size(10.0).color(SMALL));
-                    });
-                });
-                // Recherche globale : toutes les pages (la recherche de la page
-                // courante est en haut de la page, pas dans la sidebar).
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(24.0);
-                    let w = 172.0;
-                    let _ = arctic_text_edit(ui, &mut self.dash_search, w, "Search all settings...");
-                });
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(24.0);
-                    ui.label(egui::RichText::new(crate::i18n::tr("All pages")).size(9.0).color(SMALL));
-                });
                 ui.add_space(8.0);
-                let nav_h = (ui.available_height() - 116.0).max(120.0);
-                let dash_page = self.dash_page;
-                let query = self.dash_search.trim().to_lowercase();
-                let cache = &mut self.dash_logo;
-                egui::ScrollArea::vertical()
-                    .id_salt("dash_nav_scroll")
-                    .max_height(nav_h)
-                    .show(ui, |ui| {
-                        if !query.is_empty() {
-                            let results = dash_search_results(&query, true, dash_page);
-                            for (page, section, label) in &results {
-                                if !page_visible_with(*page, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
-                                    continue;
-                                }
-                                if search_result_row(ui, dash_page_title(*page), label) {
-                                    nav_pick = Some(*page);
-                                    nav_section = Some(section);
-                                    nav_label = Some(label);
-                                }
-                            }
-                            let any_visible = results.iter().any(|(p, _, _)| {
-                                page_visible_with(*p, nav_enabled.0, nav_enabled.1, nav_enabled.2)
-                            });
-                            if !any_visible {
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    ui.add_space(24.0);
-                                    ui.label(egui::RichText::new(crate::i18n::tr("No matches")).size(11.0).color(MUTED));
-                                });
-                            }
-                        } else {
-                        for (page, label, icon, key) in nav_pages {
-                            if !page_visible_with(page, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
-                                continue;
-                            }
-                            let tex = Self::nav_icon_tex(ui.ctx(), cache, key);
-                            ui.add_space(4.0);
-                            if sidebar_button(ui, label, tex.as_ref(), icon, dash_page == page) {
-                                nav_pick = Some(page);
-                            }
-                        }
-                        }
-                    });
-                let reboot_tex = Self::nav_icon_tex(ui.ctx(), cache, "RebootBtn");
-                ui.add_space(4.0);
-                if sidebar_button(ui, "Restart Palisades", reboot_tex.as_ref(), NavIcon::Reboot, false) {
-                    do_reboot = true;
-                }
-                let app_tex = Self::nav_icon_tex(ui.ctx(), cache, "AppBtn");
-                ui.add_space(4.0);
-                if sidebar_button(ui, "App Settings", app_tex.as_ref(), NavIcon::AppSettings, dash_page == DashPage::AppSettings) {
-                    nav_pick = Some(DashPage::AppSettings);
-                }
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tr("P A L I S A D E S"))
+                            .font(semibold(13.0))
+                            .color(GUI_TEXT),
+                    );
+                });
                 ui.add_space(16.0);
-                // Bordure droite 1 px de la sidebar (BorderThickness=0,0,1,0).
+                for cat in DASH_CATEGORIES {
+                    if rail_button(ui, dash_category_label(cat), dash_category_icon(cat), cat == active_cat) {
+                        cat_pick = Some(cat);
+                    }
+                }
                 let r = ui.max_rect();
                 ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, GUI_BORDER));
             });
+        if let Some(cat) = cat_pick {
+            // Cliquer une autre catégorie ouvre sa première page visible et
+            // vide la recherche globale ; recliquer la catégorie active ne
+            // change rien.
+            if cat != active_cat {
+                if let Some(first) = dash_first_page(cat, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
+                    self.dash_search.clear();
+                    nav_pick = Some(first);
+                }
+            }
+        }
+
+        // Sous-menu (2e colonne à gauche) : recherche globale + pages de la
+        // catégorie active, ou résultats de recherche sur toutes les pages.
+        let dash_page = self.dash_page;
+        {
+            let cache = &mut self.dash_logo;
+            egui::Panel::left("dash_nav_sub")
+                .exact_size(196.0)
+                .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
+                .show(ui, |ui| {
+                    ui.set_min_width(196.0);
+                    ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                    ui.add_space(14.0);
+                    // Recherche globale : toutes les pages (la recherche de la
+                    // page courante est en haut de la page, pas dans le menu).
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        let _ = arctic_text_edit(ui, &mut self.dash_search, 168.0, "Search all settings...");
+                    });
+                    ui.add_space(8.0);
+                    let query = self.dash_search.trim().to_lowercase();
+                    let searching = !query.is_empty();
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        let caption = if searching {
+                            crate::i18n::tr("All pages")
+                        } else {
+                            crate::i18n::tr(dash_category_label(active_cat))
+                        };
+                        ui.label(egui::RichText::new(caption).size(9.0).color(SMALL));
+                    });
+                    ui.add_space(6.0);
+                    let nav_h = (ui.available_height() - 124.0).max(100.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("dash_nav_scroll")
+                        .max_height(nav_h)
+                        .show(ui, |ui| {
+                            if searching {
+                                let results = dash_search_results(&query, true, dash_page);
+                                for (page, section, label) in &results {
+                                    if !page_visible_with(*page, nav_enabled.0, nav_enabled.1, nav_enabled.2) {
+                                        continue;
+                                    }
+                                    if search_result_row(ui, dash_page_title(*page), label) {
+                                        nav_pick = Some(*page);
+                                        nav_section = Some(section);
+                                        nav_label = Some(label);
+                                    }
+                                }
+                                let any_visible = results.iter().any(|(p, _, _)| {
+                                    page_visible_with(*p, nav_enabled.0, nav_enabled.1, nav_enabled.2)
+                                });
+                                if !any_visible {
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(14.0);
+                                        ui.label(egui::RichText::new(crate::i18n::tr("No matches")).size(11.0).color(MUTED));
+                                    });
+                                }
+                            } else {
+                                for (page, label, icon, key) in
+                                    dash_category_pages(active_cat, nav_enabled.0, nav_enabled.1, nav_enabled.2)
+                                {
+                                    let tex = Self::nav_icon_tex(ui.ctx(), cache, key);
+                                    ui.add_space(4.0);
+                                    if sidebar_button(ui, label, tex.as_ref(), icon, dash_page == page) {
+                                        nav_pick = Some(page);
+                                    }
+                                }
+                            }
+                        });
+                    let reboot_tex = Self::nav_icon_tex(ui.ctx(), cache, "RebootBtn");
+                    ui.add_space(4.0);
+                    if sidebar_button(ui, "Restart Palisades", reboot_tex.as_ref(), NavIcon::Reboot, false) {
+                        do_reboot = true;
+                    }
+                    ui.add_space(12.0);
+                    let r = ui.max_rect();
+                    ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, GUI_BORDER));
+                });
+        }
         if let Some(p) = nav_pick {
             self.dash_page = p;
             self.dash_page_search.clear();
@@ -10116,5 +10262,51 @@ mod tests {
         let strict_idle = dash_matching_sections_mode("idle", DashPage::Containers, true);
         assert!(strict_idle.contains(&"Behavior"));
         assert!(strict_idle.contains(&"Android Folder Settings"));
+    }
+
+    #[test]
+    fn dashboard_two_level_navigation_groups_pages() {
+        let all = [
+            DashPage::Dashboard,
+            DashPage::Containers,
+            DashPage::Defaults,
+            DashPage::DeskSettings,
+            DashPage::Snapshots,
+            DashPage::Themes,
+            DashPage::Plugins,
+            DashPage::Island,
+            DashPage::Macros,
+            DashPage::Ambient,
+            DashPage::AppSettings,
+        ];
+        for page in all {
+            let count = DASH_NAV_PAGES.iter().filter(|(_, p, _, _, _)| *p == page).count();
+            assert_eq!(count, 1, "page {:?} doit apparaitre une seule fois", page);
+            let cat = dash_category_of(page);
+            let pages = dash_category_pages(cat, true, true, true);
+            assert!(pages.iter().any(|(p, _, _, _)| *p == page));
+        }
+        for cat in DASH_CATEGORIES {
+            let pages = dash_category_pages(cat, true, true, true);
+            assert!(!pages.is_empty(), "categorie {:?} vide", cat);
+            let first = dash_first_page(cat, true, true, true).unwrap();
+            assert_eq!(dash_category_of(first), cat);
+        }
+        // Plugins desactives : le sous-menu Plugins ne garde que Plugins Manager.
+        let hidden = dash_category_pages(DashCategory::Plugins, false, false, false);
+        assert_eq!(
+            hidden.iter().map(|(p, _, _, _)| *p).collect::<Vec<_>>(),
+            vec![DashPage::Plugins]
+        );
+        assert_eq!(
+            dash_first_page(DashCategory::Plugins, false, false, false),
+            Some(DashPage::Plugins)
+        );
+        // Tous actifs : les 4 pages plugin dans l'ordre du sous-menu.
+        let shown = dash_category_pages(DashCategory::Plugins, true, true, true);
+        assert_eq!(shown.len(), 4);
+        assert_eq!(dash_category_of(DashPage::Ambient), DashCategory::Plugins);
+        assert_eq!(dash_category_of(DashPage::AppSettings), DashCategory::System);
+        assert_eq!(dash_category_of(DashPage::Themes), DashCategory::Appearance);
     }
 }
