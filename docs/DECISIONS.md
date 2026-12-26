@@ -604,3 +604,11 @@ Decision : dans la barre de recherche de page du dashboard, le bouton « Categor
 Raison : demande utilisateur : le bouton doit etre beaucoup plus mis en avant, juste en changeant la couleur, pour que l'utilisateur voie immediatement qu'il peut cliquer la pour ouvrir le menu des categories.
 
 Consequence : aucun changement fonctionnel ; 160 tests verts (+ 2 ignores) ; version 0.3.35. Validation visuelle par l'utilisateur a faire.
+
+## ADR-084 - Caracteres chinois : police de secours Microsoft YaHei + mojibake C1 (2026-12-26, accepte)
+
+Decision : `install_system_fonts` charge `C:\Windows\Fonts\msyh.ttc` (Microsoft YaHei) et l'ajoute en fin des familles Proportional et Monospace avant la capture du fallback (donc aussi present dans semibold et light). Dans `core/encoding.rs`, `cp1252_byte` mappe desormais tout U+0000..U+00FF vers son octet homonyme, y compris les controles C1 U+0080..U+009F qui representent les octets non definis de Windows-1252 (0x81, 0x8D, 0x8F, 0x90, 0x9D). Ajout de tests : mojibake UTF-8 chinois simple, double et mixte FR/chinois + chinois propre inchange, et rendu headless du nom `小米驹龘8E5一键解锁BL`.
+
+Raison : question utilisateur « et les caracteres chinois ? » apres le correctif mojibake 0.3.30. Les noms chinois propres n'etaient pas decodes (donc pas casses par encoding), mais aucune police de l'interface (Segoe UI, Segoe UI Symbol, polices par defaut egui) ne contient de glyphes CJK : le dossier chinois du Bureau s'affichait en cases/tofu. Par ailleurs le mojibake UTF-8 de textes chinois contient souvent les octets 0x8F/0x8D/0x81 qui revenaient en controles C1, refuses par l'ancien `cp1252_byte`, donc la reparation echouait pour le chinois.
+
+Consequence : environ +20 Mo de memoire pour les donnees de police (msyh.ttc), aucune dependance nouvelle ; 162 tests verts (+ 2 ignores) ; version 0.3.36. Verification visuelle par l'utilisateur (nom chinois sur le Bureau / dans les conteneurs).

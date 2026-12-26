@@ -1,5 +1,10 @@
 # Changelog
 
+### Caractères chinois : police de secours + mojibake C1 réparé (2026-12-26, 0.3.36)
+- **Affichage** : Microsoft YaHei (`msyh.ttc`) ajoutée en police de secours des familles proportional, monospace, semibold et light — les noms chinois/japonais/coréens (ex. le dossier `小米驹龘8E5一键解锁BL` du Bureau) ne rendent plus en cases vides.
+- **Réparation du mojibake chinois** : `cp1252_byte` accepte aussi les contrôles C1 U+0080..U+009F (octets 0x81/0x8D/0x8F/0x90/0x9D non définis en Windows-1252) ; un nom chinois UTF-8 relu en CP1252 (simple ou double couche) revient à l'original, le chinois propre reste intact.
+- Version 0.3.36 ; 162 tests verts (+ 2 ignorés ; 2 nouveaux tests : mojibake chinois simple/double + mixte, rendu headless du nom chinois) ; release à faire.
+
 ### Dashboard : bouton Catégories en accent plein (2026-12-25, 0.3.35)
 - **Bouton « Categories » / « Catégories » mis en avant** : fond accent plein (#7DD3FC) avec texte sombre et bordure accent, pour qu'on voie tout de suite qu'il faut cliquer là pour ouvrir le sommaire de la page. Même comportement qu'avant (ouvre/ferme le panneau des catégories à gauche).
 - Version 0.3.35 ; 160 tests verts (+ 2 ignorés) ; validation visuelle à faire par l'utilisateur.

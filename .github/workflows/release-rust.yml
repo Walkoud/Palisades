@@ -53,14 +53,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.35
+          name: Palisades Rust 0.3.36
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
             - Dashboard : sommaire de categories repliable dans chaque page (bouton « Categories » mis en avant, categories a gauche fermees par defaut, clic = defile et met en evidence la carte ou le reglage exact) ; sidebar d'origine conservee
             - Win+D / Show Desktop : l'overlay reste visible (repositionnement au-dessus du bureau, hook premier plan sans polling)
             - Memoire : fuite de threads SMTC corrigee (une seule requete en vol, backoff) ; icones plafonnees a 96 px
-            - Noms et chemins : caracteres speciaux / mojibake UTF-8 redecodes sans toucher les accents, le grec ou les emojis
+            - Noms et chemins : caracteres speciaux / mojibake UTF-8 redecodes sans toucher les accents, le grec ou les emojis ; caracteres chinois/japonais/correens affiches (police de secours Microsoft YaHei) et mojibake chinois repare (octets C1)
             - Multi-ecrans : overlay etendu au bureau virtuel complet, positions par signature d'ecran
             - Ambient Scene : 7 scenes procedurales + scenes personnalisees, planning horaire, fondus, cartes media, textes
             - Dynamic Island : widgets reels (Now Playing, horloge, systeme, radio, football, post-it), portails, options par widget, verre/acrylique

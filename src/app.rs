@@ -907,6 +907,19 @@ fn install_system_fonts(ctx: &egui::Context) {
             family.insert(pos, "segoe_ui_symbol".to_owned());
         }
     }
+    // Microsoft YaHei en secours : sans police CJK, les noms chinois (icones
+    // du bureau, raccourcis, noms de fichiers) rendent en cases vides/points.
+    if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\msyh.ttc") {
+        fonts.font_data.insert(
+            "microsoft_yahei".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push("microsoft_yahei".to_owned());
+            }
+        }
+    }
     // Famille "semibold" (Segoe UI Semibold) pour les titres du dashboard,
     // avec les polices de secours de la famille proportionnelle par défaut.
     let mut semibold: Vec<String> = Vec::new();
@@ -11406,6 +11419,18 @@ mod tests {
         assert_eq!(app.config.macros[0].hotkey, "Win+K");
         assert_eq!(app.macro_recording, None);
         hotkeys::cancel_record();
+    }
+
+    #[test]
+    fn renders_chinese_names_with_cjk_font_fallback() {
+        let ctx = test_ctx();
+        let out = test_frame(&ctx, (360.0, 60.0), |ui| {
+            ui.label("小米驹龘8E5一键解锁BL");
+        });
+        let found = out.shapes.iter().any(|cs| {
+            matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text().contains("小米"))
+        });
+        assert!(found, "texte chinois dessine avec la police de secours CJK");
     }
 
     #[test]

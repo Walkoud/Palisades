@@ -6,9 +6,12 @@
 use std::path::Path;
 
 /// Octet Windows-1252 correspondant a un caractere Unicode, si representable.
+/// Les octets non definis de CP1252 (0x81, 0x8D, 0x8F, 0x90, 0x9D) sont
+/// preserves par Windows sous forme de controles C1 (U+0081...) : ils
+/// reviennent au meme octet, indispensable pour l'UTF-8 chinois/japonais.
 fn cp1252_byte(ch: char) -> Option<u8> {
     let c = ch as u32;
-    if c < 0x80 || (0xA0..=0xFF).contains(&c) {
+    if c <= 0xFF {
         return Some(c as u8);
     }
     let b = match ch {
@@ -200,6 +203,25 @@ mod tests {
         ] {
             assert_eq!(repair_mojibake(s), s);
         }
+    }
+
+    #[test]
+    fn repairs_chinese_utf8_mojibake_and_keeps_clean_chinese() {
+        let clean = "小米驹龘8E5一键解锁BL";
+        // Le chinois propre traverse le decodeur sans etre modifie.
+        assert_eq!(repair_mojibake(clean), clean);
+        // UTF-8 relu en Windows-1252 (octets 0x8F etc. en controles C1).
+        let mangled = mangle_utf8_as_cp1252(clean);
+        assert_ne!(mangled, clean);
+        assert_eq!(repair_mojibake(&mangled), clean);
+        // Double couche : le chinois revient aussi.
+        let twice = mangle_utf8_as_cp1252(&mangled);
+        assert_eq!(repair_mojibake(&twice), clean);
+        // Melange francais + chinois.
+        assert_eq!(
+            repair_mojibake(&mangle_utf8_as_cp1252("café 小米 一键")),
+            "café 小米 一键"
+        );
     }
 
     #[test]
