@@ -1,5 +1,11 @@
 # Changelog
 
+### Win+D : overlay replacé après la transition du bureau (2026-12-27, 0.3.37)
+- **Cause** : au moment où Win+D change la fenêtre au premier plan, le shell n'a pas encore remonté Progman ; le hook replaçait l'overlay d'après un z-order transitoire (voisin = fenêtre IME cachée), puis le bureau remontait au-dessus → overlay masqué.
+- **Correctif** : `stack_overlay_above_desktop` colle désormais toujours l'overlay juste au-dessus de la fenêtre du bureau (avec l'Ambient intercalé derrière), sans heuristique « bureau remonté » ; après chaque événement premier plan / minimisation, le placement est réaffirmé 3 fois sans polling (≈180, 440, 700 ms) via `request_repaint_after` pour suivre la fin de l'animation Win+D.
+- Vérifié en runtime (sonde z-order) : avant `Overlay z237 > Progman z238`, pendant Win+D `Overlay z236 > Progman z237`, après restauration `Overlay z238 > Progman z239` — overlay au-dessus du bureau dans les 3 états.
+- Version 0.3.37 ; 162 tests verts (+ 2 ignorés) ; release/tag 0.3.37.
+
 ### Caractères chinois : police de secours + mojibake C1 réparé (2026-12-26, 0.3.36)
 - **Affichage** : Microsoft YaHei (`msyh.ttc`) ajoutée en police de secours des familles proportional, monospace, semibold et light — les noms chinois/japonais/coréens (ex. le dossier `小米驹龘8E5一键解锁BL` du Bureau) ne rendent plus en cases vides.
 - **Réparation du mojibake chinois** : `cp1252_byte` accepte aussi les contrôles C1 U+0080..U+009F (octets 0x81/0x8D/0x8F/0x90/0x9D non définis en Windows-1252) ; un nom chinois UTF-8 relu en CP1252 (simple ou double couche) revient à l'original, le chinois propre reste intact.

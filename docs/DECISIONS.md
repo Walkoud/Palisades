@@ -612,3 +612,11 @@ Decision : `install_system_fonts` charge `C:\Windows\Fonts\msyh.ttc` (Microsoft 
 Raison : question utilisateur « et les caracteres chinois ? » apres le correctif mojibake 0.3.30. Les noms chinois propres n'etaient pas decodes (donc pas casses par encoding), mais aucune police de l'interface (Segoe UI, Segoe UI Symbol, polices par defaut egui) ne contient de glyphes CJK : le dossier chinois du Bureau s'affichait en cases/tofu. Par ailleurs le mojibake UTF-8 de textes chinois contient souvent les octets 0x8F/0x8D/0x81 qui revenaient en controles C1, refuses par l'ancien `cp1252_byte`, donc la reparation echouait pour le chinois.
 
 Consequence : environ +20 Mo de memoire pour les donnees de police (msyh.ttc), aucune dependance nouvelle ; 162 tests verts (+ 2 ignores) ; version 0.3.36. Verification visuelle par l'utilisateur (nom chinois sur le Bureau / dans les conteneurs).
+
+## ADR-085 - Win+D : placement colle au bureau + reaffirmation differee (2026-12-27, accepte ; complete ADR-079)
+
+Decision : `stack_overlay_above_desktop` n'utilise plus l'heuristique « bureau remonte = voisin topmost » : il insere toujours `Palisades Overlay` juste au-dessus de la fenetre hote du bureau (`SetWindowPos(ov, Some(above_host))`, ou HWND_TOP si absent) et `Palisades Ambient Overlay` juste derriere l'overlay, que le bureau soit au fond ou remonte. Apres chaque evenement premier plan ou minimisation, `logic()` lance une reaffirmation differee sans polling : `overlay_restack_deadline` + `overlay_restack_left = 3`, appels a `stack_overlay_above_desktop` a ~180 ms, ~440 ms et ~700 ms via `ctx.request_repaint_after`.
+
+Raison : Win+D restait casse malgre 0.3.31. Sonde z-order pendant Win+D : le shell remonte Progman quelques centaines de ms apres l'evenement `EVENT_SYSTEM_FOREGROUND` ; a l'instant de l'evenement, le voisin de Progman est une fenetre IME cachee en bas du z-order, l'ancien code croyait le bureau non remonte et deplacait l'overlay tout en bas, puis Progman remontait au-dessus (z: Progman 31, Overlay 227). Le placement est desormais recalcule plusieurs fois pendant/apres la transition.
+
+Consequence : aucune dependance nouvelle ; 162 tests verts (+ 2 ignores) ; version 0.3.37. Verifie en runtime avec une sonde z-order : overlay au-dessus de Progman avant, pendant Win+D et apres restauration.

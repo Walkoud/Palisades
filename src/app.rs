@@ -606,6 +606,10 @@ struct PalisadesApp {
     portal_cache: HashMap<String, (Instant, Vec<Item>)>,
     quit_requested: bool,
     restore_phase: u8,
+    /// Reaffirmation differee du placement de l'overlay apres Win+D (le shell
+    /// remonte le bureau quelques centaines de ms apres l'evenement).
+    overlay_restack_deadline: Option<Instant>,
+    overlay_restack_left: u8,
     lock_new_pw: String,
     lock_confirm_pw: String,
     /// Animations de hauteur (collapse/expand) des containers.
@@ -3404,6 +3408,8 @@ impl PalisadesApp {
             portal_cache: HashMap::new(),
             quit_requested: false,
             restore_phase: 0,
+            overlay_restack_deadline: None,
+            overlay_restack_left: 0,
             lock_new_pw: String::new(),
             lock_confirm_pw: String::new(),
             container_anims: anim::HeightAnimator::default(),
@@ -10841,7 +10847,28 @@ impl eframe::App for PalisadesApp {
         let foreground_event = dwm::take_foreground_event();
         if minimize_event || foreground_event {
             dwm::stack_overlay_above_desktop();
+            // Win+D remonte le bureau apres coup (l'evenement de premier plan
+            // arrive parfois pendant la transition) : reaffirmer le placement
+            // a ~180 ms, ~440 ms et ~700 ms sans polling.
+            self.overlay_restack_left = 3;
+            self.overlay_restack_deadline = Some(Instant::now() + Duration::from_millis(180));
+            ctx.request_repaint_after(Duration::from_millis(180));
             ctx.request_repaint();
+        }
+        if let Some(deadline) = self.overlay_restack_deadline {
+            let now = Instant::now();
+            if now >= deadline {
+                dwm::stack_overlay_above_desktop();
+                self.overlay_restack_left = self.overlay_restack_left.saturating_sub(1);
+                if self.overlay_restack_left > 0 {
+                    self.overlay_restack_deadline = Some(now + Duration::from_millis(260));
+                    ctx.request_repaint_after(Duration::from_millis(260));
+                } else {
+                    self.overlay_restack_deadline = None;
+                }
+            } else {
+                ctx.request_repaint_after(deadline - now);
+            }
         }
         if minimize_event && self.restore_phase == 0 && !self.suspended {
             ctx.send_viewport_cmd_to(overlay_id(), egui::ViewportCommand::Visible(false));

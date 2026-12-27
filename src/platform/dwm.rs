@@ -408,52 +408,36 @@ pub fn stack_overlay_above_desktop() {
     };
     let amb = find_by_title("Palisades Ambient Overlay");
     unsafe {
-        let is_topmost = |h: HWND| (GetWindowLongPtrW(h, GWL_EXSTYLE) & 0x8) != 0;
         let above_host = GetWindow(host, GW_HWNDPREV)
             .ok()
             .filter(|h| !h.0.is_null());
-        // Le bureau est remonte (Win+D / Show Desktop) quand son voisin direct
-        // est une fenetre topmost (barre des taches...) ou qu'il est tout en haut
-        // de la bande normale. Sinon il est au fond sous les fenetres normales.
-        let host_raised = above_host.map_or(true, |h| is_topmost(h));
         let mut moved = false;
-        if host_raised {
-            // Overlay en haut de la bande non-topmost : au-dessus du bureau
-            // remonte, mais sous la barre des taches et les fenetres topmost.
-            let above_ov = GetWindow(ov, GW_HWNDPREV)
+        // Deja en place avec l'Ambient intercale (overlay > ambient > bureau) ?
+        let ambient_interleaved = match (amb, above_host) {
+            (Some(a), Some(above)) if above == a => GetWindow(a, GW_HWNDPREV)
                 .ok()
-                .filter(|h| !h.0.is_null());
-            let ov_at_top = above_ov.map_or(true, |h| is_topmost(h));
-            if !ov_at_top || is_topmost(ov) {
-                let _ = SetWindowPos(
-                    ov,
-                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOP),
-                    0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                );
-                moved = true;
-            }
-        } else if above_host != Some(ov) {
-            // Deja en place avec l'Ambient intercale (overlay > ambient > bureau) ?
-            let ambient_interleaved = match (amb, above_host) {
-                (Some(a), Some(above)) if above == a => GetWindow(a, GW_HWNDPREV)
-                    .ok()
-                    .filter(|h| !h.0.is_null())
-                    == Some(ov),
-                _ => false,
-            };
-            if !ambient_interleaved {
-                let insert = above_host.unwrap_or(
-                    windows::Win32::UI::WindowsAndMessaging::HWND_TOP,
-                );
-                let _ = SetWindowPos(
-                    ov,
-                    Some(insert),
-                    0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                );
-                moved = true;
-            }
+                .filter(|h| !h.0.is_null())
+                == Some(ov),
+            (None, Some(above)) if above == ov => true,
+            _ => false,
+        };
+        // Toujours coller l'overlay juste au-dessus du bureau, que le bureau
+        // soit au fond (fenetres normales par-dessus) ou remonte par Win+D
+        // (bureau en haut de la bande normale, sous les fenetres topmost).
+        // SetWindowPos(ov, above_host) insere ov derriere above_host, donc
+        // entre above_host et le bureau ; above_host topmost (barre des taches)
+        // => ov en haut de la bande non-topmost, au-dessus du bureau remonte.
+        if !ambient_interleaved && above_host != Some(ov) {
+            let insert = above_host.unwrap_or(
+                windows::Win32::UI::WindowsAndMessaging::HWND_TOP,
+            );
+            let _ = SetWindowPos(
+                ov,
+                Some(insert),
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            moved = true;
         }
         if let Some(a) = amb {
             let below_ov = GetWindow(ov, GW_HWNDNEXT)
@@ -471,9 +455,8 @@ pub fn stack_overlay_above_desktop() {
         }
         if moved {
             embed_log(&format!(
-                "stack_overlay_above_desktop: overlay replace au-dessus du bureau (host=0x{:X}, raised={}, above_host={:?})",
+                "stack_overlay_above_desktop: overlay replace au-dessus du bureau (host=0x{:X}, above_host={:?})",
                 host.0 as usize,
-                host_raised,
                 above_host.map(|h| h.0 as usize)
             ));
         }
