@@ -289,6 +289,8 @@ fn island_menu_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_island_menu"))}
 fn bar_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_np_bar"))}
+fn np_bar_menu_id() -> egui::ViewportId {
+    egui::ViewportId(Id::new("palisades_np_bar_menu"))}
 fn ambient_vp_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_ambient_screen"))}
 fn ambient_overlay_vp_id() -> egui::ViewportId {
@@ -736,6 +738,10 @@ struct PalisadesApp {
     desktop_rename: Option<DesktopRename>,
     /// Menu contextuel de la barre Now Playing (dessiné dans l'overlay plein écran).
     np_bar_menu: Option<Pos2>,
+    /// Drag horizontal de la barre Now Playing : (curseur overlay x, gauche initiale).
+    np_bar_drag: Option<(f32, f32)>,
+    /// Resize de la barre Now Playing : (curseur overlay x, largeur initiale).
+    np_bar_resize: Option<(f32, f32)>,
     /// Menu contextuel de l'Island : (position, déployé, widget actif).
     island_menu: Option<(Pos2, bool, String)>,
     /// Contexte egui de l'overlay (pour réveiller le menu depuis les autres viewports).
@@ -3504,6 +3510,8 @@ impl PalisadesApp {
             desktop_menu: None,
             desktop_rename: None,
             np_bar_menu: None,
+            np_bar_drag: None,
+            np_bar_resize: None,
             island_menu: None,
             overlay_ctx: None,
             copy_source_container: None,
@@ -4046,6 +4054,14 @@ impl PalisadesApp {
             "np_show_cover" => s.nowplaying_show_cover = !s.nowplaying_show_cover,
             "np_dark" => s.nowplaying_dark_mode = !s.nowplaying_dark_mode,
             "np_neutral" => s.nowplaying_neutral_colors = !s.nowplaying_neutral_colors,
+            "np_bar_center" => s.nowplaying_bar_pos_x = None,
+            "np_bar_reset" => {
+                s.nowplaying_bar_width = 580.0;
+                s.nowplaying_bar_height = 0.0;
+                s.nowplaying_bar_corner_radius = 20.0;
+                s.nowplaying_bar_full_width = false;
+                s.nowplaying_bar_pos_x = None;
+            }
             "np_bar_resize" => s.nowplaying_bar_show_resize_handle = !s.nowplaying_bar_show_resize_handle,
             "np_bar_full" => s.nowplaying_bar_full_width = !s.nowplaying_bar_full_width,
             "np_bar_hide_fs" => s.nowplaying_bar_hide_fullscreen = !s.nowplaying_bar_hide_fullscreen,
@@ -4068,6 +4084,19 @@ impl PalisadesApp {
                     s.nowplaying_layout = l.to_string();
                 } else if let Some(st) = id.strip_prefix("np_style:") {
                     s.nowplaying_style = st.to_string();
+                } else if let Some(v) = id.strip_prefix("np_bar_width:") {
+                    if let Ok(w) = v.parse::<f32>() {
+                        s.nowplaying_bar_width = w.clamp(320.0, 1600.0);
+                        s.nowplaying_bar_full_width = false;
+                    }
+                } else if let Some(v) = id.strip_prefix("np_bar_height:") {
+                    if let Ok(h) = v.parse::<f32>() {
+                        s.nowplaying_bar_height = h.clamp(0.0, 140.0);
+                    }
+                } else if let Some(v) = id.strip_prefix("np_bar_radius:") {
+                    if let Ok(r) = v.parse::<f32>() {
+                        s.nowplaying_bar_corner_radius = r.clamp(0.0, 60.0);
+                    }
                 } else if let Some(hex) = id.strip_prefix("np_accent:") {
                     s.nowplaying_accent_color = hex.to_string();
                 } else if let Some(hex) = id.strip_prefix("np_buttons:") {
@@ -4187,12 +4216,51 @@ impl PalisadesApp {
     }
     fn np_bar_menu_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
+        let width_cur = s.nowplaying_bar_width;
+        let width_menu = [420.0f32, 580.0, 760.0, 900.0, 1100.0]
+            .into_iter()
+            .map(|w| {
+                menu::Entry::check(
+                    &format!("np_bar_width:{}", w),
+                    &format!("{} px", w as i32),
+                    (width_cur - w).abs() < 0.5,
+                )
+            })
+            .collect();
+        let height_cur = s.nowplaying_bar_height;
+        let height_menu = [(0.0f32, "Auto (taskbar)"), (44.0, "Compact (44 px)"), (56.0, "Medium (56 px)"), (72.0, "Large (72 px)")]
+            .into_iter()
+            .map(|(h, label)| {
+                menu::Entry::check(
+                    &format!("np_bar_height:{}", h),
+                    label,
+                    (height_cur - h).abs() < 0.5 || (h <= 1.0 && height_cur <= 1.0),
+                )
+            })
+            .collect();
+        let rad_cur = s.nowplaying_bar_corner_radius;
+        let radius_menu = [0.0f32, 6.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0]
+            .into_iter()
+            .map(|r| {
+                menu::Entry::check(
+                    &format!("np_bar_radius:{}", r),
+                    &format!("{} px", r as i32),
+                    (rad_cur - r).abs() < 0.5,
+                )
+            })
+            .collect();
         let mut v = vec![
             menu::Entry::sub("Design", self.np_layout_entries()),
             menu::Entry::sub("Media Source", self.np_source_entries()),
             menu::Entry::sep(),
         ];
         v.extend(self.np_media_settings_entries());
+        v.push(menu::Entry::sep());
+        v.push(menu::Entry::sub("Bar width", width_menu));
+        v.push(menu::Entry::sub("Bar height", height_menu));
+        v.push(menu::Entry::sub("Bar corner radius", radius_menu));
+        v.push(menu::Entry::item("np_bar_center", "Center on taskbar"));
+        v.push(menu::Entry::item("np_bar_reset", "Reset bar size"));
         v.push(menu::Entry::sep());
         v.push(menu::Entry::check(
             "np_bar_resize",
@@ -7051,14 +7119,20 @@ impl PalisadesApp {
         if bar_visible {
             // Barre toujours sur le moniteur principal.
             let pr = self.primary_rect;
-            let bar_full = self.config.settings.nowplaying_bar_full_width;
-            let bar_w = if bar_full { pr.width() } else { 580.0f32.min(pr.width()) };
-            let bar_x = pr.left() + ((pr.width() - bar_w) / 2.0).max(0.0);
+            let st = &self.config.settings;
+            let (bar_w, left_rel) = nowplaying::bar_layout(
+                pr.width(),
+                st.nowplaying_bar_full_width,
+                st.nowplaying_bar_width,
+                st.nowplaying_bar_pos_x,
+            );
+            let bar_x = pr.left() + left_rel;
             // Ancree SUR la barre des taches : hauteur = celle de la barre des
-            // taches (work area -> bas d'ecran), collee au bas du moniteur principal.
+            // taches (work area -> bas d'ecran), ou hauteur personnalisee ; collee
+            // au bas du moniteur principal.
             let work_bottom_pts = (dwm::work_area_bottom() as f32 / ppp.max(0.01)).max(1.0);
             let taskbar_h = (pr.height() - work_bottom_pts).max(0.0);
-            let bar_h = if taskbar_h >= 24.0 { taskbar_h.clamp(44.0, 64.0) } else { 48.0 };
+            let bar_h = nowplaying::bar_height(pr.height(), taskbar_h, st.nowplaying_bar_height);
             let bar_y = ov_y + pr.top() + (pr.height() - bar_h).max(0.0);
             let app = &mut *self;
             ctx.show_viewport_immediate(
@@ -7078,6 +7152,70 @@ impl PalisadesApp {
                 },
             );
             dwm::cut_top_line("Palisades Now Playing");
+        }
+        // Menu contextuel de la barre Now Playing : popup always-on-top dedie
+        // (sinon il serait dessine dans l'overlay, sous la barre et la taskbar).
+        if let Some(mpos) = self.np_bar_menu {
+            if self.menu_fade_start.is_none() {
+                let entries = self.np_bar_menu_entries();
+                let (pw, ph) = menu::popup_size(ctx, &entries, 230.0);
+                let (sw_pt, sh_pt) = self.desk_size;
+                let px = (mpos.x - 8.0).clamp(0.0, (sw_pt - pw).max(0.0));
+                let py = (mpos.y - 8.0).clamp(0.0, (sh_pt - ph).max(0.0));
+                let entries_ref = &entries;
+                let clicked_cell = std::cell::RefCell::new(None::<String>);
+                let rect_cell = std::cell::RefCell::new(Rect::NOTHING);
+                ctx.show_viewport_immediate(
+                    np_bar_menu_id(),
+                    with_logo_icon(egui::ViewportBuilder::default())
+                        .with_title("Palisades Now Playing Menu")
+                        .with_decorations(false)
+                        .with_transparent(true)
+                        .with_taskbar(false)
+                        .with_always_on_top()
+                        .with_inner_size([pw, ph])
+                        .with_position([ov_x + px, ov_y + py]),
+                    |ctx2, _class| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                            .show(ctx2, |_ui| {});
+                        let (r, c) =
+                            menu::show(ctx2, Id::new("np_bar_menu"), Pos2::new(8.0, 8.0), entries_ref, 230.0);
+                        *rect_cell.borrow_mut() = r.translate(Vec2::new(px, py));
+                        let mut out = c;
+                        if out.is_none() {
+                            let click = ctx2.input(|i| {
+                                if i.pointer.any_click() {
+                                    i.pointer.interact_pos()
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(p) = click {
+                                if !r.contains(p) {
+                                    out = Some("__close".to_string());
+                                }
+                            }
+                        }
+                        *clicked_cell.borrow_mut() = out;
+                    },
+                );
+                let r = *rect_cell.borrow();
+                if r != Rect::NOTHING {
+                    self.menu_rect = Some(r);
+                }
+                let clicked = clicked_cell.borrow_mut().take();
+                if let Some(id) = clicked {
+                    if id == "__close" {
+                        self.np_bar_menu = None;
+                        self.menu_outside_since = None;
+                    } else {
+                        self.apply_np_global_menu(&id);
+                        self.np_bar_menu = None;
+                        self.menu_outside_since = None;
+                    }
+                }
+            }
         }
         prof_bar_ms = prof_t_bar.elapsed().as_secs_f64() * 1000.0;
         let prof_t_rest = Instant::now();
@@ -9670,6 +9808,13 @@ impl PalisadesApp {
                 &self.config.settings.nowplaying_accent_color,
                 &self.config.settings.nowplaying_buttons_color,
             );
+            let np_radius = g
+                .custom
+                .get("radius")
+                .or_else(|| g.custom.get("corner_radius"))
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(-1.0);
             let np_opts = nowplaying::NpOptions {
                 show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
                 show_controls: self.config.settings.nowplaying_show_controls,
@@ -9677,6 +9822,7 @@ impl PalisadesApp {
                 show_cover: self.config.settings.nowplaying_show_cover,
                 buttons: np_buttons_c,
                 style: np_style,
+                corner_radius: np_radius,
             };
             let fb_cfg = football_g::config_from_custom(
                 &g.custom,
@@ -10195,16 +10341,7 @@ impl PalisadesApp {
             }
         }
         // Menu contextuel de la barre Now Playing (affiché dans l'overlay plein écran).
-        if let Some(mpos) = self.np_bar_menu {
-            let entries = self.np_bar_menu_entries();
-            let (rect, clicked) = menu::show(ctx, Id::new("np_bar_menu"), mpos, &entries, 230.0);
-            self.menu_rect = Some(rect);
-            if let Some(id) = clicked {
-                self.apply_np_global_menu(&id);
-                self.np_bar_menu = None;
-                self.menu_outside_since = None;
-            }
-        }
+
         // Synchroniser les favoris radio vers la config persistée
         {
             let fav_urls: Vec<String> = self.radio.favorites.iter().map(|s| s.url.clone()).collect();
@@ -10943,6 +11080,7 @@ impl eframe::App for PalisadesApp {
         let foreground_event = dwm::take_foreground_event();
         if minimize_event || foreground_event {
             dwm::stack_overlay_above_desktop();
+            dwm::raise_floating_windows();
             // Win+D remonte le bureau apres coup (l'evenement de premier plan
             // arrive parfois pendant la transition) : reaffirmer le placement
             // a ~180 ms, ~440 ms et ~700 ms sans polling.
@@ -10955,6 +11093,7 @@ impl eframe::App for PalisadesApp {
             let now = Instant::now();
             if now >= deadline {
                 dwm::stack_overlay_above_desktop();
+                dwm::raise_floating_windows();
                 self.overlay_restack_left = self.overlay_restack_left.saturating_sub(1);
                 if self.overlay_restack_left > 0 {
                     self.overlay_restack_deadline = Some(now + Duration::from_millis(260));

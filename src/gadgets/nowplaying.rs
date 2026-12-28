@@ -137,6 +137,8 @@ pub struct NpOptions {
     pub show_cover: bool,
     pub buttons: egui::Color32,
     pub style: NpStyle,
+    /// Rayon des coins (0..=60) ; valeur négative = rayon auto de la surface.
+    pub corner_radius: f32,
 }
 
 impl Default for NpOptions {
@@ -148,6 +150,7 @@ impl Default for NpOptions {
             show_cover: true,
             buttons: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
             style: NpStyle::Glass,
+            corner_radius: -1.0,
         }
     }
 }
@@ -471,9 +474,22 @@ fn draw_glass_shell(
     }
 }
 
-/// Surface Mica : carte opaque et mate, grain fin, voiles doux, radius 12.
-fn draw_mica_shell(p: &Painter, card: Rect, bg: Color32, fg: Color32, accent: Color32) {
-    let rr = 12u8;
+/// Rayon effectif de la carte : surcharge utilisateur si fournie, sinon auto.
+fn effective_radius(style: NpStyle, card: Rect, override_r: f32) -> u8 {
+    let auto = match style {
+        NpStyle::Glass => (card.height() * 0.14).clamp(10.0, 18.0),
+        NpStyle::Mica => 12.0,
+        NpStyle::Transparent => 20.0,
+        NpStyle::Minimal => 0.0,
+    };
+    let r = if override_r >= 0.0 { override_r } else { auto };
+    let max_r = (card.height() * 0.5).min(card.width() * 0.5).max(0.0);
+    r.clamp(0.0, max_r).round() as u8
+}
+
+/// Surface Mica : carte opaque et mate, grain fin, voiles doux.
+fn draw_mica_shell(p: &Painter, card: Rect, radius: u8, bg: Color32, fg: Color32, accent: Color32) {
+    let rr = radius;
     let rad = CornerRadius::same(rr);
     p.rect_filled(card.translate(Vec2::new(0.0, 4.0)), rad, Color32::from_black_alpha(105));
     p.rect_filled(card.expand(1.0), CornerRadius::same(rr + 1), Color32::from_black_alpha(80));
@@ -539,7 +555,7 @@ fn draw_mica_shell(p: &Painter, card: Rect, bg: Color32, fg: Color32, accent: Co
     p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
     p.rect_stroke(
         card.shrink(1.0),
-        CornerRadius::same(rr - 1),
+        CornerRadius::same(rr.saturating_sub(1)),
         Stroke::new(1.0, Color32::from_black_alpha(90)),
         egui::StrokeKind::Inside,
     );
@@ -547,8 +563,8 @@ fn draw_mica_shell(p: &Painter, card: Rect, bg: Color32, fg: Color32, accent: Co
 }
 
 /// Surface Transparente : simple voile sombre, liseré blanc, aucun fond opaque.
-fn draw_transparent_shell(p: &Painter, card: Rect, fg: Color32) {
-    let rr = 20u8;
+fn draw_transparent_shell(p: &Painter, card: Rect, radius: u8, fg: Color32) {
+    let rr = radius;
     let rad = CornerRadius::same(rr);
     p.rect_filled(card.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(28));
     p.rect_filled(card, rad, Color32::from_rgba_unmultiplied(8, 10, 14, 34));
@@ -562,7 +578,7 @@ fn draw_transparent_shell(p: &Painter, card: Rect, fg: Color32) {
     p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(52)), egui::StrokeKind::Inside);
     p.rect_stroke(
         card.shrink(2.0),
-        CornerRadius::same(rr - 2),
+        CornerRadius::same(rr.saturating_sub(2)),
         Stroke::new(1.0, with_alpha(fg, 0.05)),
         egui::StrokeKind::Inside,
     );
@@ -576,14 +592,13 @@ fn draw_shell_style(
     accent: Color32,
     fg: Color32,
     top_cap: bool,
+    corner_override: f32,
 ) {
+    let radius = effective_radius(style, card, corner_override);
     match style {
-        NpStyle::Glass => {
-            let radius = (card.height() * 0.14).clamp(10.0, 18.0) as u8;
-            draw_glass_shell(p, card, radius, bg, accent, fg, top_cap);
-        }
-        NpStyle::Mica => draw_mica_shell(p, card, bg, fg, accent),
-        NpStyle::Transparent => draw_transparent_shell(p, card, fg),
+        NpStyle::Glass => draw_glass_shell(p, card, radius, bg, accent, fg, top_cap),
+        NpStyle::Mica => draw_mica_shell(p, card, radius, bg, fg, accent),
+        NpStyle::Transparent => draw_transparent_shell(p, card, radius, fg),
         NpStyle::Minimal => {}
     }
 }
@@ -977,7 +992,7 @@ pub fn draw_styled(
     };
     match layout_name {
         "Compact" => {
-            draw_shell_style(&p, card, style, bg, accent, fg, false);
+            draw_shell_style(&p, card, style, bg, accent, fg, false, opts.corner_radius);
             let left = card.left() + 10.0;
             let right = card.right() - 10.0;
             let cy = card.center().y;
@@ -1024,7 +1039,7 @@ pub fn draw_styled(
             }
         }
         "Fluent" => {
-            draw_shell_style(&p, card, style, bg, accent, fg, true);
+            draw_shell_style(&p, card, style, bg, accent, fg, true, opts.corner_radius);
             let pad = 14.0f32;
             let left = card.left() + pad;
             let right = card.right() - pad;
@@ -1093,7 +1108,7 @@ pub fn draw_styled(
         }
         "Taskbar" | "TaskbarSlim" => {
             let slim = layout_name == "TaskbarSlim";
-            draw_shell_style(&p, card, style, bg, accent, fg, false);
+            draw_shell_style(&p, card, style, bg, accent, fg, false, opts.corner_radius);
             let scale = if slim { 0.78 } else { 1.0 };
             let left = card.left() + 8.0;
             let right = card.right() - 8.0;
@@ -1152,7 +1167,7 @@ pub fn draw_styled(
         }
         _ => {
             // Classic : pochette a gauche, textes, transport, barre de progression.
-            draw_shell_style(&p, card, style, bg, accent, fg, true);
+            draw_shell_style(&p, card, style, bg, accent, fg, true, opts.corner_radius);
             let left = card.left() + 12.0;
             let right = card.right() - 12.0;
             let info_top = card.top() + 10.0;
@@ -1221,6 +1236,33 @@ pub fn draw_styled(
     }
 }
 
+/// Largeur et bord gauche (relatif au moniteur principal) de la barre Now
+/// Playing posée sur la barre des tâches. Largeur bornée à 320..=largeur
+/// écran ; `pos_x == None` = centrée ; en pleine largeur, bord gauche à 0.
+pub fn bar_layout(primary_w: f32, full_width: bool, width: f32, pos_x: Option<f32>) -> (f32, f32) {
+    let pw = primary_w.max(1.0);
+    if full_width {
+        return (pw, 0.0);
+    }
+    let w = width.clamp(320.0, pw.max(320.0)).min(pw);
+    let max_x = (pw - w).max(0.0);
+    let left = pos_x.unwrap_or(max_x * 0.5).clamp(0.0, max_x);
+    (w, left)
+}
+
+/// Hauteur de la barre Now Playing : 0 = hauteur de la barre des tâches
+/// (bornée 44..=64), sinon hauteur personnalisée 32..=140 plafonnée à l'écran.
+pub fn bar_height(primary_h: f32, taskbar_h: f32, custom_h: f32) -> f32 {
+    let ph = primary_h.max(1.0);
+    if custom_h > 1.0 {
+        custom_h.clamp(32.0, 140.0).min(ph)
+    } else if taskbar_h >= 24.0 {
+        taskbar_h.clamp(44.0, 64.0)
+    } else {
+        48.0
+    }
+}
+
 fn fmt_time(sec: f64) -> String {
     let s = sec.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
@@ -1237,6 +1279,26 @@ mod tests {
         assert_eq!(pretty_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
         assert_eq!(pretty_app("vlc.exe"), "VLC");
         assert_eq!(pretty_app(""), "");
+    }
+
+    #[test]
+    fn bar_layout_and_height_rules() {
+        // Centrée par défaut, largeur libre bornée.
+        assert_eq!(bar_layout(2560.0, false, 580.0, None), (580.0, 990.0));
+        // Position explicite conservée si elle reste dans l'écran.
+        assert_eq!(bar_layout(2560.0, false, 600.0, Some(120.0)), (600.0, 120.0));
+        // Position et largeur hors bornes : ramenées dans le moniteur.
+        assert_eq!(bar_layout(1920.0, false, 5000.0, Some(400.0)), (1920.0, 0.0));
+        assert_eq!(bar_layout(2560.0, false, 100.0, Some(-50.0)), (320.0, 0.0));
+        assert_eq!(bar_layout(2560.0, false, 580.0, Some(99999.0)), (580.0, 1980.0));
+        // Pleine largeur : occupe tout le moniteur, bord gauche 0.
+        assert_eq!(bar_layout(2560.0, true, 580.0, Some(300.0)), (2560.0, 0.0));
+        // Hauteurs : auto = barre des tâches, custom bornée.
+        assert_eq!(bar_height(1440.0, 48.0, 0.0), 48.0);
+        assert_eq!(bar_height(1440.0, 10.0, 0.0), 48.0);
+        assert_eq!(bar_height(1080.0, 48.0, 72.0), 72.0);
+        assert_eq!(bar_height(100.0, 48.0, 120.0), 100.0);
+        assert_eq!(bar_height(1440.0, 48.0, 500.0), 140.0);
     }
 
     #[test]

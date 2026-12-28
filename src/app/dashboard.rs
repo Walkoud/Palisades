@@ -7815,6 +7815,35 @@ impl PalisadesApp {
                 changed = true;
             }
             ui.add_space(6.0);
+            field_label(ui, "Taskbar bar");
+            if ui
+                .add(egui::Slider::new(&mut settings.nowplaying_bar_width, 320.0..=1100.0).text("Width"))
+                .changed()
+            {
+                settings.nowplaying_bar_full_width = false;
+                changed = true;
+            }
+            if ui
+                .add(egui::Slider::new(&mut settings.nowplaying_bar_height, 0.0..=120.0).text("Height (0 = taskbar)"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(
+                    egui::Slider::new(&mut settings.nowplaying_bar_corner_radius, 0.0..=40.0)
+                        .text("Corner radius"),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            changed |= arctic_switch(ui, &mut settings.nowplaying_bar_full_width, "Full width");
+            if ui.button("Center on taskbar").clicked() {
+                settings.nowplaying_bar_pos_x = None;
+                changed = true;
+            }
+            ui.add_space(6.0);
             field_label(ui, "Layout");
             egui::ComboBox::from_id_salt("w_np_layout")
                 .width(ui.available_width())
@@ -9821,6 +9850,12 @@ impl PalisadesApp {
                                             &self.config.settings.nowplaying_accent_color,
                                             &self.config.settings.nowplaying_buttons_color,
                                         );
+                                        let np_island_radius = active_custom
+                                            .get("radius")
+                                            .or_else(|| active_custom.get("corner_radius"))
+                                            .and_then(|v| v.as_f64())
+                                            .map(|v| v as f32)
+                                            .unwrap_or(-1.0);
                                         let np_opts = nowplaying::NpOptions {
                                             show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
                                             show_controls: self.config.settings.nowplaying_show_controls,
@@ -9828,6 +9863,7 @@ impl PalisadesApp {
                                             show_cover: self.config.settings.nowplaying_show_cover,
                                             buttons: np_buttons_c,
                                             style: np_style,
+                                            corner_radius: np_island_radius,
                                         };
                                         nowplaying::draw_styled(
                                             ui,
@@ -10175,6 +10211,7 @@ impl PalisadesApp {
         let show_app = st.nowplaying_show_app_label;
         let show_seek = st.nowplaying_show_seek_bar;
         let show_resize = st.nowplaying_bar_show_resize_handle;
+        let cfg_bar_radius = st.nowplaying_bar_corner_radius;
         let (bar_style, bar_bg, bar_fg, bar_accent, bar_buttons) = nowplaying::resolve_style(
             &st.nowplaying_style,
             st.nowplaying_neutral_colors,
@@ -10185,10 +10222,14 @@ impl PalisadesApp {
             &st.nowplaying_buttons_color,
         );
         let bar_bg = Color32::from_rgba_unmultiplied(bar_bg.r(), bar_bg.g(), bar_bg.b(), 238);
-        let layout = st.nowplaying_layout.to_lowercase();
+        let layout = self.config.settings.nowplaying_layout.to_lowercase();
         let slim = layout == "taskbarslim" || layout == "compact";
         let mut close_bar = false;
         let mut seek_to: Option<f64> = None;
+        let ppp = ctx.pixels_per_point().max(0.01);
+        let (ccx, _ccy) = crate::platform::dwm::cursor_pos();
+        let cursor_overlay_x = ccx / ppp - self.desk_origin.0;
+        let primary_down = ctx.input(|i| i.pointer.primary_down());
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
@@ -10197,31 +10238,112 @@ impl PalisadesApp {
                 let vpad = if full.height() <= 56.0 { 1.0 } else { 3.0 };
                 let area = full.shrink2(Vec2::new(4.0, vpad));
                 let p = ui.painter().clone();
+
+                // ----- Déplacement horizontal + poignée de resize -----
+                let pr = self.primary_rect;
+                let full_width = self.config.settings.nowplaying_bar_full_width;
+                let (cur_w, cur_left_rel) = nowplaying::bar_layout(
+                    pr.width(),
+                    full_width,
+                    self.config.settings.nowplaying_bar_width,
+                    self.config.settings.nowplaying_bar_pos_x,
+                );
+                let max_left = (pr.width() - cur_w).max(0.0);
+
+                if let Some((sx, sw)) = self.np_bar_resize {
+                    if primary_down {
+                        let new_w = (sw + (cursor_overlay_x - sx))
+                            .clamp(320.0, pr.width().max(320.0))
+                            .min(pr.width().max(320.0));
+                        let ml = (pr.width() - new_w).max(0.0);
+                        let left = self
+                            .config
+                            .settings
+                            .nowplaying_bar_pos_x
+                            .unwrap_or(ml * 0.5)
+                            .clamp(0.0, ml);
+                        self.config.settings.nowplaying_bar_width = new_w;
+                        self.config.settings.nowplaying_bar_pos_x = Some(left);
+                        self.config.settings.nowplaying_bar_full_width = false;
+                        self.mark_dirty();
+                        ui.ctx().request_repaint();
+                    } else {
+                        self.np_bar_resize = None;
+                    }
+                }
+                if self.np_bar_resize.is_none() {
+                    if let Some((sx, sl)) = self.np_bar_drag {
+                        if primary_down {
+                            let new_left = (sl + (cursor_overlay_x - sx)).clamp(0.0, max_left);
+                            self.config.settings.nowplaying_bar_pos_x = Some(new_left);
+                            self.mark_dirty();
+                            ui.ctx().request_repaint();
+                        } else {
+                            self.np_bar_drag = None;
+                        }
+                    }
+                }
+
+                // Fond : glisser pour déplacer la barre dans la taskbar.
+                let bg_resp = ui.interact(area, ui.id().with("npbar_bg"), Sense::click_and_drag());
+                if bg_resp.double_clicked() && !full_width {
+                    self.config.settings.nowplaying_bar_pos_x = None;
+                    self.mark_dirty();
+                    ui.ctx().request_repaint();
+                }
+                if bg_resp.drag_started() && self.np_bar_resize.is_none() && !full_width {
+                    self.np_bar_drag = Some((cursor_overlay_x, cur_left_rel));
+                }
+                if bg_resp.hovered() {
+                    ui.ctx().set_cursor_icon(if self.np_bar_drag.is_some() {
+                        egui::CursorIcon::Grabbing
+                    } else if full_width {
+                        egui::CursorIcon::Default
+                    } else {
+                        egui::CursorIcon::Grab
+                    });
+                }
+
+                // Rayon des coins réglable, borné à la moitié de la hauteur.
+                let max_r = (area.height() * 0.5).min(area.width() * 0.5).max(0.0);
+                let bar_r = cfg_bar_radius.clamp(0.0, 60.0).min(max_r).round() as u8;
+                let rad = CornerRadius::same(bar_r);
                 match bar_style {
                     nowplaying::NpStyle::Minimal => {}
                     nowplaying::NpStyle::Glass => {
-                        let rad = CornerRadius::same(24);
                         p.rect_filled(area.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(90));
                         p.rect_filled(area, rad, bar_bg);
                         let mut gloss = area;
                         gloss.set_height((area.height() * 0.5).max(1.0));
-                        p.rect_filled(gloss, CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 }, Color32::from_white_alpha(10));
+                        p.rect_filled(
+                            gloss,
+                            CornerRadius { nw: bar_r, ne: bar_r, sw: 0, se: 0 },
+                            Color32::from_white_alpha(10),
+                        );
                         p.rect_stroke(
                             area,
                             rad,
                             Stroke::new(1.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 120)),
                             egui::StrokeKind::Inside,
                         );
-                        p.rect_filled(
-                            Rect::from_min_size(Pos2::new(area.left() + 3.0, area.top() + 12.0), Vec2::new(2.0, area.height() - 24.0)),
-                            CornerRadius::same(1),
-                            Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 200),
-                        );
+                        if bar_r >= 4 {
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(area.left() + 3.0, area.top() + 12.0),
+                                    Vec2::new(2.0, (area.height() - 24.0).max(4.0)),
+                                ),
+                                CornerRadius::same(1),
+                                Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 200),
+                            );
+                        }
                     }
                     nowplaying::NpStyle::Mica => {
-                        let rad = CornerRadius::same(12);
                         p.rect_filled(area.translate(Vec2::new(0.0, 3.0)), rad, Color32::from_black_alpha(100));
-                        p.rect_filled(area.expand(1.0), CornerRadius::same(13), Color32::from_black_alpha(75));
+                        p.rect_filled(
+                            area.expand(1.0),
+                            CornerRadius::same(bar_r.saturating_add(1)),
+                            Color32::from_black_alpha(75),
+                        );
                         let t = 0.20f32;
                         let base = Color32::from_rgb(
                             (bar_bg.r() as f32 * (1.0 - t) + 36.0 * t) as u8,
@@ -10231,61 +10353,101 @@ impl PalisadesApp {
                         p.rect_filled(area, rad, Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 248));
                         let mut gloss = area;
                         gloss.set_height((area.height() * 0.5).max(1.0));
-                        p.rect_filled(gloss, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, Color32::from_white_alpha(7));
+                        p.rect_filled(
+                            gloss,
+                            CornerRadius { nw: bar_r, ne: bar_r, sw: 0, se: 0 },
+                            Color32::from_white_alpha(7),
+                        );
                         p.rect_stroke(area, rad, Stroke::new(1.0, Color32::from_white_alpha(28)), egui::StrokeKind::Inside);
-                        p.rect_stroke(area.shrink(1.0), CornerRadius::same(11), Stroke::new(1.0, Color32::from_black_alpha(90)), egui::StrokeKind::Inside);
+                        p.rect_stroke(
+                            area.shrink(1.0),
+                            CornerRadius::same(bar_r.saturating_sub(1)),
+                            Stroke::new(1.0, Color32::from_black_alpha(90)),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                     nowplaying::NpStyle::Transparent => {
-                        let rad = CornerRadius::same(20);
                         p.rect_filled(area.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(32));
                         p.rect_filled(area, rad, Color32::from_rgba_unmultiplied(8, 10, 14, 64));
                         let mut gloss = area;
                         gloss.set_height((area.height() * 0.45).max(1.0));
-                        p.rect_filled(gloss, CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, Color32::from_white_alpha(6));
+                        p.rect_filled(
+                            gloss,
+                            CornerRadius { nw: bar_r, ne: bar_r, sw: 0, se: 0 },
+                            Color32::from_white_alpha(6),
+                        );
                         p.rect_stroke(area, rad, Stroke::new(1.0, Color32::from_white_alpha(44)), egui::StrokeKind::Inside);
                     }
                 }
-                let cover_sz = if slim { 28.0 } else { 36.0 };
-                let cover_x = area.left() + 14.0;
+
+                // Échelle du contenu selon la hauteur (la barre peut être étirée).
+                let h = area.height();
+                let k = (h / 46.0).clamp(0.70, 2.4);
+                let ck = k.min(1.7);
+                let cover_base = if slim { 28.0 } else { 36.0 };
+                let cover_sz = (cover_base * k).min(h - 8.0).clamp(16.0, (h - 6.0).max(16.0));
+                let cover_x = area.left() + 14.0 * ck.min(1.35);
                 let cover_rect = Rect::from_min_size(
                     Pos2::new(cover_x, area.center().y - cover_sz * 0.5),
                     Vec2::new(cover_sz, cover_sz),
                 );
-                let mut text_left = area.left() + 20.0;
+                let mut text_left = area.left() + 20.0 * ck.min(1.2);
                 if show_cover {
                     nowplaying::draw_cover(ui, &media, tex.as_ref(), cover_rect, bar_accent, bar_fg);
-                    text_left = cover_rect.right() + 12.0;
+                    text_left = cover_rect.right() + 12.0 * ck.min(1.3);
                 }
-                // Droite : X, poignee, controles.
-                let xr = Rect::from_center_size(Pos2::new(area.right() - 16.0, area.center().y), Vec2::new(22.0, 22.0));
+                let right_pad = 16.0 * ck.min(1.25);
+                let x_size = (22.0 * ck).clamp(18.0, 34.0);
+                let xr = Rect::from_center_size(Pos2::new(area.right() - right_pad, area.center().y), Vec2::splat(x_size));
                 let x_resp = ui.interact(xr, ui.id().with("npbar_close"), Sense::click());
                 if x_resp.hovered() {
-                    p.circle_filled(xr.center(), 11.0, Color32::from_rgba_unmultiplied(220, 70, 80, 200));
+                    p.circle_filled(xr.center(), x_size * 0.5, Color32::from_rgba_unmultiplied(220, 70, 80, 200));
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let xc = if x_resp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(150) };
-                p.line_segment([xr.center() + Vec2::new(-4.0, -4.0), xr.center() + Vec2::new(4.0, 4.0)], Stroke::new(1.6, xc));
-                p.line_segment([xr.center() + Vec2::new(4.0, -4.0), xr.center() + Vec2::new(-4.0, 4.0)], Stroke::new(1.6, xc));
+                let xg = 4.0 * ck.min(1.3);
+                let xw = (1.6 * ck.min(1.4)).max(1.2);
+                p.line_segment([xr.center() + Vec2::new(-xg, -xg), xr.center() + Vec2::new(xg, xg)], Stroke::new(xw, xc));
+                p.line_segment([xr.center() + Vec2::new(xg, -xg), xr.center() + Vec2::new(-xg, xg)], Stroke::new(xw, xc));
                 if x_resp.clicked() {
                     close_bar = true;
                 }
-                let mut right_limit = xr.left() - 6.0;
+                let mut right_limit = xr.left() - 6.0 * ck.min(1.3);
                 if show_resize {
-                    let hr = Rect::from_center_size(Pos2::new(right_limit - 7.0, area.center().y), Vec2::new(12.0, 26.0));
-                    for i in 0..3 {
-                        let y = hr.center().y - 6.0 + i as f32 * 6.0;
-                        p.circle_filled(Pos2::new(hr.center().x, y), 1.4, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 160));
+                    let hr = Rect::from_center_size(
+                        Pos2::new(right_limit - 7.0 * ck.min(1.3), area.center().y),
+                        Vec2::new((12.0 * ck).clamp(12.0, 22.0), (area.height() - 10.0).max(18.0)),
+                    );
+                    let hr_resp = ui.interact(hr, ui.id().with("npbar_resize"), Sense::drag());
+                    if hr_resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        p.rect_filled(hr, CornerRadius::same(5), Color32::from_white_alpha(22));
                     }
-                    right_limit = hr.left() - 6.0;
+                    for i in 0..3 {
+                        let y = hr.center().y - 6.0 * ck.min(1.3) + i as f32 * 6.0 * ck.min(1.3);
+                        p.circle_filled(
+                            Pos2::new(hr.center().x, y),
+                            (1.4 * ck.min(1.5)).max(1.1),
+                            Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 175),
+                        );
+                    }
+                    if hr_resp.drag_started() {
+                        self.config.settings.nowplaying_bar_full_width = false;
+                        self.config.settings.nowplaying_bar_pos_x = Some(cur_left_rel);
+                        self.np_bar_resize = Some((cursor_overlay_x, cur_w));
+                        self.np_bar_drag = None;
+                    }
+                    right_limit = hr.left() - 4.0 * ck.min(1.2);
                 }
                 let mut controls_left = right_limit;
                 if show_controls && !media.is_empty() {
-                    let play_r = if slim { 14.0 } else { 15.0 };
-                    let side_r = if slim { 12.0 } else { 13.0 };
-                    let gap = 4.0;
-                    let play_c = Pos2::new(right_limit - play_r, area.center().y);
-                    let next_c = Pos2::new(play_c.x - play_r - gap - side_r, area.center().y);
-                    let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, area.center().y);
+                    let play_r = (if slim { 14.0 * k } else { 15.0 * k }).min(h * 0.42);
+                    let side_r = ((if slim { 12.0 } else { 13.0 }) * k).min(h * 0.34);
+                    let gap = 4.0 * k;
+                    let cy = area.center().y;
+                    let play_c = Pos2::new(right_limit - play_r, cy);
+                    let next_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
+                    let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, cy);
                     for (kind, center, radius) in [
                         (0u8, prev_c, side_r),
                         (1u8, play_c, play_r + 1.0),
@@ -10295,31 +10457,85 @@ impl PalisadesApp {
                         let resp = ui.interact(r, ui.id().with(("npbar_ctrl", kind)), Sense::click());
                         if kind == 1 {
                             let play_col = if resp.hovered() {
-                                Color32::from_rgb(bar_accent.r().saturating_add(22), bar_accent.g().saturating_add(18), bar_accent.b().saturating_add(12))
+                                Color32::from_rgb(
+                                    bar_accent.r().saturating_add(22),
+                                    bar_accent.g().saturating_add(18),
+                                    bar_accent.b().saturating_add(12),
+                                )
                             } else {
                                 bar_accent
                             };
                             p.circle_filled(center + Vec2::new(0.0, 2.0), radius + 1.0, Color32::from_black_alpha(70));
-                            p.circle_filled(center, radius + 4.5, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 38));
+                            p.circle_filled(
+                                center,
+                                radius + 4.5 * k.min(1.4),
+                                Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 38),
+                            );
                             p.circle_filled(center, radius, play_col);
                             p.circle_filled(center + Vec2::new(0.0, -radius * 0.30), radius * 0.68, Color32::from_white_alpha(26));
                             let ink = nowplaying::ink_on(play_col);
+                            let u = radius / 16.0;
                             if media.playing {
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-3.0, 0.0), Vec2::new(2.8, 10.5)), CornerRadius::same(1), ink);
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(3.0, 0.0), Vec2::new(2.8, 10.5)), CornerRadius::same(1), ink);
+                                p.rect_filled(
+                                    Rect::from_center_size(center + Vec2::new(-3.0 * u, 0.0), Vec2::new(2.8 * u, 10.5 * u)),
+                                    CornerRadius::same(1),
+                                    ink,
+                                );
+                                p.rect_filled(
+                                    Rect::from_center_size(center + Vec2::new(3.0 * u, 0.0), Vec2::new(2.8 * u, 10.5 * u)),
+                                    CornerRadius::same(1),
+                                    ink,
+                                );
                             } else {
-                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-3.8, -6.2), center + Vec2::new(6.2, 0.0), center + Vec2::new(-3.8, 6.2)], ink, Stroke::NONE));
+                                p.add(egui::Shape::convex_polygon(
+                                    vec![
+                                        center + Vec2::new(-3.8 * u, -6.2 * u),
+                                        center + Vec2::new(6.2 * u, 0.0),
+                                        center + Vec2::new(-3.8 * u, 6.2 * u),
+                                    ],
+                                    ink,
+                                    Stroke::NONE,
+                                ));
                             }
                         } else {
                             let bg_a = if resp.hovered() { 44 } else { 18 };
                             p.circle_filled(center, radius, Color32::from_white_alpha(bg_a));
-                            let ic = if bar_buttons.a() == 0 { bar_fg } else { Color32::from_rgba_unmultiplied(bar_buttons.r(), bar_buttons.g(), bar_buttons.b(), 235) };
-                            if kind == 0 {
-                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-4.5, 0.0), center + Vec2::new(1.5, -5.0), center + Vec2::new(1.5, 5.0)], ic, Stroke::NONE));
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-5.0, 0.0), Vec2::new(1.8, 9.5)), CornerRadius::ZERO, ic);
+                            let ic = if bar_buttons.a() == 0 {
+                                bar_fg
                             } else {
-                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(4.5, 0.0), center + Vec2::new(-1.5, -5.0), center + Vec2::new(-1.5, 5.0)], ic, Stroke::NONE));
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(5.0, 0.0), Vec2::new(1.8, 9.5)), CornerRadius::ZERO, ic);
+                                Color32::from_rgba_unmultiplied(bar_buttons.r(), bar_buttons.g(), bar_buttons.b(), 235)
+                            };
+                            let u = radius / 13.0;
+                            if kind == 0 {
+                                p.add(egui::Shape::convex_polygon(
+                                    vec![
+                                        center + Vec2::new(-4.5 * u, 0.0),
+                                        center + Vec2::new(1.5 * u, -5.0 * u),
+                                        center + Vec2::new(1.5 * u, 5.0 * u),
+                                    ],
+                                    ic,
+                                    Stroke::NONE,
+                                ));
+                                p.rect_filled(
+                                    Rect::from_center_size(center + Vec2::new(-5.0 * u, 0.0), Vec2::new(1.8 * u, 9.5 * u)),
+                                    CornerRadius::ZERO,
+                                    ic,
+                                );
+                            } else {
+                                p.add(egui::Shape::convex_polygon(
+                                    vec![
+                                        center + Vec2::new(4.5 * u, 0.0),
+                                        center + Vec2::new(-1.5 * u, -5.0 * u),
+                                        center + Vec2::new(-1.5 * u, 5.0 * u),
+                                    ],
+                                    ic,
+                                    Stroke::NONE,
+                                ));
+                                p.rect_filled(
+                                    Rect::from_center_size(center + Vec2::new(5.0 * u, 0.0), Vec2::new(1.8 * u, 9.5 * u)),
+                                    CornerRadius::ZERO,
+                                    ic,
+                                );
                             }
                         }
                         if resp.hovered() {
@@ -10333,7 +10549,7 @@ impl PalisadesApp {
                             };
                         }
                     }
-                    controls_left = prev_c.x - side_r - 8.0;
+                    controls_left = prev_c.x - side_r - 8.0 * ck.min(1.3);
                 }
                 let info_right = controls_left.max(text_left + 20.0);
                 let info_w = (info_right - text_left).max(20.0);
@@ -10342,25 +10558,26 @@ impl PalisadesApp {
                         Pos2::new(text_left, area.center().y),
                         Align2::LEFT_CENTER,
                         &crate::i18n::tr("No media playing"),
-                        semibold(12.0),
+                        semibold((12.0 * k).min(24.0)),
                         Color32::from_white_alpha(150),
                     );
                 } else {
-                    let chars = ((info_w / (if slim { 5.8 } else { 6.7 })) as usize).clamp(8, 48);
+                    let title_size = (if slim { 11.5 } else { 13.0 }) * k;
+                    let sub_size = 10.5 * k;
+                    let chars = ((info_w / (title_size * 0.52)) as usize).clamp(8, 60);
                     let title = truncate_name(&media.title, chars);
                     let show_bar = show_seek && media.duration_s > 0.0;
                     let title_y = if show_bar {
-                        area.center().y - if slim { 3.0 } else { 7.0 }
+                        area.center().y - (if slim { 3.0 } else { 7.0 }) * k
                     } else if !slim {
-                        area.center().y - 5.0
+                        area.center().y - 5.0 * k
                     } else {
                         area.center().y
                     };
-                    let title_size = if slim { 11.5 } else { 13.0 };
                     p.text(Pos2::new(text_left, title_y), Align2::LEFT_CENTER, &title, semibold(title_size), bar_fg);
                     if !slim {
-                        let sub_y = title_y + 15.5;
-                        let sub_f = FontId::proportional(10.5);
+                        let sub_y = title_y + 15.5 * k;
+                        let sub_f = FontId::proportional(sub_size);
                         let artist_txt = truncate_name(&media.artist, chars);
                         p.text(
                             Pos2::new(text_left, sub_y),
@@ -10370,20 +10587,14 @@ impl PalisadesApp {
                             Color32::from_white_alpha(150),
                         );
                         if show_app && !media.app.is_empty() {
-                            let aw = p
-                                .layout_no_wrap(artist_txt.clone(), sub_f.clone(), Color32::WHITE)
-                                .size()
-                                .x;
+                            let aw = p.layout_no_wrap(artist_txt.clone(), sub_f.clone(), Color32::WHITE).size().x;
                             let app_name = nowplaying::pretty_app(&media.app);
                             if !app_name.is_empty() {
                                 let sep = "  ·  ";
-                                let sep_w = p
-                                    .layout_no_wrap(sep.to_string(), sub_f.clone(), Color32::WHITE)
-                                    .size()
-                                    .x;
+                                let sep_w = p.layout_no_wrap(sep.to_string(), sub_f.clone(), Color32::WHITE).size().x;
                                 let avail = info_right - text_left - aw - sep_w - 2.0;
                                 if avail > 22.0 {
-                                    let app_max_chars = ((avail / 5.4) as usize).clamp(3, 18);
+                                    let app_max_chars = ((avail / (sub_size * 0.52)) as usize).clamp(3, 18);
                                     let app_txt = truncate_name(&app_name, app_max_chars);
                                     p.text(
                                         Pos2::new(text_left + aw, sub_y),
@@ -10405,23 +10616,30 @@ impl PalisadesApp {
                     }
                     if show_bar {
                         let frac = (media.position_s / media.duration_s).clamp(0.0, 1.0) as f32;
-                        let bar_y = area.bottom()
-                            - if full.height() <= 56.0 {
-                                4.5
-                            } else if slim {
-                                6.5
-                            } else {
-                                8.5
-                            };
-                        let bar = Rect::from_min_max(Pos2::new(text_left, bar_y - 1.5), Pos2::new(info_right, bar_y + 1.5));
-                        p.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(38));
+                        let bar_y = area.bottom() - (4.5 * k.max(1.0)).max(4.0);
+                        let bh = (3.0 * k).clamp(2.0, 6.0);
+                        let bar = Rect::from_min_max(
+                            Pos2::new(text_left, bar_y - bh * 0.5),
+                            Pos2::new(info_right, bar_y + bh * 0.5),
+                        );
+                        let br = CornerRadius::same((bh * 0.5).ceil() as u8);
+                        p.rect_filled(bar, br, Color32::from_white_alpha(38));
                         let mut fill = bar;
                         fill.set_width(bar.width() * frac);
-                        p.rect_filled(fill, CornerRadius::same(2), bar_accent);
+                        p.rect_filled(fill, br, bar_accent);
                         let dot = Pos2::new(bar.left() + bar.width() * frac, bar_y);
-                        p.circle_filled(dot, 5.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 70));
-                        p.circle_filled(dot, 2.6, Color32::WHITE);
-                        let hit = Rect::from_min_max(Pos2::new(bar.left(), bar_y - 8.0), Pos2::new(bar.right(), bar_y + 8.0));
+                        let dr = (2.6 * k).clamp(2.2, 5.0);
+                        p.circle_filled(
+                            dot,
+                            dr * 1.9,
+                            Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 70),
+                        );
+                        p.circle_filled(dot, dr, Color32::WHITE);
+                        let hit_h = 8.0 * k.min(1.6);
+                        let hit = Rect::from_min_max(
+                            Pos2::new(bar.left(), bar_y - hit_h),
+                            Pos2::new(bar.right(), bar_y + hit_h),
+                        );
                         let resp = ui.interact(hit, ui.id().with("npbar_seek"), Sense::click_and_drag());
                         if resp.clicked() || resp.dragged() {
                             if let Some(pos) = resp.interact_pointer_pos() {
@@ -10439,7 +10657,7 @@ impl PalisadesApp {
             self.config.settings.now_playing_bar = false;
             self.mark_dirty();
         }
-        // Clic droit : menu de la barre (dessiné dans l'overlay plein écran).
+        // Clic droit : menu de la barre (popup always-on-top dédié).
         if ctx.input(|i| i.pointer.secondary_pressed()) {
             let (cx, cy) = crate::platform::dwm::cursor_pos();
             let ppp = ctx.pixels_per_point().max(0.01);
@@ -10448,6 +10666,8 @@ impl PalisadesApp {
                 cy / ppp - self.desk_origin.1,
             ));
             self.menu_outside_since = None;
+            self.menu_rect = None;
+            ctx.request_repaint();
             if let Some(c) = &self.overlay_ctx {
                 c.request_repaint();
             }

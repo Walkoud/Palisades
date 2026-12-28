@@ -367,8 +367,18 @@ pub struct Settings {
     pub nowplaying_buttons_color: String,
     #[serde(default = "dtrue2")]
     pub nowplaying_bar_show_resize_handle: bool,
-    #[serde(default)]
+    #[serde(default = "d_np_bar_full_width")]
     pub nowplaying_bar_full_width: bool,
+    #[serde(default = "d_np_bar_width")]
+    pub nowplaying_bar_width: f32,
+    /// 0 = hauteur de la barre des tâches ; sinon hauteur personnalisée (32..140).
+    #[serde(default)]
+    pub nowplaying_bar_height: f32,
+    /// Largeur libre / position horizontale dans la barre des tâches (None = centrée).
+    #[serde(default)]
+    pub nowplaying_bar_pos_x: Option<f32>,
+    #[serde(default = "d_np_bar_radius")]
+    pub nowplaying_bar_corner_radius: f32,
     #[serde(default = "dtrue2")]
     pub nowplaying_bar_hide_fullscreen: bool,
     // ---- Radio (menu contextuel .NET) ----
@@ -650,6 +660,9 @@ impl Default for ContainerPortalSettings {
     }
 }
 fn d_np_layout() -> String { "Classic".to_string() }
+fn d_np_bar_full_width() -> bool { false }
+fn d_np_bar_width() -> f32 { 580.0 }
+fn d_np_bar_radius() -> f32 { 20.0 }
 fn d_pause_fs_delay() -> f32 { 5.0 }
 fn d_np_style() -> String { "Glass".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
@@ -752,6 +765,10 @@ impl Default for Settings {
             nowplaying_buttons_color: d_np_buttons(),
             nowplaying_bar_show_resize_handle: true,
             nowplaying_bar_full_width: false,
+            nowplaying_bar_width: d_np_bar_width(),
+            nowplaying_bar_height: 0.0,
+            nowplaying_bar_pos_x: None,
+            nowplaying_bar_corner_radius: d_np_bar_radius(),
             nowplaying_bar_hide_fullscreen: true,
             radio_show_in_nowplaying: true,
             radio_show_on_discord: true,

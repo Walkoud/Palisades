@@ -463,6 +463,36 @@ pub fn stack_overlay_above_desktop() {
     }
 }
 
+/// Remet nos fenetres flottantes always-on-top (barre Now Playing, menu,
+/// Island) au-dessus de la taskbar apres Win+D : Show Desktop remonte la
+/// taskbar dans la bande topmost, au-dessus de nos viewports.
+pub fn raise_floating_windows() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, HWND_TOPMOST};
+    const TITLES: [&str; 4] = [
+        "Palisades Now Playing",
+        "Palisades Now Playing Menu",
+        "Palisades Island",
+        "Palisades Island Menu",
+    ];
+    for title in TITLES {
+        if let Some(h) = find_by_title(title) {
+            unsafe {
+                if IsWindowVisible(h).as_bool() {
+                    let _ = SetWindowPos(
+                        h,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Reinsere la fenetre Ambient opaque dediee juste derriere l'overlay
 /// (`Palisades Ambient Overlay` apres `Palisades Overlay` dans le z-order).
 /// A appeler apres tout envoi de l'overlay au fond (focus, Win+D, resize).

@@ -1,5 +1,12 @@
 # Changelog
 
+### Barre Now Playing pilotable + coins arrondis + retour après Win+D (2026-12-28, 0.3.44)
+- **Barre Now Playing sur la taskbar** : le clic droit ouvre enfin un vrai menu (popup always-on-top dédié) : style, neutre, source, visibilité des éléments, largeur (420..1100 px), hauteur (auto taskbar / 44 / 56 / 72 px), coins arrondis (0..40 px), centrage et reset de taille.
+- **Déplacer / étirer / redimensionner** : glisser le fond de la barre la déplace horizontalement dans la barre des tâches (double-clic = recentrer), la poignée à points à droite ajuste la largeur, et le dashboard (Now Playing → Taskbar bar) expose Largeur, Hauteur, Coins arrondis, Pleine largeur et Centrer. La hauteur personnalisée met le contenu à l'échelle.
+- **Coins arrondis du widget Now Playing** : le réglage Propriétés → Corner Radius s'applique désormais aussi à la carte (toutes surfaces), plus seulement aux autres gadgets.
+- **Win+D** : les fenêtres flottantes (barre Now Playing, menu, Dynamic Island) sont remontées au-dessus de la barre des tâches après Show Desktop, en plus de l'overlay.
+- Version 0.3.44 ; 168 tests verts (+ 2 ignorés).
+
 ### Barre Now Playing ancrée sur la taskbar + délai de grâce plein écran (2026-12-28, 0.3.43)
 - **Barre Now Playing épinglée** : elle est désormais posée SUR la barre des tâches (hauteur = celle de la taskbar, collée au bas du moniteur principal, contenu recalé : pochette 36 px, barre de progression plus basse) au lieu de flotter ~50 px au-dessus.
 - **Mode Performance plein écran** : la pause automatique attend un délai de grâce continu de **5 s par défaut** ; si le focus revient (ou quitte le plein écran) avant l'échéance, la pause est annulée et le compteur repart à zéro au prochain plein écran. Délai réglable de 0 à 60 s dans Dashboard → App Settings → Performance (`pause_fullscreen_delay_secs`, 0 = pause immédiate), vérification rapprochée (120 ms) pendant l'attente uniquement.

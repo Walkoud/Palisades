@@ -668,3 +668,11 @@ Decision : la barre Now Playing epinglee est dimensionnee et positionnee sur la 
 Raison : retour utilisateur : la barre epinglee flottait au-dessus de la taskbar au lieu d'etre dessus, et la pause plein ecran se declenchait instantanement (genant si on refocalise avant).
 
 Consequence : aucun champ supprime, un nouveau reglage avec defaut 5 s ; 1 test supplementaire (grace/cancel/0/desactive) ; 167 tests verts (+ 2 ignores) ; version 0.3.43.
+
+## ADR-092 - Barre Now Playing pilotable (menu popup, deplacement, largeur, hauteur, coins arrondis), radius du widget et retour apres Win+D (2026-12-28, accepte)
+
+Decision : le menu contextuel de la barre Now Playing n'est plus dessine dans l'overlay bureau (sous la taskbar) mais dans un viewport popup always-on-top dedie (`Palisades Now Playing Menu`, `np_bar_menu_id`), sur le meme modele que le menu Dynamic Island : il s'applique donc vraiment (style, neutre, source, elements, largeur 420..1100 px, hauteur auto/44/56/72, coins arrondis 0..40, centrer, reset). Trois champs de config avec serde defaults sont ajoutes : `nowplaying_bar_width` (580), `nowplaying_bar_height` (0 = hauteur taskbar), `nowplaying_bar_corner_radius` (20), plus `nowplaying_bar_pos_x` (None = centre). Les regles de geometrie sont des fonctions pures testees (`nowplaying::bar_layout`, `nowplaying::bar_height`) partagees entre la creation du viewport et le rendu. La barre se deplace par glisser du fond (double-clic recentre), s'etire par la poignee a points, et le dashboard (Now Playing -> Taskbar bar) expose les memes reglages. Le rayon de la carte Now Playing (widget bureau et Island) utilise `effective_radius` : surcharge `radius`/`corner_radius` du gadget si fournie, sinon rayon auto de la surface. `dwm::raise_floating_windows()` remet les fenetres flottantes (barre, menu, Island) en tete de la bande topmost apres un evenement minimise/premier plan, en complément de `stack_overlay_above_desktop`, pour survivre a Win+D.
+
+Raison : retour utilisateur : le clic droit et les reglages de la barre ne faisaient rien, les coins arrondis du widget Now Playing etaient ignores, et Win+D faisait disparaitre la barre.
+
+Consequence : aucun champ supprime ; 1 test supplementaire (geometrie barre) ; 168 tests verts (+ 2 ignores) ; version 0.3.44.
