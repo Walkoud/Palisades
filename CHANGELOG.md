@@ -2,6 +2,7 @@
 
 ### Release 0.3.46 : checksums SHA-256 pour Rustyard (2026-12-28, 0.3.46)
 - Workflow `Release Rust` : génère et publie `palisades-rust-portable.zip.sha256` et `Palisades_setup.exe.sha256` (format `<sha256>  <fichier>`) avec chaque release, pour que les installeurs (dont Rustyard) vérifient l'intégrité des téléchargements.
+- README EN/FR : commande de vérification SHA-256 des téléchargements.
 - Version 0.3.46 ; 170 tests verts (+ 2 ignorés).
 
 ### Adaptation toutes résolutions / DPI, barres minimalistes et contenu redimensionnable (2026-12-28, 0.3.45)

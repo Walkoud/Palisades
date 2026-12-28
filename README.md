@@ -130,9 +130,10 @@ Multi-monitor, Win+D safe, drag & drop, CJK name rendering, tray icon, English/F
 ## 🚀 Quick start
 
 1. Download `Palisades_setup.exe` or `palisades-rust-portable.zip` from [Releases](https://github.com/Walkoud/Palisades/releases).
-2. Install and launch — Palisades lives in the system tray.
-3. Drag shortcuts, files or folders into a container; right-click a container header to customize it.
-4. Press `F9` (or click the tray icon) to open the Dashboard.
+2. Optional integrity check: each release ships a matching `.sha256` file. Run `Get-FileHash Palisades_setup.exe -Algorithm SHA256` (or `certutil -hashfile Palisades_setup.exe SHA256`) and compare it with the hash in `Palisades_setup.exe.sha256`.
+3. Install and launch — Palisades lives in the system tray.
+4. Drag shortcuts, files or folders into a container; right-click a container header to customize it.
+5. Press `F9` (or click the tray icon) to open the Dashboard.
 
 > **SmartScreen warning?** Builds are unsigned, so Windows may show "Unknown publisher" — click *More info → Run anyway*.
 

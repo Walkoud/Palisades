@@ -130,9 +130,10 @@ Multi-écrans, compatible Win+D, glisser-déposer, noms CJK lisibles, icône de 
 ## 🚀 Démarrage rapide
 
 1. Téléchargez `Palisades_setup.exe` ou `palisades-rust-portable.zip` depuis les [Releases](https://github.com/Walkoud/Palisades/releases).
-2. Installez et lancez — Palisades vit dans la zone de notification.
-3. Glissez des raccourcis, fichiers ou dossiers dans un conteneur ; clic droit sur l'en-tête pour le personnaliser.
-4. Appuyez sur `F9` (ou cliquez l'icône de notification) pour ouvrir le Dashboard.
+2. Vérification d'intégrité facultative : chaque release fournit un fichier `.sha256` assorti. Lancez `Get-FileHash Palisades_setup.exe -Algorithm SHA256` (ou `certutil -hashfile Palisades_setup.exe SHA256`) et comparez avec l'empreinte dans `Palisades_setup.exe.sha256`.
+3. Installez et lancez — Palisades vit dans la zone de notification.
+4. Glissez des raccourcis, fichiers ou dossiers dans un conteneur ; clic droit sur l'en-tête pour le personnaliser.
+5. Appuyez sur `F9` (ou cliquez l'icône de notification) pour ouvrir le Dashboard.
 
 > **Alerte SmartScreen ?** Les builds ne sont pas signés, Windows peut afficher « Éditeur inconnu » — cliquez sur *Informations complémentaires → Exécuter quand même*.
 
