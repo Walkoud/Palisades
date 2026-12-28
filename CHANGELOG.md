@@ -1,5 +1,10 @@
 # Changelog
 
+### Dashboard rafraîchi + README complet (2026-12-28, 0.3.39)
+- **Design dashboard** : fond dégradé sombre, palette plus contrastée (texte secondaire plus lisible), barre latérale et barre de titre assombries avec bordures fines, onglet actif en pilule arrondie avec barre accent, cartes arrondies 10 px, boutons/champs arrondis 8 px, cases à cocher et sliders arrondis avec remplissage accent, boutons réduire/fermer adoucis (croix rouge au survol). Comportement et dispositions inchangés.
+- **README** : `README.md` réécrit en anglais (badges, logo, aperçu, toutes les fonctionnalités, auto-update, chemins, build, docs) + `README.fr.md` en français + `LICENSE` MIT ajoutée (badge licence réparé). `docs/ARCHITECTURE.md` remis à jour (fenêtres, modules, threads, persistance, auto-update, garde-fous).
+- Vérifié : 164 tests verts (+ 2 ignorés), build release relancé. Version 0.3.39 ; release/tag 0.3.39.
+
 ### Mise à jour automatique sans clic (2026-12-28, 0.3.38)
 - **Installation et relance automatiques** : dès que l'installeur d'une nouvelle release est téléchargé (vérification au démarrage puis toutes les 6 h), Palisades attend 2 s, sauvegarde la config, lance l'installeur en silencieux et se ferme. L'installeur remplace l'exe puis relance Palisades tout seul en mode bureau (`--autostart`, overlay seul, dashboard fermé). Plus besoin de cliquer « Restart & update ».
 - **Anti-boucle** : une tentative d'installation par version est mémorisée dans `%APPDATA%\Palisades\update_attempt.json` ; si l'installeur échoue et que l'ancienne version redémarre, elle ne retente pas la même version avant 30 min (le bouton « Restart & update » reste dispo en secours).

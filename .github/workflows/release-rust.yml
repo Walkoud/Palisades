@@ -53,10 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.38
+          name: Palisades Rust 0.3.39
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - Dashboard : rafraichissement visuel (fond degrade, cartes et boutons arrondis, palette plus contrastee, barre laterale avec pilule active, boutons de titre modernises, sliders/cases plus lisibles) ; comportement inchange
+            - Documentation : README anglais + francais complet (fonctionnalites, installation, auto-update, chemins, build, docs), licence MIT, architecture mise a jour
             - Mise a jour automatique : l'installeur telecharge en arriere-plan est lance silencieusement des qu'une nouvelle release Rust sort, puis Palisades redemarre seul en mode bureau (overlay seul) sans aucun clic ; verrou anti-boucle si une tentative echoue
             - Dashboard : sommaire de categories repliable dans chaque page (bouton « Categories » mis en avant, categories a gauche fermees par defaut, clic = defile et met en evidence la carte ou le reglage exact) ; sidebar d'origine conservee
             - Win+D / Show Desktop : l'overlay reste visible (placement toujours colle juste au-dessus du bureau + reaffirmation differee a 180/440/700 ms apres l'evenement de premier plan, car le shell remonte le bureau apres coup)

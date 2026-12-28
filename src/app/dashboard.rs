@@ -1,13 +1,14 @@
 use super::*;
 use egui::{Color32, CornerRadius, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-const GUI_BG: Color32 = Color32::from_rgb(0x11, 0x16, 0x1B);
-const GUI_CARD: Color32 = Color32::from_rgb(0x15, 0x1B, 0x22);
-const GUI_BORDER: Color32 = Color32::from_rgb(0x22, 0x2A, 0x35);
+const GUI_BG: Color32 = Color32::from_rgb(0x0E, 0x13, 0x19);
+const SIDEBAR_BG: Color32 = Color32::from_rgb(0x0D, 0x13, 0x1A);
+const GUI_CARD: Color32 = Color32::from_rgb(0x15, 0x1C, 0x25);
+const GUI_BORDER: Color32 = Color32::from_rgb(0x24, 0x32, 0x44);
 const ACCENT: Color32 = Color32::from_rgb(0x7D, 0xD3, 0xFC);
-const GUI_TEXT: Color32 = Color32::from_rgb(0xE2, 0xF1, 0xFF);
-const MUTED: Color32 = Color32::from_rgb(0x8A, 0x9C, 0xAE);
-const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
+const GUI_TEXT: Color32 = Color32::from_rgb(0xE6, 0xF2, 0xFF);
+const MUTED: Color32 = Color32::from_rgb(0x93, 0xA6, 0xB8);
+const SMALL: Color32 = Color32::from_rgb(0x64, 0x79, 0x8E);
 
 /// Entrées de la barre de recherche du dashboard : (page, section/carte,
 /// libellé du réglage, mots-clés supplémentaires).
@@ -580,23 +581,28 @@ fn arctic_style(ui: &mut Ui) {
     s.visuals.widgets.noninteractive.weak_bg_fill = Color32::TRANSPARENT;
     s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, GUI_BORDER);
     s.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+    s.visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
     s.visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
     s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, GUI_BORDER);
     s.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, GUI_TEXT);
+    s.visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
     s.visuals.widgets.hovered.bg_fill = ACCENT;
     s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 40);
     s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     s.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, GUI_BG);
+    s.visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
     s.visuals.widgets.active.bg_fill = ACCENT;
     s.visuals.widgets.active.weak_bg_fill = ACCENT;
     s.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     s.visuals.widgets.active.fg_stroke = Stroke::new(1.0, GUI_BG);
+    s.visuals.widgets.active.corner_radius = CornerRadius::same(8);
     s.visuals.widgets.open.bg_fill = GUI_CARD;
     s.visuals.widgets.open.weak_bg_fill = GUI_CARD;
     s.visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
-    s.visuals.window_corner_radius = CornerRadius::same(0);
-    s.visuals.menu_corner_radius = CornerRadius::same(0);
+    s.visuals.widgets.open.corner_radius = CornerRadius::same(8);
+    s.visuals.window_corner_radius = CornerRadius::same(10);
+    s.visuals.menu_corner_radius = CornerRadius::same(8);
     s.visuals.window_shadow = egui::epaint::Shadow::NONE;
     s.visuals.popup_shadow = egui::epaint::Shadow::NONE;
     s.spacing.item_spacing = Vec2::new(8.0, 6.0);
@@ -744,17 +750,18 @@ fn sidebar_button(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
     let painter = ui.painter();
     let bg = if active {
-        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0F)
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x1A)
     } else if resp.hovered() {
-        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x08)
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0D)
     } else {
         Color32::TRANSPARENT
     };
-    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+    let pill = rect.shrink2(Vec2::new(8.0, 3.0));
+    painter.rect_filled(pill, CornerRadius::same(8), bg);
     if active {
         painter.rect_filled(
-            Rect::from_min_size(rect.left_top(), Vec2::new(4.0, rect.height())),
-            CornerRadius::ZERO,
+            Rect::from_center_size(Pos2::new(pill.left() + 3.0, pill.center().y), Vec2::new(3.0, 20.0)),
+            CornerRadius::same(2),
             ACCENT,
         );
     }
@@ -765,8 +772,8 @@ fn sidebar_button(
     } else {
         MUTED
     };
-    // BorderThickness 4 + Padding 18 = contenu à x=22 ; colonne icône 22 px.
-    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 22.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
+    // Contenu aligné à x=24 pour l'icône, libellé à x=58.
+    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 24.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
     if let Some(t) = tex {
         painter.image(
             t.id(),
@@ -797,9 +804,9 @@ fn toc_section_row(ui: &mut Ui, title: &str, expanded: bool, has_children: bool)
     let painter = ui.painter().clone();
     if resp.hovered() || expanded {
         painter.rect_filled(
-            rect,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, if expanded { 0x12 } else { 0x08 }),
+            rect.shrink2(Vec2::new(6.0, 2.0)),
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, if expanded { 0x1A } else { 0x0D }),
         );
     }
     let color = if expanded {
@@ -851,7 +858,11 @@ fn toc_entry_row(ui: &mut Ui, label: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
     let painter = ui.painter().clone();
     if resp.hovered() {
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0C));
+        painter.rect_filled(
+            rect.shrink2(Vec2::new(6.0, 1.0)),
+            CornerRadius::same(5),
+            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x12),
+        );
     }
     painter.vline(rect.left() + 18.0, rect.y_range(), Stroke::new(1.0, GUI_BORDER));
     let color = if resp.hovered() { ACCENT } else { MUTED };
@@ -877,10 +888,10 @@ fn arctic_check(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::click());
     let p = ui.painter().clone();
     let bx = Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - 8.0), Vec2::new(16.0, 16.0));
-    p.rect_filled(bx, CornerRadius::ZERO, Color32::from_rgb(0x0B, 0x0F, 0x13));
-    p.rect_stroke(bx, CornerRadius::ZERO, Stroke::new(1.0, GUI_BORDER), egui::StrokeKind::Inside);
+    p.rect_filled(bx, CornerRadius::same(4), Color32::from_rgb(0x0B, 0x0F, 0x13));
+    p.rect_stroke(bx, CornerRadius::same(4), Stroke::new(1.0, if *value { ACCENT } else { GUI_BORDER }), egui::StrokeKind::Inside);
     if *value {
-        p.rect_filled(Rect::from_center_size(bx.center(), Vec2::new(8.0, 8.0)), CornerRadius::ZERO, ACCENT);
+        p.rect_filled(Rect::from_center_size(bx.center(), Vec2::new(8.0, 8.0)), CornerRadius::same(2), ACCENT);
     }
     p.text(
         Pos2::new(bx.right() + 6.0, rect.center().y),
@@ -1403,11 +1414,16 @@ fn arctic_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, label: &str) 
         Pos2::new(rect.left() + 6.0, rect.center().y - 2.0),
         Pos2::new(rect.right() - 6.0, rect.center().y + 2.0),
     );
-    p.rect_filled(track, CornerRadius::ZERO, GUI_BORDER);
+    p.rect_filled(track, CornerRadius::same(2), GUI_BORDER);
     let t = ((*value - min) / (max - min).max(0.0001)).clamp(0.0, 1.0);
     let hx = track.left() + track.width() * t;
+    p.rect_filled(
+        Rect::from_min_max(Pos2::new(track.left(), track.top()), Pos2::new(hx, track.bottom())),
+        CornerRadius::same(2),
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x60),
+    );
     let thumb = Rect::from_center_size(Pos2::new(hx, rect.center().y), Vec2::new(12.0, 20.0));
-    p.rect_filled(thumb, CornerRadius::ZERO, ACCENT);
+    p.rect_filled(thumb, CornerRadius::same(6), ACCENT);
     let mut changed = false;
     if resp.clicked() || resp.dragged() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -1436,7 +1452,7 @@ fn arctic_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let resp = Frame::new()
         .fill(GUI_CARD)
         .stroke(Stroke::new(1.0, GUI_BORDER))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(inner_w);
@@ -2556,7 +2572,14 @@ impl PalisadesApp {
         // Fond opaque : la fenêtre est déclarée transparente au niveau OS (pour
         // ne plus afficher de chrome Windows), donc on peint nous-mêmes le fond
         // et la bordure 1 px du XAML Arctic Shelter.
-        ui.painter().rect_filled(ui.max_rect(), CornerRadius::same(0), GUI_BG);
+        super::gradient_rounded_rect(
+            ui.painter(),
+            ui.max_rect(),
+            CornerRadius::same(0),
+            Color32::from_rgb(0x0B, 0x10, 0x16),
+            Color32::from_rgb(0x12, 0x19, 0x22),
+            90.0,
+        );
         self.dashboard_titlebar(ui);
 
         let remove_c = std::cell::Cell::new(None::<usize>);
@@ -2587,7 +2610,7 @@ impl PalisadesApp {
         ];
         egui::Panel::left("dash_nav")
             .exact_size(220.0)
-            .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
+            .frame(Frame::new().fill(SIDEBAR_BG).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
                 ui.set_min_width(220.0);
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
@@ -2739,7 +2762,7 @@ impl PalisadesApp {
             let mut toc_close = false;
             egui::Panel::left("dash_page_toc")
                 .exact_size(236.0)
-                .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
+                .frame(Frame::new().fill(SIDEBAR_BG).inner_margin(egui::Margin::ZERO))
                 .show(ui, |ui| {
                     ui.set_min_width(236.0);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
@@ -2819,7 +2842,7 @@ impl PalisadesApp {
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(GUI_BG)
+                    .fill(Color32::TRANSPARENT)
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
             .show(ui, |ui| {
@@ -3242,7 +3265,7 @@ impl PalisadesApp {
         let mut close = false;
         egui::Panel::top("dash_title")
             .exact_size(48.0)
-            .frame(Frame::new().fill(GUI_CARD).inner_margin(egui::Margin::ZERO))
+            .frame(Frame::new().fill(SIDEBAR_BG).inner_margin(egui::Margin::ZERO))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                 ui.horizontal_centered(|ui| {
@@ -3282,13 +3305,13 @@ impl PalisadesApp {
                     let (min_rect, min_resp) =
                         ui.allocate_exact_size(Vec2::new(46.0, 34.0), Sense::click());
                     if min_resp.hovered() {
-                        ui.painter().rect_filled(min_rect, CornerRadius::ZERO, ACCENT);
+                        ui.painter().rect_filled(min_rect.shrink(5.0), CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x30));
                     }
                     paint_minus(
                         ui.painter(),
                         min_rect.center(),
                         5.0,
-                        if min_resp.hovered() { GUI_BG } else { GUI_TEXT },
+                        if min_resp.hovered() { ACCENT } else { GUI_TEXT },
                         1.4,
                     );
                     if min_resp.clicked() {
@@ -3297,19 +3320,21 @@ impl PalisadesApp {
                     let (cl_rect, cl_resp) =
                         ui.allocate_exact_size(Vec2::new(46.0, 34.0), Sense::click());
                     if cl_resp.hovered() {
-                        ui.painter().rect_filled(cl_rect, CornerRadius::ZERO, ACCENT);
+                        ui.painter().rect_filled(cl_rect.shrink(5.0), CornerRadius::same(6), Color32::from_rgb(0xE8, 0x4A, 0x5A));
                     }
                     paint_x(
                         ui.painter(),
                         cl_rect.center(),
                         4.5,
-                        if cl_resp.hovered() { GUI_BG } else { GUI_TEXT },
+                        if cl_resp.hovered() { Color32::WHITE } else { GUI_TEXT },
                         1.4,
                     );
                     if cl_resp.clicked() {
                         close = true;
                     }
                 });
+                let r = ui.max_rect();
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, GUI_BORDER));
             });
         if minimize {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
