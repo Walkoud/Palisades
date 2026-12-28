@@ -11,6 +11,13 @@ use std::time::Duration;
 pub const RELEASES_URL: &str =
     "https://api.github.com/repos/Walkoud/Palisades/releases?per_page=30";
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// Delai entre le telechargement termine et l'installation/relance
+/// automatiques (laisse le temps de sauvegarder la config et d'eviter une
+/// coupure brutale pendant une interaction).
+pub const AUTO_INSTALL_DELAY: Duration = Duration::from_secs(2);
+/// Delai avant de retenter l'installation auto de la meme version si la
+/// precedente tentative n'a pas abouti (ex. installeur refuse par Windows).
+pub const AUTO_INSTALL_COOLDOWN_SECS: u64 = 30 * 60;
 const USER_AGENT: &str = "PalisadesRust (Windows; update-checker)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +40,7 @@ pub enum UpdateEvent {
     Available(ReleaseInfo),
     Downloading { version: String },
     Ready { version: String, path: PathBuf },
+    Installing { version: String },
     Error(String),
 }
 
@@ -44,6 +52,7 @@ pub enum UpdateStatus {
     Available(ReleaseInfo),
     Downloading { version: String },
     Ready { version: String, path: PathBuf },
+    Installing { version: String },
     Error(String),
 }
 
@@ -77,6 +86,9 @@ impl UpdateState {
             UpdateEvent::Ready { version, path } => {
                 self.status = Some(UpdateStatus::Ready { version, path });
             }
+            UpdateEvent::Installing { version } => {
+                self.status = Some(UpdateStatus::Installing { version });
+            }
             UpdateEvent::Error(message) => {
                 self.status = Some(UpdateStatus::Error(message));
             }
@@ -86,7 +98,9 @@ impl UpdateState {
     pub fn busy(&self) -> bool {
         matches!(
             self.status(),
-            UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing { .. }
         )
     }
 
@@ -106,6 +120,73 @@ fn build_agent() -> ureq::Agent {
 
 pub fn update_setup_path() -> PathBuf {
     std::env::temp_dir().join("Palisades_update_setup.exe")
+}
+
+/// Date courante en secondes Unix (0 si l'horloge est indisponible).
+pub fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Fichier qui memorise la derniere tentative d'installation automatique.
+pub fn attempt_marker_path() -> PathBuf {
+    let mut dir = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    dir.push("Palisades");
+    dir.push("update_attempt.json");
+    dir
+}
+
+/// Vrai si la version peut etre installee automatiquement : aucune tentative
+/// recente, ou tentative d'une autre version, ou delai de recharge ecoule.
+pub fn auto_install_allowed_at(version: &str, last: Option<(&str, u64)>, now: u64) -> bool {
+    match last {
+        Some((last_version, attempted_at)) if last_version == version => {
+            now.saturating_sub(attempted_at) >= AUTO_INSTALL_COOLDOWN_SECS
+        }
+        _ => true,
+    }
+}
+
+/// Lit le marqueur de tentative (version, timestamp) ; None si absent/illisible.
+pub fn read_attempt_marker(path: &Path) -> Option<(String, u64)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let json: Value = serde_json::from_str(&text).ok()?;
+    let version = json.get("version")?.as_str()?.to_string();
+    let attempted_at = json.get("attempted_at")?.as_u64()?;
+    Some((version, attempted_at))
+}
+
+/// Enregistre la tentative d'installation auto (ecriture atomique simple).
+pub fn record_attempt_at(path: &Path, version: &str, now: u64) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::json!({
+        "version": version,
+        "attempted_at": now,
+    });
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Autorisation d'installation auto pour `version` a l'instant present
+/// (marqueur sur disque inclus).
+pub fn auto_install_allowed(version: &str, now: u64) -> bool {
+    let path = attempt_marker_path();
+    let last = read_attempt_marker(&path);
+    let last_ref = last.as_ref().map(|(v, t)| (v.as_str(), *t));
+    auto_install_allowed_at(version, last_ref, now)
+}
+
+/// Memorise la tentative d'installation auto dans le dossier de config.
+pub fn record_attempt(version: &str, now: u64) -> Result<(), String> {
+    record_attempt_at(&attempt_marker_path(), version, now)
 }
 
 /// Version numerique (M.m.p) d'une chaine `v1.2.3` ou `0.2.1`.
@@ -358,14 +439,15 @@ pub fn spawn_worker(
     });
 }
 
-/// Lance l'installeur telecharge en mode silencieux (l'app se ferme ensuite et
-/// l'installeur remplace l'exe / reprend la config).
+/// Lance l'installeur telecharge en mode silencieux. L'installeur ferme
+/// l'instance en cours, remplace l'exe puis relance Palisades en `--autostart`
+/// (entree [Run] silencieuse de l'installeur).
 pub fn launch_installer(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("installer not found: {}", path.display()));
     }
     std::process::Command::new(path)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -477,6 +559,16 @@ mod tests {
                 path: p
             }
         );
+        st.apply(UpdateEvent::Installing {
+            version: "0.3.0".to_string(),
+        });
+        assert!(st.busy());
+        assert_eq!(
+            st.status(),
+            &UpdateStatus::Installing {
+                version: "0.3.0".to_string()
+            }
+        );
         st.apply(UpdateEvent::UpToDate {
             version: "0.3.0".to_string(),
         });
@@ -484,5 +576,62 @@ mod tests {
         assert!(st.latest.is_none());
         st.apply(UpdateEvent::Error("network".to_string()));
         assert_eq!(st.status(), &UpdateStatus::Error("network".to_string()));
+    }
+
+    #[test]
+    fn auto_install_cooldown_prevents_update_loops() {
+        let now = 1_800_000_000u64;
+        // Aucune tentative : installation auto autorisee.
+        assert!(auto_install_allowed_at("0.3.38", None, now));
+        // Meme version juste apres une tentative : bloquee.
+        assert!(!auto_install_allowed_at(
+            "0.3.38",
+            Some(("0.3.38", now - 60)),
+            now
+        ));
+        // Meme version mais delai de recharge ecoule : nouvelle tentative.
+        assert!(auto_install_allowed_at(
+            "0.3.38",
+            Some(("0.3.38", now - AUTO_INSTALL_COOLDOWN_SECS)),
+            now
+        ));
+        // Autre version : autorisee sans attendre.
+        assert!(auto_install_allowed_at(
+            "0.3.39",
+            Some(("0.3.38", now - 5)),
+            now
+        ));
+        // Horloge en arriere : bloquee par prudence.
+        assert!(!auto_install_allowed_at(
+            "0.3.38",
+            Some(("0.3.38", now + 120)),
+            now
+        ));
+    }
+
+    #[test]
+    fn attempt_marker_roundtrip_and_cooldown() {
+        let dir = std::env::temp_dir().join(format!(
+            "palisades_update_marker_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("update_attempt.json");
+        assert_eq!(read_attempt_marker(&path), None);
+        let now = 1_800_000_000u64;
+        record_attempt_at(&path, "0.3.38", now).expect("write marker");
+        assert_eq!(
+            read_attempt_marker(&path),
+            Some(("0.3.38".to_string(), now))
+        );
+        let last = read_attempt_marker(&path);
+        let last_ref = last.as_ref().map(|(v, t)| (v.as_str(), *t));
+        assert!(!auto_install_allowed_at("0.3.38", last_ref, now + 10));
+        assert!(auto_install_allowed_at(
+            "0.3.38",
+            last_ref,
+            now + AUTO_INSTALL_COOLDOWN_SECS + 1
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

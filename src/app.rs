@@ -508,6 +508,9 @@ struct PalisadesApp {
     update_rx: Receiver<update::UpdateEvent>,
     update_cmd: Sender<update::UpdateCmd>,
     update_state: update::UpdateState,
+    /// Mise a jour telechargee prete : (version, installeur, echeance
+    /// d'installation/relance automatique).
+    pending_update_install: Option<(String, PathBuf, Instant)>,
     football: football_g::FootballState,
     foot_rx: Receiver<football_api::FootballEvent>,
     foot_cmd: Sender<football_api::FootballCmd>,
@@ -3333,6 +3336,7 @@ impl PalisadesApp {
             update_rx,
             update_cmd,
             update_state: update::UpdateState::default(),
+            pending_update_install: None,
             football,
             foot_rx,
             foot_cmd,
@@ -5843,7 +5847,29 @@ impl PalisadesApp {
             self.radio.apply_event(ev);
         }
         while let Ok(ev) = self.update_rx.try_recv() {
-            self.update_state.apply(ev);
+            match ev {
+                update::UpdateEvent::Ready { version, path } => {
+                    self.update_state.apply(update::UpdateEvent::Ready {
+                        version: version.clone(),
+                        path: path.clone(),
+                    });
+                    // Installation et relance automatiques, sans clic : apres
+                    // un court delai pour laisser la config se sauvegarder.
+                    if self.pending_update_install.is_none()
+                        && update::auto_install_allowed(&version, update::now_unix())
+                    {
+                        self.pending_update_install = Some((
+                            version.clone(),
+                            path,
+                            Instant::now() + update::AUTO_INSTALL_DELAY,
+                        ));
+                        self.update_state
+                            .apply(update::UpdateEvent::Installing { version });
+                        ctx.request_repaint_after(update::AUTO_INSTALL_DELAY);
+                    }
+                }
+                other => self.update_state.apply(other),
+            }
         }
         while let Ok(p) = self.autosort_rx.try_recv() {
             if autosort::sort_new_file(&mut self.config, &p).is_some() {
@@ -10839,6 +10865,37 @@ fn clipboard_bridge_end(ctx: &egui::Context) {
 }
 impl eframe::App for PalisadesApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Mise a jour automatique : une fois l'installeur telecharge, on le
+        // lance en silencieux ici (logic tourne meme en mode Performance ou
+        // fenetre masquee), puis l'installeur ferme l'ancienne instance et
+        // relance Palisades en --autostart via son entree [Run] silencieuse.
+        if let Some((version, path, deadline)) = self.pending_update_install.clone() {
+            let now = Instant::now();
+            if now < deadline {
+                ctx.request_repaint_after(deadline - now);
+            } else {
+                self.pending_update_install = None;
+                let _ = self.config.save(&self.path);
+                self.dirty = false;
+                let _ = desktop::show_icons();
+                let _ = update::record_attempt(&version, update::now_unix());
+                match update::launch_installer(&path) {
+                    Ok(()) => {
+                        self.quit_requested = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(e) => {
+                        self.update_state.apply(update::UpdateEvent::Error(
+                            crate::i18n::tr_fmt(
+                                "Auto-update failed: {}",
+                                &[e.to_string()],
+                            ),
+                        ));
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        }
         // Win+D/Win+M intercepté : on force la recréation de la surface GL
         // (Visible false -> true + maximized + resize échelonné) pour retrouver
         // la transparence, comme en ADR-011.
@@ -14476,6 +14533,9 @@ mod tests {
             update::UpdateEvent::Ready {
                 version: "0.3.0".to_string(),
                 path: std::env::temp_dir().join("palisades_update_test_setup.exe"),
+            },
+            update::UpdateEvent::Installing {
+                version: "0.3.0".to_string(),
             },
             update::UpdateEvent::UpToDate {
                 version: env!("CARGO_PKG_VERSION").to_string(),

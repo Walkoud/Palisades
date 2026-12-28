@@ -1,5 +1,11 @@
 # Changelog
 
+### Mise à jour automatique sans clic (2026-12-28, 0.3.38)
+- **Installation et relance automatiques** : dès que l'installeur d'une nouvelle release est téléchargé (vérification au démarrage puis toutes les 6 h), Palisades attend 2 s, sauvegarde la config, lance l'installeur en silencieux et se ferme. L'installeur remplace l'exe puis relance Palisades tout seul en mode bureau (`--autostart`, overlay seul, dashboard fermé). Plus besoin de cliquer « Restart & update ».
+- **Anti-boucle** : une tentative d'installation par version est mémorisée dans `%APPDATA%\Palisades\update_attempt.json` ; si l'installeur échoue et que l'ancienne version redémarre, elle ne retente pas la même version avant 30 min (le bouton « Restart & update » reste dispo en secours).
+- **UI** : la carte Updates affiche « Installing update vX and restarting... » et précise que les mises à jour s'installent seules. Traductions FR ajoutées.
+- Vérifié : 164 tests verts (+ 2 ignorés ; nouveaux tests cooldown + marqueur + état Installing), `Palisades.iss` relance l'app en mode silencieux via `Check: WizardSilent`. Version 0.3.38 ; release/tag 0.3.38.
+
 ### Win+D : overlay replacé après la transition du bureau (2026-12-27, 0.3.37)
 - **Cause** : au moment où Win+D change la fenêtre au premier plan, le shell n'a pas encore remonté Progman ; le hook replaçait l'overlay d'après un z-order transitoire (voisin = fenêtre IME cachée), puis le bureau remontait au-dessus → overlay masqué.
 - **Correctif** : `stack_overlay_above_desktop` colle désormais toujours l'overlay juste au-dessus de la fenêtre du bureau (avec l'Ambient intercalé derrière), sans heuristique « bureau remonté » ; après chaque événement premier plan / minimisation, le placement est réaffirmé 3 fois sans polling (≈180, 440, 700 ms) via `request_repaint_after` pour suivre la fin de l'animation Win+D.

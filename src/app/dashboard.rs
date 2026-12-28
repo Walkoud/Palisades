@@ -7603,13 +7603,17 @@ impl PalisadesApp {
                     crate::i18n::tr_fmt("Update v{} ready to install", &[version.clone()]),
                     Color32::from_rgb(0x86, 0xEF, 0xAC),
                 ),
+                update::UpdateStatus::Installing { version } => (
+                    crate::i18n::tr_fmt("Installing update v{} and restarting...", &[version.clone()]),
+                    ACCENT,
+                ),
                 update::UpdateStatus::Error(msg) => {
                     (msg.clone(), Color32::from_rgb(0xFC, 0xA5, 0xA5))
                 }
             };
             ui.label(egui::RichText::new(status_text).size(12.5).color(status_color));
             ui.label(
-                egui::RichText::new(crate::i18n::tr("Updates are checked automatically at startup and every 6 hours."))
+                egui::RichText::new(crate::i18n::tr("Updates are checked automatically at startup and every 6 hours, then downloaded and installed automatically with a restart."))
                     .size(10.5)
                     .color(SMALL),
             );

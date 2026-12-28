@@ -5,7 +5,7 @@
 ; et importees automatiquement au premier lancement Rust.
 
 #define MyAppName "Palisades"
-#define MyAppVersion "0.3.37"
+#define MyAppVersion "0.3.38"
 #define MyAppPublisher "Walkoud"
 #define MyAppURL "https://github.com/Walkoud/Palisades"
 #define MyAppExeName "Palisades.exe"
@@ -51,6 +51,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; Mise a jour automatique (/VERYSILENT) : relance Palisades en mode bureau
+; (overlay seul, dashboard ferme) des la fin de l'installation.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--autostart --restart"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM palisades.exe /T"; Flags: runhidden; RunOnceId: "StopPalisades"
