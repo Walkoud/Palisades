@@ -1,5 +1,10 @@
 # Changelog
 
+### README : captures d'écran réelles et version allégée (2026-12-28, 0.3.40)
+- **Captures d'écran** ajoutées dans `docs/screenshots/` : dashboard principal, réglages des conteneurs, Themes Manager et scène Ambient (Aurora + Dynamic Island), prises sur une config de démo (aucune donnée personnelle) et intégrées en tête du README.
+- **README allégé** : suppression des longues listes d'options et des tableaux de chemins ; l'essentiel (aperçu visuel, fonctionnalités en une ligne chacune, démarrage, migration .NET, auto-update, build, docs). `README.fr.md` aligné.
+- Vérifié : 164 tests verts (+ 2 ignorés), release 0.3.40.
+
 ### Dashboard rafraîchi + README complet (2026-12-28, 0.3.39)
 - **Design dashboard** : fond dégradé sombre, palette plus contrastée (texte secondaire plus lisible), barre latérale et barre de titre assombries avec bordures fines, onglet actif en pilule arrondie avec barre accent, cartes arrondies 10 px, boutons/champs arrondis 8 px, cases à cocher et sliders arrondis avec remplissage accent, boutons réduire/fermer adoucis (croix rouge au survol). Comportement et dispositions inchangés.
 - **README** : `README.md` réécrit en anglais (badges, logo, aperçu, toutes les fonctionnalités, auto-update, chemins, build, docs) + `README.fr.md` en français + `LICENSE` MIT ajoutée (badge licence réparé). `docs/ARCHITECTURE.md` remis à jour (fenêtres, modules, threads, persistance, auto-update, garde-fous).

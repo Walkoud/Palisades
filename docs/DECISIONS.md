@@ -636,3 +636,11 @@ Decision : documentation republiee : `README.md` anglais complet (badges, logo, 
 Raison : demande utilisateur (« faire un beau readme etc, et si jamais changer le design de l'app si y'a un truc qui t'arrange pas »). Le README existant datait du portage .NET, ne couvrait pas Ambient Scene, Macros, Private Box, multi-ecrans, CJK, auto-update, et la licence MIT etait absente du depot (badge en 404). Le dashboard Arctic Shelter etait encore carre (coins 0 partout) et peu contraste sur les textes secondaires.
 
 Consequence : aucune dependance nouvelle ; 164 tests verts (+ 2 ignores) ; version 0.3.39. Validation visuelle du dashboard par l'utilisateur.
+
+## ADR-088 - Captures d'ecran reelles dans le README et texte allege (2026-12-28, accepte)
+
+Decision : ajout de `docs/screenshots/` avec des captures reelles de l'application Rust : `dashboard.png` (page Dashboard), `dashboard-containers.png` (reglages Containers sur le conteneur Everyday), `dashboard-themes.png` (Themes Manager) et `ambient-scene.jpg` (scene Aurora avec Dynamic Island). Elles sont prises avec une configuration de demonstration temporaire (conteneurs Everyday / Work & Tools / Creative / Quick Tools, raccourcis vers des outils Windows standards, macros d'exemple) passee via `%APPDATA%` pour ne publier aucune donnee personnelle. Le README anglais et francais est allege : suppression des longues listes d'options et tableaux de chemins, ajout d'un bloc Apercu visuel mis en avant, fonctionnalites resumees en une ligne chacune.
+
+Raison : retour utilisateur : sans captures d'ecran, impossible de savoir a quoi ressemble l'application ; et le README ne doit pas etre alourdi par des options qui vont de soi pour ce type d'outil.
+
+Consequence : aucune dependance nouvelle, aucun changement de code applicatif ; 164 tests verts (+ 2 ignores) ; version 0.3.40.

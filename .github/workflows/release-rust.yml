@@ -53,10 +53,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.39
+          name: Palisades Rust 0.3.40
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - README : vraies captures d'ecran de l'application (dashboard, reglages conteneurs, themes, Ambient Scene) et texte allege, sans listes d'options interminables ; version francaise alignee
             - Dashboard : rafraichissement visuel (fond degrade, cartes et boutons arrondis, palette plus contrastee, barre laterale avec pilule active, boutons de titre modernises, sliders/cases plus lisibles) ; comportement inchange
             - Documentation : README anglais + francais complet (fonctionnalites, installation, auto-update, chemins, build, docs), licence MIT, architecture mise a jour
             - Mise a jour automatique : l'installeur telecharge en arriere-plan est lance silencieusement des qu'une nouvelle release Rust sort, puis Palisades redemarre seul en mode bureau (overlay seul) sans aucun clic ; verrou anti-boucle si une tentative echoue
