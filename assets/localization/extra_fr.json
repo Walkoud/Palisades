@@ -557,6 +557,11 @@
   "Medium (56 px)": "Moyen (56 px)",
   "Large (72 px)": "Grand (72 px)",
   "Palisades Now Playing Menu": "Menu Palisades Now Playing",
+  "Content scale": "Échelle du contenu",
+  "Bar scale": "Échelle de la barre",
+  "Slim (28 px)": "Fin (28 px)",
+  "Small (36 px)": "Petit (36 px)",
+  "XL (96 px)": "Très grand (96 px)",
   "Categories": "Catégories",
   "Show or hide the page categories": "Afficher ou masquer les catégories de la page"
 }

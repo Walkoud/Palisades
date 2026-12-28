@@ -1,5 +1,12 @@
 # Changelog
 
+### Adaptation toutes résolutions / DPI, barres minimalistes et contenu redimensionnable (2026-12-28, 0.3.45)
+- **Toutes résolutions et DPI** : hauteur de la barre des tâches déduite du moniteur principal (`taskbar_height_px`, fiable multi-écrans/DPI/maximisé), hauteur auto qui suit aussi une petite barre des tâches (24..72 px au lieu de forcer 44 px, 48 px si masquée), largeur 240..2000 px bornée à l'écran, contenu à l'échelle selon la hauteur et la largeur (titres/contrôles réduits sur barre étroite, pochette masquée sous 250 px, précédent/suivant masqués sous 360 px). Sliders de position/taille des gadgets bornés au bureau virtuel courant (fini le 2560x1440 fixe), dashboard plafonné à l'écran au démarrage.
+- **Barres minimalistes (Minimal, TaskbarSlim, Compact)** : mêmes réglages de largeur, hauteur et coins arrondis que les autres styles, plus un nouveau réglage **Content scale** (0.7..1.5) pour agrandir/réduire texte, pochette et boutons indépendamment de la hauteur ; échelle plancher relevée pour rester lisible en 28-32 px.
+- **Style / layout** : le menu clic droit et Dashboard → Now Playing → Taskbar bar exposent Largeur, Hauteur (Auto, 28/36/44/56/72/96 px), Content scale, Coins arrondis, Pleine largeur, Centrer et Reset.
+- **Win+D / taskbar** : les fenêtres flottantes (barre, menus, Island) sont réaffirmées au-dessus de la barre des tâches au démarrage et à chaque tick housekeeping, en plus des événements Show Desktop.
+- Version 0.3.45 ; 170 tests verts (+ 2 ignorés).
+
 ### Barre Now Playing pilotable + coins arrondis + retour après Win+D (2026-12-28, 0.3.44)
 - **Barre Now Playing sur la taskbar** : le clic droit ouvre enfin un vrai menu (popup always-on-top dédié) : style, neutre, source, visibilité des éléments, largeur (420..1100 px), hauteur (auto taskbar / 44 / 56 / 72 px), coins arrondis (0..40 px), centrage et reset de taille.
 - **Déplacer / étirer / redimensionner** : glisser le fond de la barre la déplace horizontalement dans la barre des tâches (double-clic = recentrer), la poignée à points à droite ajuste la largeur, et le dashboard (Now Playing → Taskbar bar) expose Largeur, Hauteur, Coins arrondis, Pleine largeur et Centrer. La hauteur personnalisée met le contenu à l'échelle.

@@ -690,6 +690,16 @@ pub fn work_area_bottom() -> i32 {
 
 /// Signature écran au format legacy .NET (`WxH+L+T` par moniteur séparés par `|`),
 /// identique aux clés `ResolutionPositions` du JSON importé (ex. "2560x1440+0+0").
+/// Hauteur (px physiques) de la barre des taches en bas du moniteur principal,
+/// deduite de la zone de travail et des bornes du moniteur principal : fiable
+/// en multi-ecrans et a tout taux DPI. 0 si barre absente / masquee.
+pub fn taskbar_height_px() -> i32 {
+    let (_, py, _, ph) = primary_bounds();
+    let wb = work_area_bottom();
+    let h = (py + ph - wb).max(0);
+    if h < ph / 3 { h } else { 0 }
+}
+
 /// Liste des moniteurs (x, y, largeur, hauteur en pixels physiques).
 /// Rectangles des moniteurs (x, y, w, h, primary) en pixels physiques.
 pub fn monitors_with_primary() -> Vec<(i32, i32, i32, i32, bool)> {

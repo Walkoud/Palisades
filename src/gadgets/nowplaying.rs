@@ -1237,30 +1237,38 @@ pub fn draw_styled(
 }
 
 /// Largeur et bord gauche (relatif au moniteur principal) de la barre Now
-/// Playing posée sur la barre des tâches. Largeur bornée à 320..=largeur
+/// Playing posée sur la barre des tâches. Largeur bornée à 240..=largeur
 /// écran ; `pos_x == None` = centrée ; en pleine largeur, bord gauche à 0.
 pub fn bar_layout(primary_w: f32, full_width: bool, width: f32, pos_x: Option<f32>) -> (f32, f32) {
     let pw = primary_w.max(1.0);
     if full_width {
         return (pw, 0.0);
     }
-    let w = width.clamp(320.0, pw.max(320.0)).min(pw);
+    let w = width.clamp(240.0, pw.max(240.0)).min(pw);
     let max_x = (pw - w).max(0.0);
     let left = pos_x.unwrap_or(max_x * 0.5).clamp(0.0, max_x);
     (w, left)
 }
 
-/// Hauteur de la barre Now Playing : 0 = hauteur de la barre des tâches
-/// (bornée 44..=64), sinon hauteur personnalisée 32..=140 plafonnée à l'écran.
+/// Hauteur de la barre Now Playing : 0 = hauteur réelle de la barre des
+/// tâches (adaptée aux petites barres 24..=72, 48 si auto-masquée), sinon
+/// hauteur personnalisée 24..=240 plafonnée à la hauteur de l'écran.
 pub fn bar_height(primary_h: f32, taskbar_h: f32, custom_h: f32) -> f32 {
     let ph = primary_h.max(1.0);
     if custom_h > 1.0 {
-        custom_h.clamp(32.0, 140.0).min(ph)
-    } else if taskbar_h >= 24.0 {
-        taskbar_h.clamp(44.0, 64.0)
+        custom_h.clamp(24.0, 240.0).min(ph)
+    } else if taskbar_h >= 18.0 {
+        taskbar_h.clamp(24.0, 72.0)
     } else {
         48.0
     }
+}
+
+/// Échelle du contenu de la barre selon sa hauteur et le réglage utilisateur
+/// (`nowplaying_bar_scale`), pour que texte/pochette/contrôles suivent toutes
+/// les tailles (petite taskbar 32 px, barre étirée 140 px, DPI variable).
+pub fn bar_content_k(bar_h: f32, user_scale: f32) -> f32 {
+    (bar_h / 46.0).clamp(0.72, 2.4) * user_scale.clamp(0.6, 1.8)
 }
 
 fn fmt_time(sec: f64) -> String {
@@ -1289,16 +1297,66 @@ mod tests {
         assert_eq!(bar_layout(2560.0, false, 600.0, Some(120.0)), (600.0, 120.0));
         // Position et largeur hors bornes : ramenées dans le moniteur.
         assert_eq!(bar_layout(1920.0, false, 5000.0, Some(400.0)), (1920.0, 0.0));
-        assert_eq!(bar_layout(2560.0, false, 100.0, Some(-50.0)), (320.0, 0.0));
+        assert_eq!(bar_layout(2560.0, false, 100.0, Some(-50.0)), (240.0, 0.0));
         assert_eq!(bar_layout(2560.0, false, 580.0, Some(99999.0)), (580.0, 1980.0));
         // Pleine largeur : occupe tout le moniteur, bord gauche 0.
         assert_eq!(bar_layout(2560.0, true, 580.0, Some(300.0)), (2560.0, 0.0));
-        // Hauteurs : auto = barre des tâches, custom bornée.
+        // Hauteurs : auto = barre des tâches (petite barre incluse), custom bornée.
         assert_eq!(bar_height(1440.0, 48.0, 0.0), 48.0);
         assert_eq!(bar_height(1440.0, 10.0, 0.0), 48.0);
         assert_eq!(bar_height(1080.0, 48.0, 72.0), 72.0);
         assert_eq!(bar_height(100.0, 48.0, 120.0), 100.0);
-        assert_eq!(bar_height(1440.0, 48.0, 500.0), 140.0);
+        assert_eq!(bar_height(1440.0, 48.0, 500.0), 240.0);
+        assert_eq!(bar_height(720.0, 32.0, 0.0), 32.0);
+        assert_eq!(bar_height(720.0, 90.0, 0.0), 72.0);
+        // Échelle du contenu : suit la hauteur puis le curseur utilisateur.
+        assert!((bar_content_k(48.0, 1.0) - 48.0 / 46.0).abs() < 0.001);
+        assert!(bar_content_k(32.0, 1.0) < bar_content_k(48.0, 1.0));
+        assert!(bar_content_k(120.0, 1.0) > bar_content_k(48.0, 1.0));
+        assert!((bar_content_k(48.0, 1.5) / bar_content_k(48.0, 1.0) - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn bar_fits_every_resolution_and_dpi() {
+        // (largeur, hauteur physique, ppp, hauteur barre des tâches physique)
+        let modes = [
+            (1024.0, 600.0, 1.0, 40.0),
+            (1280.0, 720.0, 1.0, 40.0),
+            (1366.0, 768.0, 1.0, 48.0),
+            (1920.0, 1080.0, 1.0, 48.0),
+            (1920.0, 1080.0, 1.25, 60.0),
+            (1920.0, 1080.0, 1.5, 72.0),
+            (2560.0, 1440.0, 1.0, 48.0),
+            (2560.0, 1440.0, 1.25, 60.0),
+            (3840.0, 2160.0, 1.5, 72.0),
+            (3840.0, 2160.0, 2.0, 96.0),
+            (3840.0, 2160.0, 1.0, 30.0),
+        ];
+        for (sw, sh, ppp, tb_px) in modes {
+            let lw = sw / ppp;
+            let lh = sh / ppp;
+            let tb = tb_px / ppp;
+            // Barre par défaut centrée : reste toujours entièrement dans l'écran.
+            let (w, left) = bar_layout(lw, false, 580.0, Some(99999.0));
+            assert!(w >= 240.0 && w <= lw, "largeur {w} hors écran {lw} @{ppp}");
+            assert!(left >= 0.0 && left + w <= lw + 0.01, "barre déborde {left}+{w} > {lw}");
+            let (w2, left2) = bar_layout(lw, false, 580.0, None);
+            assert!(w2 >= 240.0 && w2 <= lw);
+            assert!((left2 - (lw - w2) * 0.5).abs() < 0.01);
+            // Pleine largeur = écran pile.
+            assert_eq!(bar_layout(lw, true, 580.0, Some(10.0)), (lw, 0.0));
+            // Hauteur auto = hauteur de barre des tâches en points, plafonnée.
+            let h = bar_height(lh, tb, 0.0);
+            assert!(h >= 24.0 && h <= lh && h <= 72.0, "hauteur {h} invalide ({lh}, tb {tb})");
+            // Hauteur personnalisée ne dépasse jamais l'écran.
+            for custom in [24.0, 48.0, 96.0, 240.0, 999.0] {
+                let hc = bar_height(lh, tb, custom);
+                assert!(hc <= lh && hc >= 24.0);
+            }
+            // Le contenu garde une échelle exploitable à toutes les tailles.
+            let k = bar_content_k(h.min(lh), 1.0);
+            assert!(k >= 0.72 * 0.95 && k <= 2.4 * 1.05, "k={k} h={h} @{ppp}");
+        }
     }
 
     #[test]

@@ -379,6 +379,9 @@ pub struct Settings {
     pub nowplaying_bar_pos_x: Option<f32>,
     #[serde(default = "d_np_bar_radius")]
     pub nowplaying_bar_corner_radius: f32,
+    /// Échelle du contenu de la barre Now Playing (0.7..=1.5), indépendante de sa hauteur.
+    #[serde(default = "d_np_bar_scale")]
+    pub nowplaying_bar_scale: f32,
     #[serde(default = "dtrue2")]
     pub nowplaying_bar_hide_fullscreen: bool,
     // ---- Radio (menu contextuel .NET) ----
@@ -663,6 +666,7 @@ fn d_np_layout() -> String { "Classic".to_string() }
 fn d_np_bar_full_width() -> bool { false }
 fn d_np_bar_width() -> f32 { 580.0 }
 fn d_np_bar_radius() -> f32 { 20.0 }
+fn d_np_bar_scale() -> f32 { 1.0 }
 fn d_pause_fs_delay() -> f32 { 5.0 }
 fn d_np_style() -> String { "Glass".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
@@ -769,6 +773,7 @@ impl Default for Settings {
             nowplaying_bar_height: 0.0,
             nowplaying_bar_pos_x: None,
             nowplaying_bar_corner_radius: d_np_bar_radius(),
+            nowplaying_bar_scale: d_np_bar_scale(),
             nowplaying_bar_hide_fullscreen: true,
             radio_show_in_nowplaying: true,
             radio_show_on_discord: true,

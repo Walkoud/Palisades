@@ -676,3 +676,11 @@ Decision : le menu contextuel de la barre Now Playing n'est plus dessine dans l'
 Raison : retour utilisateur : le clic droit et les reglages de la barre ne faisaient rien, les coins arrondis du widget Now Playing etaient ignores, et Win+D faisait disparaitre la barre.
 
 Consequence : aucun champ supprime ; 1 test supplementaire (geometrie barre) ; 168 tests verts (+ 2 ignores) ; version 0.3.44.
+
+## ADR-093 - Adaptation toutes resolutions/DPI, barres minimalistes et contenu redimensionnable (2026-12-28, accepte ; complete ADR-092)
+
+Decision : la hauteur de la barre des taches n'est plus deduite d'un `work_area_bottom / ppp` suppose en haut d'ecran mais de l'inset bas entre le moniteur principal et sa zone de travail (`dwm::taskbar_height_px`, converti en points par ppp), fiable en multi-ecrans et a tout DPI. `nowplaying::bar_height` suit la hauteur reelle de la taskbar (24..=72, 48 si absente/auto-hide) et les hauteurs personnalisees vont de 24 a 240 ; `bar_layout` accepte 240..=largeur ecran. Le contenu de la barre est calcule par `bar_content_k(hauteur, nowplaying_bar_scale)` (0.72..=2.4 x 0.6..=1.8) avec un ajustement de largeur (0.82..=1.0), pochette masquee sous 250 px et boutons precedent/suivant masques sous 360 px. Nouveau champ `nowplaying_bar_scale` (defaut 1.0), menu et dashboard exposes (Largeur, Hauteur, Content scale, Coins arrondis, Pleine largeur, Centrer, Reset). Les sliders de position/taille des gadgets utilisent `desk_size` (bureau virtuel) au lieu de 2560x1440 fixes, et la fenetre dashboard est plafonnee a l'ecran. Les fenetres flottantes sont reaffirmees au-dessus de la taskbar via `raise_floating_windows` au demarrage et au housekeeping (2 s), en plus des evenements Show Desktop.
+
+Raison : demande utilisateur : verifier l'adaptation a toutes les resolutions, supporter les barres de taches minimalistes (Minimal, TaskbarSlim, Compact) avec taille/largeur reglables, et tester Palisades au complet.
+
+Consequence : aucune dependance nouvelle, aucun champ supprime ; 2 tests supplementaires (matrice resolutions/DPI, rendu barre 4 styles x 3 layouts x 3 tailles) ; 170 tests verts (+ 2 ignores) ; version 0.3.45. Verification visuelle : matrice 8 variantes de barre et 6 variantes de widget ; Win+D conserve la barre au-dessus de la taskbar.

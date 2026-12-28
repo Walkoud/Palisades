@@ -7817,21 +7817,27 @@ impl PalisadesApp {
             ui.add_space(6.0);
             field_label(ui, "Taskbar bar");
             if ui
-                .add(egui::Slider::new(&mut settings.nowplaying_bar_width, 320.0..=1100.0).text("Width"))
+                .add(egui::Slider::new(&mut settings.nowplaying_bar_width, 240.0..=2000.0).text("Width"))
                 .changed()
             {
                 settings.nowplaying_bar_full_width = false;
                 changed = true;
             }
             if ui
-                .add(egui::Slider::new(&mut settings.nowplaying_bar_height, 0.0..=120.0).text("Height (0 = taskbar)"))
+                .add(egui::Slider::new(&mut settings.nowplaying_bar_height, 0.0..=240.0).text("Height (0 = taskbar)"))
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .add(egui::Slider::new(&mut settings.nowplaying_bar_scale, 0.7..=1.5).text("Content scale"))
                 .changed()
             {
                 changed = true;
             }
             if ui
                 .add(
-                    egui::Slider::new(&mut settings.nowplaying_bar_corner_radius, 0.0..=40.0)
+                    egui::Slider::new(&mut settings.nowplaying_bar_corner_radius, 0.0..=60.0)
                         .text("Corner radius"),
                 )
                 .changed()
@@ -7839,10 +7845,21 @@ impl PalisadesApp {
                 changed = true;
             }
             changed |= arctic_switch(ui, &mut settings.nowplaying_bar_full_width, "Full width");
-            if ui.button("Center on taskbar").clicked() {
-                settings.nowplaying_bar_pos_x = None;
-                changed = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.button("Center on taskbar").clicked() {
+                    settings.nowplaying_bar_pos_x = None;
+                    changed = true;
+                }
+                if ui.button("Reset bar size").clicked() {
+                    settings.nowplaying_bar_width = 580.0;
+                    settings.nowplaying_bar_height = 0.0;
+                    settings.nowplaying_bar_scale = 1.0;
+                    settings.nowplaying_bar_corner_radius = 20.0;
+                    settings.nowplaying_bar_full_width = false;
+                    settings.nowplaying_bar_pos_x = None;
+                    changed = true;
+                }
+            });
             ui.add_space(6.0);
             field_label(ui, "Layout");
             egui::ComboBox::from_id_salt("w_np_layout")
@@ -8747,6 +8764,9 @@ impl PalisadesApp {
                 self.selected_gadget = None;
                 return;
             }
+            // Bornes de position/taille adaptées au bureau virtuel courant
+            // (l'ancien 2560x1440 fixe bloquait les positions sur 4K/portrait).
+            let (desk_w, desk_h) = (self.desk_size.0.max(640.0), self.desk_size.1.max(480.0));
             const SMALL: Color32 = Color32::from_rgb(0x52, 0x64, 0x75);
             ui.label(egui::RichText::new(crate::i18n::tr("Widget Customization")).size(16.0).strong().color(ACCENT));
             ui.add_space(10.0);
@@ -8831,10 +8851,10 @@ impl PalisadesApp {
                 ui.add_space(10.0);
                 section_label(ui, "Advanced Settings");
                 ui.add_space(6.0);
-                changed |= arctic_slider(ui, &mut g.width, 140.0, 900.0, "Width");
-                changed |= arctic_slider(ui, &mut g.height, 60.0, 700.0, "Height");
-                changed |= arctic_slider(ui, &mut g.x, 0.0, 2560.0, "Position X");
-                changed |= arctic_slider(ui, &mut g.y, 0.0, 1440.0, "Position Y");
+                changed |= arctic_slider(ui, &mut g.width, 140.0, desk_w, "Width");
+                changed |= arctic_slider(ui, &mut g.height, 60.0, desk_h, "Height");
+                changed |= arctic_slider(ui, &mut g.x, 0.0, desk_w, "Position X");
+                changed |= arctic_slider(ui, &mut g.y, 0.0, desk_h, "Position Y");
                 // Marges et paddings du widget (spacing autour / dans le cadre).
                 field_label(ui, "Widget Margins (Spacing around wrapper)");
                 for (key, label) in [
@@ -10212,6 +10232,7 @@ impl PalisadesApp {
         let show_seek = st.nowplaying_show_seek_bar;
         let show_resize = st.nowplaying_bar_show_resize_handle;
         let cfg_bar_radius = st.nowplaying_bar_corner_radius;
+        let cfg_bar_scale = st.nowplaying_bar_scale;
         let (bar_style, bar_bg, bar_fg, bar_accent, bar_buttons) = nowplaying::resolve_style(
             &st.nowplaying_style,
             st.nowplaying_neutral_colors,
@@ -10253,8 +10274,8 @@ impl PalisadesApp {
                 if let Some((sx, sw)) = self.np_bar_resize {
                     if primary_down {
                         let new_w = (sw + (cursor_overlay_x - sx))
-                            .clamp(320.0, pr.width().max(320.0))
-                            .min(pr.width().max(320.0));
+                            .clamp(240.0, pr.width().max(240.0))
+                            .min(pr.width().max(240.0));
                         let ml = (pr.width() - new_w).max(0.0);
                         let left = self
                             .config
@@ -10380,10 +10401,14 @@ impl PalisadesApp {
                     }
                 }
 
-                // Échelle du contenu selon la hauteur (la barre peut être étirée).
+                // Échelle du contenu selon la hauteur (la barre peut être étirée)
+                // et le réglage utilisateur, plus un léger ajustement à la largeur
+                // pour que les barres étroites restent lisibles.
                 let h = area.height();
-                let k = (h / 46.0).clamp(0.70, 2.4);
+                let k = nowplaying::bar_content_k(h, cfg_bar_scale);
                 let ck = k.min(1.7);
+                let kw = (area.width() / 580.0).clamp(0.82, 1.0);
+                let draw_cover_eff = show_cover && area.width() >= 250.0;
                 let cover_base = if slim { 28.0 } else { 36.0 };
                 let cover_sz = (cover_base * k).min(h - 8.0).clamp(16.0, (h - 6.0).max(16.0));
                 let cover_x = area.left() + 14.0 * ck.min(1.35);
@@ -10391,8 +10416,8 @@ impl PalisadesApp {
                     Pos2::new(cover_x, area.center().y - cover_sz * 0.5),
                     Vec2::new(cover_sz, cover_sz),
                 );
-                let mut text_left = area.left() + 20.0 * ck.min(1.2);
-                if show_cover {
+                let mut text_left = area.left() + (if draw_cover_eff { 20.0 } else { 14.0 }) * ck.min(1.2);
+                if draw_cover_eff {
                     nowplaying::draw_cover(ui, &media, tex.as_ref(), cover_rect, bar_accent, bar_fg);
                     text_left = cover_rect.right() + 12.0 * ck.min(1.3);
                 }
@@ -10445,14 +10470,19 @@ impl PalisadesApp {
                     let side_r = ((if slim { 12.0 } else { 13.0 }) * k).min(h * 0.34);
                     let gap = 4.0 * k;
                     let cy = area.center().y;
+                    // Barre étroite : ne garder que le bouton lecture pour
+                    // laisser le titre respirer ; la largeur complète rend
+                    // précédent/suivant.
+                    let show_side = area.width() >= 360.0;
                     let play_c = Pos2::new(right_limit - play_r, cy);
                     let next_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
                     let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, cy);
-                    for (kind, center, radius) in [
-                        (0u8, prev_c, side_r),
-                        (1u8, play_c, play_r + 1.0),
-                        (2u8, next_c, side_r),
-                    ] {
+                    let mut btns: Vec<(u8, Pos2, f32)> = vec![(1u8, play_c, play_r + 1.0)];
+                    if show_side {
+                        btns.push((0u8, prev_c, side_r));
+                        btns.push((2u8, next_c, side_r));
+                    }
+                    for (kind, center, radius) in btns {
                         let r = Rect::from_center_size(center, Vec2::new(radius * 2.0, radius * 2.0));
                         let resp = ui.interact(r, ui.id().with(("npbar_ctrl", kind)), Sense::click());
                         if kind == 1 {
@@ -10549,33 +10579,38 @@ impl PalisadesApp {
                             };
                         }
                     }
-                    controls_left = prev_c.x - side_r - 8.0 * ck.min(1.3);
+                    controls_left = if show_side {
+                        prev_c.x - side_r - 8.0 * ck.min(1.3)
+                    } else {
+                        play_c.x - play_r - 8.0 * ck.min(1.3)
+                    };
                 }
-                let info_right = controls_left.max(text_left + 20.0);
-                let info_w = (info_right - text_left).max(20.0);
+                let info_right = controls_left.max(text_left + 16.0);
+                let info_w = (info_right - text_left).max(16.0);
+                let show_sub = !slim && info_w >= 64.0;
                 if media.is_empty() {
                     p.text(
                         Pos2::new(text_left, area.center().y),
                         Align2::LEFT_CENTER,
                         &crate::i18n::tr("No media playing"),
-                        semibold((12.0 * k).min(24.0)),
+                        semibold((12.0 * k * kw).min(24.0)),
                         Color32::from_white_alpha(150),
                     );
                 } else {
-                    let title_size = (if slim { 11.5 } else { 13.0 }) * k;
-                    let sub_size = 10.5 * k;
-                    let chars = ((info_w / (title_size * 0.52)) as usize).clamp(8, 60);
+                    let title_size = (if slim { 11.5 } else { 13.0 }) * k * kw;
+                    let sub_size = 10.5 * k * kw;
+                    let chars = ((info_w / (title_size * 0.52)) as usize).clamp(3, 60);
                     let title = truncate_name(&media.title, chars);
-                    let show_bar = show_seek && media.duration_s > 0.0;
+                    let show_bar = show_seek && media.duration_s > 0.0 && info_w >= 36.0;
                     let title_y = if show_bar {
-                        area.center().y - (if slim { 3.0 } else { 7.0 }) * k
-                    } else if !slim {
+                        area.center().y - (if show_sub { 7.0 } else { 3.0 }) * k
+                    } else if show_sub {
                         area.center().y - 5.0 * k
                     } else {
                         area.center().y
                     };
                     p.text(Pos2::new(text_left, title_y), Align2::LEFT_CENTER, &title, semibold(title_size), bar_fg);
-                    if !slim {
+                    if show_sub {
                         let sub_y = title_y + 15.5 * k;
                         let sub_f = FontId::proportional(sub_size);
                         let artist_txt = truncate_name(&media.artist, chars);

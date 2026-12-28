@@ -4058,6 +4058,7 @@ impl PalisadesApp {
             "np_bar_reset" => {
                 s.nowplaying_bar_width = 580.0;
                 s.nowplaying_bar_height = 0.0;
+                s.nowplaying_bar_scale = 1.0;
                 s.nowplaying_bar_corner_radius = 20.0;
                 s.nowplaying_bar_full_width = false;
                 s.nowplaying_bar_pos_x = None;
@@ -4086,16 +4087,20 @@ impl PalisadesApp {
                     s.nowplaying_style = st.to_string();
                 } else if let Some(v) = id.strip_prefix("np_bar_width:") {
                     if let Ok(w) = v.parse::<f32>() {
-                        s.nowplaying_bar_width = w.clamp(320.0, 1600.0);
+                        s.nowplaying_bar_width = w.clamp(240.0, 2400.0);
                         s.nowplaying_bar_full_width = false;
                     }
                 } else if let Some(v) = id.strip_prefix("np_bar_height:") {
                     if let Ok(h) = v.parse::<f32>() {
-                        s.nowplaying_bar_height = h.clamp(0.0, 140.0);
+                        s.nowplaying_bar_height = h.clamp(0.0, 240.0);
+                    }
+                } else if let Some(v) = id.strip_prefix("np_bar_scale:") {
+                    if let Ok(sc) = v.parse::<f32>() {
+                        s.nowplaying_bar_scale = sc.clamp(0.6, 1.8);
                     }
                 } else if let Some(v) = id.strip_prefix("np_bar_radius:") {
                     if let Ok(r) = v.parse::<f32>() {
-                        s.nowplaying_bar_corner_radius = r.clamp(0.0, 60.0);
+                        s.nowplaying_bar_corner_radius = r.clamp(0.0, 80.0);
                     }
                 } else if let Some(hex) = id.strip_prefix("np_accent:") {
                     s.nowplaying_accent_color = hex.to_string();
@@ -4217,7 +4222,7 @@ impl PalisadesApp {
     fn np_bar_menu_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
         let width_cur = s.nowplaying_bar_width;
-        let width_menu = [420.0f32, 580.0, 760.0, 900.0, 1100.0]
+        let width_menu = [280.0f32, 320.0, 420.0, 580.0, 760.0, 900.0, 1100.0, 1400.0, 1800.0]
             .into_iter()
             .map(|w| {
                 menu::Entry::check(
@@ -4228,18 +4233,37 @@ impl PalisadesApp {
             })
             .collect();
         let height_cur = s.nowplaying_bar_height;
-        let height_menu = [(0.0f32, "Auto (taskbar)"), (44.0, "Compact (44 px)"), (56.0, "Medium (56 px)"), (72.0, "Large (72 px)")]
+        let height_menu = [
+            (0.0f32, "Auto (taskbar)"),
+            (28.0, "Slim (28 px)"),
+            (36.0, "Small (36 px)"),
+            (44.0, "Compact (44 px)"),
+            (56.0, "Medium (56 px)"),
+            (72.0, "Large (72 px)"),
+            (96.0, "XL (96 px)"),
+        ]
+        .into_iter()
+        .map(|(h, label)| {
+            menu::Entry::check(
+                &format!("np_bar_height:{}", h),
+                label,
+                (height_cur - h).abs() < 0.5 || (h <= 1.0 && height_cur <= 1.0),
+            )
+        })
+        .collect();
+        let scale_cur = s.nowplaying_bar_scale;
+        let scale_menu = [0.8f32, 0.9, 1.0, 1.1, 1.25, 1.5]
             .into_iter()
-            .map(|(h, label)| {
+            .map(|sc| {
                 menu::Entry::check(
-                    &format!("np_bar_height:{}", h),
-                    label,
-                    (height_cur - h).abs() < 0.5 || (h <= 1.0 && height_cur <= 1.0),
+                    &format!("np_bar_scale:{}", sc),
+                    &format!("{} %", (sc * 100.0).round() as i32),
+                    (scale_cur - sc).abs() < 0.01,
                 )
             })
             .collect();
         let rad_cur = s.nowplaying_bar_corner_radius;
-        let radius_menu = [0.0f32, 6.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0]
+        let radius_menu = [0.0f32, 6.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0, 48.0]
             .into_iter()
             .map(|r| {
                 menu::Entry::check(
@@ -4258,6 +4282,7 @@ impl PalisadesApp {
         v.push(menu::Entry::sep());
         v.push(menu::Entry::sub("Bar width", width_menu));
         v.push(menu::Entry::sub("Bar height", height_menu));
+        v.push(menu::Entry::sub("Bar scale", scale_menu));
         v.push(menu::Entry::sub("Bar corner radius", radius_menu));
         v.push(menu::Entry::item("np_bar_center", "Center on taskbar"));
         v.push(menu::Entry::item("np_bar_reset", "Reset bar size"));
@@ -6931,6 +6956,13 @@ impl PalisadesApp {
         let mut prof_dash_ms = 0.0;
         // ---------- Fenêtres enfants : dashboard, island, barre Now Playing ----------
         if self.dashboard_open {
+            // Taille initiale bornée au bureau virtuel courant : sur 1366x768
+            // ou 1024x600 le dashboard reste entièrement visible.
+            let (sw_pt, sh_pt) = self.desk_size;
+            let dash_w = 1100.0f32.min((sw_pt - 40.0).max(900.0));
+            let dash_h = 720.0f32.min((sh_pt - 80.0).max(550.0));
+            let dash_x = 70.0f32.min((sw_pt - dash_w - 10.0).max(0.0));
+            let dash_y = 30.0f32.min((sh_pt - dash_h - 56.0).max(0.0));
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 dashboard_id(),
@@ -6938,9 +6970,9 @@ impl PalisadesApp {
                     .with_title("Palisades Dashboard")
                     .with_decorations(false)
                     .with_transparent(true)
-                    .with_inner_size([1100.0, 720.0])
+                    .with_inner_size([dash_w, dash_h])
                     .with_min_inner_size([900.0, 550.0])
-                    .with_position([70.0, 30.0]),
+                    .with_position([dash_x, dash_y]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
                     app.draw_dashboard(ctx2);
@@ -7128,10 +7160,9 @@ impl PalisadesApp {
             );
             let bar_x = pr.left() + left_rel;
             // Ancree SUR la barre des taches : hauteur = celle de la barre des
-            // taches (work area -> bas d'ecran), ou hauteur personnalisee ; collee
-            // au bas du moniteur principal.
-            let work_bottom_pts = (dwm::work_area_bottom() as f32 / ppp.max(0.01)).max(1.0);
-            let taskbar_h = (pr.height() - work_bottom_pts).max(0.0);
+            // taches (inset bas du moniteur principal, fiable multi-ecrans/DPI),
+            // ou hauteur personnalisee ; collee au bas du moniteur principal.
+            let taskbar_h = dwm::taskbar_height_px() as f32 / ppp.max(0.01);
             let bar_h = nowplaying::bar_height(pr.height(), taskbar_h, st.nowplaying_bar_height);
             let bar_y = ov_y + pr.top() + (pr.height() - bar_h).max(0.0);
             let app = &mut *self;
@@ -7232,6 +7263,7 @@ impl PalisadesApp {
             dwm::install_mouse_hook(ctx.clone());
             dwm::install_foreground_hook();
             crate::platform::hotkeys::install_keyboard_hook();
+            dwm::raise_floating_windows();
         }
         if self.last_bottom.elapsed() >= Duration::from_millis(HOUSEKEEPING_MS) {
             // winit réapplique ses propres styles à chaque changement d'état :
@@ -7241,6 +7273,9 @@ impl PalisadesApp {
             dwm::park_host("Palisades Host");
             dwm::enforce_tool_window("Palisades Island");
             dwm::enforce_tool_window("Palisades Now Playing");
+            // La taskbar peut repasser au-dessus de nos viewports flottants
+            // (Show Desktop, clic sur la taskbar) : les reaffirmer au tick.
+            dwm::raise_floating_windows();
             // Les viewports enfants naissent apres le premier frame : on (re)installe
             // le sous-classement (idempotent) a chaque tick, y compris apres recreation.
             dwm::install_no_minimize("Palisades Host");
@@ -11143,6 +11178,7 @@ impl eframe::App for PalisadesApp {
             if dwm::is_minimized("Palisades Now Playing") {
                 dwm::restore_window("Palisades Now Playing");
             }
+            dwm::raise_floating_windows();
             self.last_bottom = Instant::now();
         }
         if self.restore_phase == 1 {
@@ -12003,6 +12039,44 @@ mod tests {
         // Barre Now Playing stylee.
         let out = test_frame(&ctx, (760.0, 52.0), |ui| app.draw_nowplaying_bar(ui));
         assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
+    fn nowplaying_bar_renders_every_style_layout_and_size() {
+        let ctx = test_ctx();
+        let mut app = PalisadesApp::for_test(rich_config());
+        app.primary_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(2560.0, 1440.0));
+        app.media.title = "A very long title that should truncate cleanly".into();
+        app.media.artist = "Artist Name".into();
+        app.media.app = "Brave.UserData.Profile1".into();
+        app.media.playing = true;
+        app.media.position_s = 70.0;
+        app.media.duration_s = 240.0;
+        for style in nowplaying::STYLES {
+            for layout in ["Taskbar", "TaskbarSlim", "Compact"] {
+                for (w, h) in [(240.0, 32.0), (580.0, 48.0), (1100.0, 110.0)] {
+                    app.config.settings.nowplaying_style = style.to_string();
+                    app.config.settings.nowplaying_layout = layout.to_string();
+                    app.config.settings.nowplaying_bar_width = w;
+                    app.config.settings.nowplaying_bar_height = h;
+                    app.config.settings.nowplaying_bar_corner_radius = 24.0;
+                    app.config.settings.nowplaying_bar_scale = 1.0;
+                    let out = test_frame(&ctx, (w, h), |ui| app.draw_nowplaying_bar(ui));
+                    assert!(
+                        !out.shapes.is_empty(),
+                        "barre {style}/{layout}/{w}x{h} sans formes"
+                    );
+                }
+            }
+        }
+        // Barre étroite et personnalisée : aucun débordement de texte hors zone.
+        app.config.settings.nowplaying_style = "Glass".into();
+        app.config.settings.nowplaying_layout = "Taskbar".into();
+        app.config.settings.nowplaying_bar_width = 240.0;
+        app.config.settings.nowplaying_bar_height = 96.0;
+        app.config.settings.nowplaying_bar_scale = 1.35;
+        let out = test_frame(&ctx, (240.0, 96.0), |ui| app.draw_nowplaying_bar(ui));
+        assert!(!out.shapes.is_empty(), "barre étirée 240x96 sans formes");
     }
 
     #[test]
