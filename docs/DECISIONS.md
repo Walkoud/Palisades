@@ -644,3 +644,11 @@ Decision : ajout de `docs/screenshots/` avec des captures reelles de l'applicati
 Raison : retour utilisateur : sans captures d'ecran, impossible de savoir a quoi ressemble l'application ; et le README ne doit pas etre alourdi par des options qui vont de soi pour ce type d'outil.
 
 Consequence : aucune dependance nouvelle, aucun changement de code applicatif ; 164 tests verts (+ 2 ignores) ; version 0.3.40.
+
+## ADR-089 - README : restauration des GIF et apercus de widgets herites (2026-12-28, accepte ; complete ADR-088)
+
+Decision : les demonstrations visuelles de l'ancien README sont reintroduites dans les sections courtes de `README.md` et `README.fr.md` : GIF des curtains gauche et bas, apercu conteneurs + gadgets, GIF Android folder, Radio, Football (cartes sombres + GIF lignes classiques), Now Playing + barre taskbar, Discord Rich Presence, Dynamic Island (widgets + themes). Les medias restent servis depuis `main/documentation/medias` (verifies HTTP 200, 14 fichiers) ; les captures reelles Rust de `docs/screenshots/` (ADR-088) restent en tete et dans Dashboard / Ambient Scene.
+
+Raison : retour utilisateur : les GIF de conteneurs, Android folder, curtains et widgets (dont Football) etaient presents dans l'ancien README et doivent rester visibles pour montrer l'application.
+
+Consequence : documentation uniquement ; 164 tests verts (+ 2 ignores) ; version 0.3.41.

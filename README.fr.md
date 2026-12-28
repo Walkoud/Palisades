@@ -28,29 +28,102 @@ Palisades organise votre bureau Windows : regroupez raccourcis et fichiers dans 
 
 ---
 
-## Aperçu
+## 📦 Conteneurs et curtains
+
+Glissez dossiers et fichiers dans des groupes. Renommez, recolorez, réordonnez, redimensionnez, masquez, ajustez la transparence par conteneur, filtrez le contenu ou restaurez la disposition depuis un snapshot.
+
+Les conteneurs curtain s'ancrent à n'importe quel bord de l'écran et s'ouvrent au survol :
 
 <p align="center">
-  <img src="docs/screenshots/ambient-scene.jpg" width="860" alt="Ambient Scene avec la Dynamic Island sur le bureau"/>
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-left.gif" width="400" alt="Panneau curtain ancré à gauche"/>
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-buttom.gif" width="400" alt="Panneau curtain ancré en bas"/>
 </p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview_containers_gadgets.png" width="850" alt="Conteneurs et gadgets sur le bureau"/>
+</p>
+
+### Android folders et Folder Portals
+
+Les tuiles givrées façon Android s'ouvrent en grille centrée exactement là où vous cliquez. Les Folder Portals transforment n'importe quel dossier du disque en conteneur vivant, y compris dans un Android folder.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview-android-folders.gif" width="420" alt="Android folder qui s'ouvre"/>
+</p>
+
+---
+
+## 🧩 Gadgets
+
+### 📻 Radio
+
+Plus de 40 000 stations gratuites via Radio Browser, sans clé API. Recherche, favoris en pastilles, volume, égaliseur animé, reconnexion automatique, intégration Now Playing et Discord en option.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/radio_widget.png" width="450" alt="Widget Radio"/>
+</p>
+
+### ⚽ Football
+
+Scores en direct, calendrier et résultats avec écussons, clubs suivis, cartes sombres ou lignes classiques, détails au clic.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_darkcard.png" width="350" alt="Widget Football cartes sombres"/>
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_classic_preview.gif" width="350" alt="Widget Football lignes classiques"/>
+</p>
+
+### 🎵 Now Playing et Discord Rich Presence
+
+Suit tout ce qui se lit sur votre PC via Windows SMTC. Cinq dispositions (Classic, Compact, Fluent, Taskbar, Taskbar Slim), pochette, couleurs d'accent, masquage auto en plein écran, barre fine épinglée devant la barre des tâches en option.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/nowplaying_widget.png" width="450" alt="Widget Now Playing"/>
+</p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/taskbar_nowplaying.png" width="850" alt="Barre Now Playing dans la barre des tâches"/>
+</p>
+
+Discord Rich Presence diffuse le morceau en cours depuis n'importe quelle source — titre, artiste, appli, minuteur, pochette, boutons et mode privé :
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/discord-presence-profile-screenshot.png" width="300" alt="Discord Rich Presence"/>
+</p>
+
+Horloge, moniteur système et Post-it riches complètent la gamme.
+
+---
+
+## 🏝️ Dynamic Island
+
+Une pilule qui héberge n'importe quel gadget en widget — horloge, moniteur système, radio, football, Now Playing, Post-it, et même les portails de conteneurs. Molette pour changer de widget, clic pour déplier, survol pour ouvrir. Épinglable devant la barre des tâches ou déplaçable librement.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_preview_multi_widgets.gif" width="420" alt="Dynamic Island qui change de widget"/>
+  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_themes_preview.gif" width="420" alt="Thèmes de la Dynamic Island"/>
+</p>
+
+---
+
+## 🌌 Ambient Scene
+
+Neuf scènes vivantes — Rain, Rain 2, Thunderstorm, Thunderstorm 2, Fog, Aurora, Snow, Starfield, Embers — plus les scènes personnalisées, planning horaire et fondus enchaînés.
+
+<p align="center">
+  <img src="docs/screenshots/ambient-scene.jpg" width="860" alt="Ambient Scene aurore avec la Dynamic Island"/>
+</p>
+
+---
+
+## 🎛️ Macros, Private Box et Dashboard
+
+Raccourcis globaux clavier/souris/Fn pour applis, fichiers, dossiers, URL, commandes et textes. Verrouillez n'importe quel conteneur par mot de passe avec Private Box. Tout se configure depuis le dashboard Arctic Shelter : thèmes, support `.xaml`, matériaux verre, snapshots, tri automatique et sauvegarde/export.
 
 <p align="center">
   <img src="docs/screenshots/dashboard-containers.png" width="420" alt="Réglages des conteneurs"/>
   <img src="docs/screenshots/dashboard-themes.png" width="420" alt="Themes Manager"/>
 </p>
 
----
-
-## Ce qu'il y a dedans
-
-- **Conteneurs et curtains** — regroupez raccourcis, fichiers et dossiers dans des boîtes redimensionnables et recolorables ; ancrez-les à un bord de l'écran en panneaux coulissants.
-- **Android folders et Folder Portals** — tuiles givrées qui s'ouvrent en grille centrée ; transformez n'importe quel dossier en conteneur vivant.
-- **Gadgets** — horloge, moniteur système, Post-it, Radio (40 000+ stations), scores Football (ESPN) et Now Playing avec Discord Rich Presence.
-- **Dynamic Island** — n'importe quel gadget en widget pilule : molette pour changer, déplier, épingler à la barre des tâches ou déplacer librement.
-- **Ambient Scene** — 9 scènes animées (pluie, orage, brouillard, aurore, neige, étoiles, braises…) avec planning, fondus et scènes personnalisées.
-- **Macros et Private Box** — raccourcis globaux clavier/souris pour applis, fichiers, URL, commandes et textes ; conteneurs verrouillés par mot de passe.
-- **Dashboard et thèmes** — thèmes intégrés et `.xaml`, matériaux verre, snapshots, tri automatique des nouveaux raccourcis, sauvegarde/export JSON.
-- **Prêt pour le bureau** — multi-écrans, compatible Win+D, glisser-déposer, noms CJK lisibles, icône de notification, interface française/anglaise.
+Multi-écrans, compatible Win+D, glisser-déposer, noms CJK lisibles, icône de notification, interface française/anglaise.
 
 ---
 
@@ -63,13 +136,13 @@ Palisades organise votre bureau Windows : regroupez raccourcis et fichiers dans 
 
 > **Alerte SmartScreen ?** Les builds ne sont pas signés, Windows peut afficher « Éditeur inconnu » — cliquez sur *Informations complémentaires → Exécuter quand même*.
 
-Vous venez du Palisades .NET ? Lancez simplement l'installeur : il remplace silencieusement l'ancienne version et importe conteneurs, gadgets, snapshots, thèmes et réglages au premier démarrage. L'import/export manuel reste dans **App Settings → Backup & Administration**.
+Vous venez du Palisades .NET ? Lancez simplement l'installeur : il remplace silencieusement l'ancienne version et importe conteneurs, gadgets, snapshots, thèmes et réglages au premier démarrage.
 
 ---
 
 ## 🔄 Mises à jour automatiques
 
-Palisades vérifie les releases GitHub au démarrage et toutes les 6 heures. Quand une nouvelle version Rust sort, il télécharge l'installeur, l'installe silencieusement et redémarre tout seul — aucun clic. En cas d'échec, la même version n'est pas retentée avant 30 minutes ; un bouton manuel reste disponible dans **App Settings → Updates**.
+Palisades vérifie les releases GitHub au démarrage et toutes les 6 heures. Quand une nouvelle version Rust sort, il télécharge l'installeur, l'installe silencieusement et redémarre tout seul — aucun clic. En cas d'échec, la même version n'est pas retentée avant 30 minutes.
 
 ---
 

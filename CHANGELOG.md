@@ -1,5 +1,9 @@
 # Changelog
 
+### README : démos GIF et captures de tous les widgets (2026-12-28, 0.3.41)
+- **Démos visuelles restaurées** dans `README.md` et `README.fr.md` : GIF des curtains (gauche et bas), aperçu conteneurs + gadgets, GIF Android folder, Radio, Football (cartes sombres + lignes classiques), Now Playing + barre taskbar, Discord Rich Presence, Dynamic Island (widgets + thèmes), en plus des captures réelles Rust (dashboard, conteneurs, thèmes, Ambient Aurora).
+- Version 0.3.41 ; 164 tests verts (+ 2 ignorés).
+
 ### README : captures d'écran réelles et version allégée (2026-12-28, 0.3.40)
 - **Captures d'écran** ajoutées dans `docs/screenshots/` : dashboard principal, réglages des conteneurs, Themes Manager et scène Ambient (Aurora + Dynamic Island), prises sur une config de démo (aucune donnée personnelle) et intégrées en tête du README.
 - **README allégé** : suppression des longues listes d'options et des tableaux de chemins ; l'essentiel (aperçu visuel, fonctionnalités en une ligne chacune, démarrage, migration .NET, auto-update, build, docs). `README.fr.md` aligné.
