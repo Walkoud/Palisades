@@ -684,3 +684,11 @@ Decision : la hauteur de la barre des taches n'est plus deduite d'un `work_area_
 Raison : demande utilisateur : verifier l'adaptation a toutes les resolutions, supporter les barres de taches minimalistes (Minimal, TaskbarSlim, Compact) avec taille/largeur reglables, et tester Palisades au complet.
 
 Consequence : aucune dependance nouvelle, aucun champ supprime ; 2 tests supplementaires (matrice resolutions/DPI, rendu barre 4 styles x 3 layouts x 3 tailles) ; 170 tests verts (+ 2 ignores) ; version 0.3.45. Verification visuelle : matrice 8 variantes de barre et 6 variantes de widget ; Win+D conserve la barre au-dessus de la taskbar.
+
+## ADR-094 - Checksums SHA-256 dans la release pour l'integration Rustyard (2026-12-28, accepte)
+
+Decision : le workflow `Release Rust` genere, apres le packaging et l'installeur, un fichier `<sha256>  <nom>` par artefact (`palisades-rust-portable.zip.sha256`, `Palisades_setup.exe.sha256`) en ASCII, et les joint a la release GitHub avec le zip et l'installeur. Le manifeste Rustyard (`registry/apps/palisades.toml` dans le depot rustyardorg/rustyard) declare l'app dans la categorie `system`, `gui = true`, `binaries = ["palisades"]`, installe le zip portable `palisades-rust-portable.zip` (x86_64 Windows) et liste des alternatives partielles honnetes (Rainmeter, Wallpaper Engine, Lively Wallpaper). Aucun changement d'application ni de dependance ; seule la chaine de publication change.
+
+Raison : demande utilisateur : suivre les etapes Rustyard pour lister Palisades (release avec binaires preconstruits + fichier de checksum SHA-256, manifeste, validation locale, pull request).
+
+Consequence : release 0.3.46 publiee avec les deux fichiers `.sha256` ; Rustyard peut marquer les telechargements comme verified (publisher checksum) ; 170 tests verts (+ 2 ignores).

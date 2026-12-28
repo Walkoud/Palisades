@@ -1,5 +1,9 @@
 # Changelog
 
+### Release 0.3.46 : checksums SHA-256 pour Rustyard (2026-12-28, 0.3.46)
+- Workflow `Release Rust` : génère et publie `palisades-rust-portable.zip.sha256` et `Palisades_setup.exe.sha256` (format `<sha256>  <fichier>`) avec chaque release, pour que les installeurs (dont Rustyard) vérifient l'intégrité des téléchargements.
+- Version 0.3.46 ; 170 tests verts (+ 2 ignorés).
+
 ### Adaptation toutes résolutions / DPI, barres minimalistes et contenu redimensionnable (2026-12-28, 0.3.45)
 - **Toutes résolutions et DPI** : hauteur de la barre des tâches déduite du moniteur principal (`taskbar_height_px`, fiable multi-écrans/DPI/maximisé), hauteur auto qui suit aussi une petite barre des tâches (24..72 px au lieu de forcer 44 px, 48 px si masquée), largeur 240..2000 px bornée à l'écran, contenu à l'échelle selon la hauteur et la largeur (titres/contrôles réduits sur barre étroite, pochette masquée sous 250 px, précédent/suivant masqués sous 360 px). Sliders de position/taille des gadgets bornés au bureau virtuel courant (fini le 2560x1440 fixe), dashboard plafonné à l'écran au démarrage.
 - **Barres minimalistes (Minimal, TaskbarSlim, Compact)** : mêmes réglages de largeur, hauteur et coins arrondis que les autres styles, plus un nouveau réglage **Content scale** (0.7..1.5) pour agrandir/réduire texte, pochette et boutons indépendamment de la hauteur ; échelle plancher relevée pour rester lisible en 28-32 px.

@@ -49,14 +49,24 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Palisades.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Generate SHA-256 checksums
+        if: startsWith(github.ref, 'refs/tags/rust-v')
+        shell: pwsh
+        run: |
+          $zipHash = (Get-FileHash dist\palisades-rust-portable.zip -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("dist\palisades-rust-portable.zip.sha256", "$zipHash  palisades-rust-portable.zip`n", [System.Text.Encoding]::ASCII)
+          $exeHash = (Get-FileHash dist\Palisades_setup.exe -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("dist\Palisades_setup.exe.sha256", "$exeHash  Palisades_setup.exe`n", [System.Text.Encoding]::ASCII)
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.45
+          name: Palisades Rust 0.3.46
           body: |
-            Portage Rust de Palisades (Windows 10/11 x64).
+            Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
 
+            - Now Playing : barre et widgets adaptés à toutes les résolutions/DPI, styles minimalistes (Minimal, TaskbarSlim, Compact) avec largeur/hauteur/coins arrondis et échelle de contenu, déplacement/étirement sur la barre des tâches, retour fiable après Win+D
             - Barre Now Playing épinglée : ancrée SUR la barre des tâches (même hauteur, collée au bas de l'écran) au lieu de flotter au-dessus
             - Mode Performance plein écran : délai de grâce de 5 s par défaut avant la pause auto (annulé si le focus revient avant), délai réglable dans le dashboard
             - Now Playing : nouvelle carte raffinée (pochette arrondie + halo, typo hiérarchisée, nom d'application lisible, égaliseur, boutons et barre de progression vectoriels) + barre taskbar assortie
@@ -81,3 +91,5 @@ jobs:
           files: |
             dist/palisades-rust-portable.zip
             dist/Palisades_setup.exe
+            dist/palisades-rust-portable.zip.sha256
+            dist/Palisades_setup.exe.sha256
