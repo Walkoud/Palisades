@@ -5067,6 +5067,25 @@ impl PalisadesApp {
                         }
                     });
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::tr("Style"));
+                let cur_s = self.config.settings.nowplaying_style.clone();
+                egui::ComboBox::from_id_salt("np_style_combo")
+                    .width(160.0)
+                    .selected_text(crate::i18n::tr(&cur_s))
+                    .show_ui(ui, |ui| {
+                        for s in crate::gadgets::nowplaying::STYLES {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut self.config.settings.nowplaying_style,
+                                    s.to_string(),
+                                    crate::i18n::tr(s),
+                                )
+                                .changed();
+                        }
+                    });
+            });
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_neutral_colors, "Neutral colors");
             changed |= hex_field(ui, "Background", &mut self.config.settings.nowplaying_bg_color);
             changed |= hex_field(ui, "Text", &mut self.config.settings.nowplaying_text_color);
             changed |= hex_field(ui, "Accent", &mut self.config.settings.nowplaying_accent_color);
@@ -7797,6 +7816,24 @@ impl PalisadesApp {
                     }
                 });
             ui.add_space(6.0);
+            field_label(ui, "Style");
+            egui::ComboBox::from_id_salt("w_np_style")
+                .width(ui.available_width())
+                .selected_text(crate::i18n::tr(&settings.nowplaying_style))
+                .show_ui(ui, |ui| {
+                    for s in nowplaying::STYLES {
+                        if ui
+                            .selectable_label(settings.nowplaying_style.eq_ignore_ascii_case(s), crate::i18n::tr(s))
+                            .clicked()
+                        {
+                            settings.nowplaying_style = s.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+            changed |= arctic_switch(ui, &mut settings.nowplaying_neutral_colors, "Neutral colors");
+            ui.add_space(6.0);
             changed |= arctic_switch(ui, &mut settings.nowplaying_show_seek_bar, "Show Seek Bar");
             changed |= arctic_switch(ui, &mut settings.nowplaying_show_controls, "Show Controls");
             changed |= arctic_switch(ui, &mut settings.nowplaying_show_app_label, "Show App Label");
@@ -9760,24 +9797,22 @@ impl PalisadesApp {
                                         let mut bar = self.config.settings.now_playing_bar;
                                         let media_clone = self.media.clone();
                                         let np_layout = self.config.settings.nowplaying_layout.clone();
-                                        let np_dark = self.config.settings.nowplaying_dark_mode;
-                                        let np_bg_c = if np_dark {
-                                            Color32::from_rgb(8, 12, 18)
-                                        } else {
-                                            theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
-                                        };
-                                        let np_fg_c = if np_dark {
-                                            Color32::WHITE
-                                        } else {
-                                            theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
-                                        };
-                                        let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+                                        let (np_style, np_bg_c, np_fg_c, np_accent_c, np_buttons_c) = nowplaying::resolve_style(
+                                            &self.config.settings.nowplaying_style,
+                                            self.config.settings.nowplaying_neutral_colors,
+                                            self.config.settings.nowplaying_dark_mode,
+                                            &self.config.settings.nowplaying_bg_color,
+                                            &self.config.settings.nowplaying_text_color,
+                                            &self.config.settings.nowplaying_accent_color,
+                                            &self.config.settings.nowplaying_buttons_color,
+                                        );
                                         let np_opts = nowplaying::NpOptions {
                                             show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
                                             show_controls: self.config.settings.nowplaying_show_controls,
                                             show_app_label: self.config.settings.nowplaying_show_app_label,
                                             show_cover: self.config.settings.nowplaying_show_cover,
-                                            buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
+                                            buttons: np_buttons_c,
+                                            style: np_style,
                                         };
                                         nowplaying::draw_styled(
                                             ui,
@@ -10125,20 +10160,16 @@ impl PalisadesApp {
         let show_app = st.nowplaying_show_app_label;
         let show_seek = st.nowplaying_show_seek_bar;
         let show_resize = st.nowplaying_bar_show_resize_handle;
-        let dark = st.nowplaying_dark_mode;
-        let bar_bg = if dark {
-            Color32::from_rgb(8, 12, 18)
-        } else {
-            theme::parse_color(&st.nowplaying_bg_color, 0.95)
-        };
+        let (bar_style, bar_bg, bar_fg, bar_accent, bar_buttons) = nowplaying::resolve_style(
+            &st.nowplaying_style,
+            st.nowplaying_neutral_colors,
+            st.nowplaying_dark_mode,
+            &st.nowplaying_bg_color,
+            &st.nowplaying_text_color,
+            &st.nowplaying_accent_color,
+            &st.nowplaying_buttons_color,
+        );
         let bar_bg = Color32::from_rgba_unmultiplied(bar_bg.r(), bar_bg.g(), bar_bg.b(), 238);
-        let bar_fg = if dark {
-            Color32::WHITE
-        } else {
-            theme::parse_color(&st.nowplaying_text_color, 1.0)
-        };
-        let bar_accent = theme::parse_color(&st.nowplaying_accent_color, 1.0);
-        let bar_buttons = theme::parse_color(&st.nowplaying_buttons_color, 1.0);
         let layout = st.nowplaying_layout.to_lowercase();
         let slim = layout == "taskbarslim" || layout == "compact";
         let mut close_bar = false;
@@ -10149,67 +10180,64 @@ impl PalisadesApp {
                 let full = ui.max_rect();
                 let area = full.shrink2(Vec2::new(4.0, 3.0));
                 let p = ui.painter().clone();
-                // Ombre portee + verre.
-                p.rect_filled(
-                    area.translate(Vec2::new(0.0, 2.0)),
-                    CornerRadius::same(24),
-                    Color32::from_black_alpha(90),
-                );
-                p.rect_filled(area, CornerRadius::same(24), bar_bg);
-                // Reflet superieur doux.
-                let mut gloss = area;
-                gloss.set_height((area.height() * 0.5).max(1.0));
-                p.rect_filled(
-                    gloss,
-                    CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 },
-                    Color32::from_white_alpha(10),
-                );
-                // Halo accent derriere la jaquette.
-                let cover_sz = if slim { 28.0 } else { 36.0 };
+                match bar_style {
+                    nowplaying::NpStyle::Minimal => {}
+                    nowplaying::NpStyle::Glass => {
+                        let rad = CornerRadius::same(24);
+                        p.rect_filled(area.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(90));
+                        p.rect_filled(area, rad, bar_bg);
+                        let mut gloss = area;
+                        gloss.set_height((area.height() * 0.5).max(1.0));
+                        p.rect_filled(gloss, CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 }, Color32::from_white_alpha(10));
+                        p.rect_stroke(
+                            area,
+                            rad,
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 120)),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.rect_filled(
+                            Rect::from_min_size(Pos2::new(area.left() + 3.0, area.top() + 12.0), Vec2::new(2.0, area.height() - 24.0)),
+                            CornerRadius::same(1),
+                            Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 200),
+                        );
+                    }
+                    nowplaying::NpStyle::Mica => {
+                        let rad = CornerRadius::same(12);
+                        p.rect_filled(area.translate(Vec2::new(0.0, 3.0)), rad, Color32::from_black_alpha(100));
+                        p.rect_filled(area.expand(1.0), CornerRadius::same(13), Color32::from_black_alpha(75));
+                        let t = 0.20f32;
+                        let base = Color32::from_rgb(
+                            (bar_bg.r() as f32 * (1.0 - t) + 36.0 * t) as u8,
+                            (bar_bg.g() as f32 * (1.0 - t) + 39.0 * t) as u8,
+                            (bar_bg.b() as f32 * (1.0 - t) + 46.0 * t) as u8,
+                        );
+                        p.rect_filled(area, rad, Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 248));
+                        let mut gloss = area;
+                        gloss.set_height((area.height() * 0.5).max(1.0));
+                        p.rect_filled(gloss, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, Color32::from_white_alpha(7));
+                        p.rect_stroke(area, rad, Stroke::new(1.0, Color32::from_white_alpha(28)), egui::StrokeKind::Inside);
+                        p.rect_stroke(area.shrink(1.0), CornerRadius::same(11), Stroke::new(1.0, Color32::from_black_alpha(90)), egui::StrokeKind::Inside);
+                    }
+                    nowplaying::NpStyle::Transparent => {
+                        let rad = CornerRadius::same(20);
+                        p.rect_filled(area.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(32));
+                        p.rect_filled(area, rad, Color32::from_rgba_unmultiplied(8, 10, 14, 64));
+                        let mut gloss = area;
+                        gloss.set_height((area.height() * 0.45).max(1.0));
+                        p.rect_filled(gloss, CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, Color32::from_white_alpha(6));
+                        p.rect_stroke(area, rad, Stroke::new(1.0, Color32::from_white_alpha(44)), egui::StrokeKind::Inside);
+                    }
+                }
+                let cover_sz = if slim { 30.0 } else { 38.0 };
                 let cover_x = area.left() + 14.0;
                 let cover_rect = Rect::from_min_size(
                     Pos2::new(cover_x, area.center().y - cover_sz * 0.5),
                     Vec2::new(cover_sz, cover_sz),
                 );
-                if show_cover {
-                    p.circle_filled(
-                        Pos2::new(cover_rect.center().x, cover_rect.center().y + 1.0),
-                        cover_sz * 0.72,
-                        Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 46),
-                    );
-                }
-                // Contour lumineux.
-                p.rect_stroke(
-                    area,
-                    CornerRadius::same(24),
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 120)),
-                    egui::StrokeKind::Inside,
-                );
-                // Rappel accent a gauche.
-                p.rect_filled(
-                    Rect::from_min_size(Pos2::new(area.left() + 3.0, area.top() + 12.0), Vec2::new(2.0, area.height() - 24.0)),
-                    CornerRadius::same(1),
-                    Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 200),
-                );
                 let mut text_left = area.left() + 20.0;
                 if show_cover {
-                    if let Some(t) = &tex {
-                        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
-                            .fit_to_exact_size(cover_rect.size())
-                            .corner_radius(CornerRadius::same(10));
-                        ui.put(cover_rect, img);
-                    } else {
-                        p.rect_filled(cover_rect, CornerRadius::same(10), Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 60));
-                        let init = media.title.chars().next().unwrap_or('?').to_uppercase().to_string();
-                        p.text(cover_rect.center(), Align2::CENTER_CENTER, init, semibold(cover_sz * 0.46), bar_fg);
-                    }
-                    p.rect_stroke(
-                        cover_rect,
-                        CornerRadius::same(10),
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
-                        egui::StrokeKind::Inside,
-                    );
-                    text_left = cover_rect.right() + 10.0;
+                    nowplaying::draw_cover(ui, &media, tex.as_ref(), cover_rect, bar_accent, bar_fg);
+                    text_left = cover_rect.right() + 12.0;
                 }
                 // Droite : X, poignee, controles.
                 let xr = Rect::from_center_size(Pos2::new(area.right() - 16.0, area.center().y), Vec2::new(22.0, 22.0));
@@ -10249,14 +10277,21 @@ impl PalisadesApp {
                         let r = Rect::from_center_size(center, Vec2::new(radius * 2.0, radius * 2.0));
                         let resp = ui.interact(r, ui.id().with(("npbar_ctrl", kind)), Sense::click());
                         if kind == 1 {
-                            p.circle_filled(center, radius + 3.0, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 42));
-                            p.circle_filled(center, radius, if resp.hovered() { Color32::from_rgb(bar_accent.r().saturating_add(18), bar_accent.g().saturating_add(14), bar_accent.b().saturating_add(10)) } else { bar_accent });
-                            let ink = Color32::from_rgb(10, 16, 24);
-                            if media.playing {
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-3.2, 0.0), Vec2::new(3.0, 11.0)), CornerRadius::same(1), ink);
-                                p.rect_filled(Rect::from_center_size(center + Vec2::new(3.2, 0.0), Vec2::new(3.0, 11.0)), CornerRadius::same(1), ink);
+                            let play_col = if resp.hovered() {
+                                Color32::from_rgb(bar_accent.r().saturating_add(22), bar_accent.g().saturating_add(18), bar_accent.b().saturating_add(12))
                             } else {
-                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-4.0, -6.5), center + Vec2::new(6.5, 0.0), center + Vec2::new(-4.0, 6.5)], ink, Stroke::NONE));
+                                bar_accent
+                            };
+                            p.circle_filled(center + Vec2::new(0.0, 2.0), radius + 1.0, Color32::from_black_alpha(70));
+                            p.circle_filled(center, radius + 4.5, Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 38));
+                            p.circle_filled(center, radius, play_col);
+                            p.circle_filled(center + Vec2::new(0.0, -radius * 0.30), radius * 0.68, Color32::from_white_alpha(26));
+                            let ink = nowplaying::ink_on(play_col);
+                            if media.playing {
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(-3.0, 0.0), Vec2::new(2.8, 10.5)), CornerRadius::same(1), ink);
+                                p.rect_filled(Rect::from_center_size(center + Vec2::new(3.0, 0.0), Vec2::new(2.8, 10.5)), CornerRadius::same(1), ink);
+                            } else {
+                                p.add(egui::Shape::convex_polygon(vec![center + Vec2::new(-3.8, -6.2), center + Vec2::new(6.2, 0.0), center + Vec2::new(-3.8, 6.2)], ink, Stroke::NONE));
                             }
                         } else {
                             let bg_a = if resp.hovered() { 44 } else { 18 };
@@ -10304,25 +10339,52 @@ impl PalisadesApp {
                     } else {
                         area.center().y
                     };
-                    p.text(Pos2::new(text_left, title_y), Align2::LEFT_CENTER, &title, semibold(if slim { 11.5 } else { 13.0 }), bar_fg);
+                    let title_size = if slim { 11.5 } else { 13.0 };
+                    p.text(Pos2::new(text_left, title_y), Align2::LEFT_CENTER, &title, semibold(title_size), bar_fg);
                     if !slim {
+                        let sub_y = title_y + 15.5;
+                        let sub_f = FontId::proportional(10.5);
+                        let artist_txt = truncate_name(&media.artist, chars);
                         p.text(
-                            Pos2::new(text_left, title_y + 15.0),
+                            Pos2::new(text_left, sub_y),
                             Align2::LEFT_CENTER,
-                            truncate_name(&media.artist, chars),
-                            FontId::proportional(10.5),
-                            Color32::from_white_alpha(140),
+                            &artist_txt,
+                            sub_f.clone(),
+                            Color32::from_white_alpha(150),
                         );
-                    }
-                    if show_app && !media.app.is_empty() && !slim {
-                        let chip_txt = media.app.to_uppercase();
-                        let chip_w = (chip_txt.chars().count() as f32 * 5.4 + 12.0).min((info_w * 0.32).max(30.0));
-                        let chip = Rect::from_min_size(
-                            Pos2::new(info_right - chip_w, area.top() + 7.0),
-                            Vec2::new(chip_w, 13.0),
-                        );
-                        p.rect_filled(chip, CornerRadius::same(6), Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 46));
-                        p.text(chip.center(), Align2::CENTER_CENTER, truncate_name(&chip_txt, 12), semibold(7.5), bar_accent);
+                        if show_app && !media.app.is_empty() {
+                            let aw = p
+                                .layout_no_wrap(artist_txt.clone(), sub_f.clone(), Color32::WHITE)
+                                .size()
+                                .x;
+                            let app_name = nowplaying::pretty_app(&media.app);
+                            if !app_name.is_empty() {
+                                let sep = "  ·  ";
+                                let sep_w = p
+                                    .layout_no_wrap(sep.to_string(), sub_f.clone(), Color32::WHITE)
+                                    .size()
+                                    .x;
+                                let avail = info_right - text_left - aw - sep_w - 2.0;
+                                if avail > 22.0 {
+                                    let app_max_chars = ((avail / 5.4) as usize).clamp(3, 18);
+                                    let app_txt = truncate_name(&app_name, app_max_chars);
+                                    p.text(
+                                        Pos2::new(text_left + aw, sub_y),
+                                        Align2::LEFT_CENTER,
+                                        sep,
+                                        sub_f.clone(),
+                                        Color32::from_white_alpha(85),
+                                    );
+                                    p.text(
+                                        Pos2::new(text_left + aw + sep_w, sub_y),
+                                        Align2::LEFT_CENTER,
+                                        app_txt,
+                                        sub_f,
+                                        Color32::from_rgba_unmultiplied(bar_accent.r(), bar_accent.g(), bar_accent.b(), 190),
+                                    );
+                                }
+                            }
+                        }
                     }
                     if show_bar {
                         let frac = (media.position_s / media.duration_s).clamp(0.0, 1.0) as f32;

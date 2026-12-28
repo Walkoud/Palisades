@@ -4021,6 +4021,7 @@ impl PalisadesApp {
             "np_show_app" => s.nowplaying_show_app_label = !s.nowplaying_show_app_label,
             "np_show_cover" => s.nowplaying_show_cover = !s.nowplaying_show_cover,
             "np_dark" => s.nowplaying_dark_mode = !s.nowplaying_dark_mode,
+            "np_neutral" => s.nowplaying_neutral_colors = !s.nowplaying_neutral_colors,
             "np_bar_resize" => s.nowplaying_bar_show_resize_handle = !s.nowplaying_bar_show_resize_handle,
             "np_bar_full" => s.nowplaying_bar_full_width = !s.nowplaying_bar_full_width,
             "np_bar_hide_fs" => s.nowplaying_bar_hide_fullscreen = !s.nowplaying_bar_hide_fullscreen,
@@ -4041,6 +4042,8 @@ impl PalisadesApp {
             _ => {
                 if let Some(l) = id.strip_prefix("np_layout:") {
                     s.nowplaying_layout = l.to_string();
+                } else if let Some(st) = id.strip_prefix("np_style:") {
+                    s.nowplaying_style = st.to_string();
                 } else if let Some(hex) = id.strip_prefix("np_accent:") {
                     s.nowplaying_accent_color = hex.to_string();
                 } else if let Some(hex) = id.strip_prefix("np_buttons:") {
@@ -4088,6 +4091,15 @@ impl PalisadesApp {
             )
         })
         .collect()
+    }
+    fn np_style_entries(&self) -> Vec<menu::Entry> {
+        let cur = self.config.settings.nowplaying_style.to_lowercase();
+        [("Glass", "Glass"), ("Mica", "Mica"), ("Transparent", "Transparent"), ("Minimal", "Minimal")]
+            .into_iter()
+            .map(|(val, label)| {
+                menu::Entry::check(&format!("np_style:{}", val), label, cur == val.to_lowercase())
+            })
+            .collect()
     }
     fn np_source_entries(&self) -> Vec<menu::Entry> {
         let mut v = vec![menu::Entry::check(
@@ -4137,10 +4149,12 @@ impl PalisadesApp {
             .collect();
         vec![
             menu::Entry::sub("Design", self.np_layout_entries()),
+            menu::Entry::sub("Style", self.np_style_entries()),
             menu::Entry::check("np_show_seek", "Show Seek Bar", s.nowplaying_show_seek_bar),
             menu::Entry::check("np_show_controls", "Show Controls", s.nowplaying_show_controls),
             menu::Entry::check("np_show_app", "Show App Label", s.nowplaying_show_app_label),
             menu::Entry::check("np_show_cover", "Show Album Cover", s.nowplaying_show_cover),
+            menu::Entry::check("np_neutral", "Neutral colors", s.nowplaying_neutral_colors),
             menu::Entry::check("np_dark", "Dark mode", s.nowplaying_dark_mode),
             menu::Entry::sub("Accent color", accent_menu),
             menu::Entry::sub("Buttons color", buttons_menu),
@@ -9620,24 +9634,22 @@ impl PalisadesApp {
             let media_cmd = self.media_cmd.clone();
             let thumb_clone = self.media_tex.clone();
             let np_layout = self.config.settings.nowplaying_layout.clone();
-            let np_dark = self.config.settings.nowplaying_dark_mode;
-            let np_bg_c = if np_dark {
-                Color32::from_rgb(8, 12, 18)
-            } else {
-                theme::parse_color(&self.config.settings.nowplaying_bg_color, 0.95)
-            };
-            let np_fg_c = if np_dark {
-                Color32::WHITE
-            } else {
-                theme::parse_color(&self.config.settings.nowplaying_text_color, 1.0)
-            };
-            let np_accent_c = theme::parse_color(&self.config.settings.nowplaying_accent_color, 1.0);
+            let (np_style, np_bg_c, np_fg_c, np_accent_c, np_buttons_c) = nowplaying::resolve_style(
+                &self.config.settings.nowplaying_style,
+                self.config.settings.nowplaying_neutral_colors,
+                self.config.settings.nowplaying_dark_mode,
+                &self.config.settings.nowplaying_bg_color,
+                &self.config.settings.nowplaying_text_color,
+                &self.config.settings.nowplaying_accent_color,
+                &self.config.settings.nowplaying_buttons_color,
+            );
             let np_opts = nowplaying::NpOptions {
                 show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
                 show_controls: self.config.settings.nowplaying_show_controls,
                 show_app_label: self.config.settings.nowplaying_show_app_label,
                 show_cover: self.config.settings.nowplaying_show_cover,
-                buttons: theme::parse_color(&self.config.settings.nowplaying_buttons_color, 1.0),
+                buttons: np_buttons_c,
+                style: np_style,
             };
             let fb_cfg = football_g::config_from_custom(
                 &g.custom,

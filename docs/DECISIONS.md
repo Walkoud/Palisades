@@ -652,3 +652,11 @@ Decision : les demonstrations visuelles de l'ancien README sont reintroduites da
 Raison : retour utilisateur : les GIF de conteneurs, Android folder, curtains et widgets (dont Football) etaient presents dans l'ancien README et doivent rester visibles pour montrer l'application.
 
 Consequence : documentation uniquement ; 164 tests verts (+ 2 ignores) ; version 0.3.41.
+
+## ADR-090 - Now Playing : 4 surfaces (Glass, Mica, Transparent, Minimal) et palette neutre par defaut (2026-12-28, accepte ; complete ADR-089)
+
+Decision : `src/gadgets/nowplaying.rs` rend la carte Now Playing avec une surface selectionnable (`nowplaying_style` : Glass, Mica, Transparent, Minimal) et resout la palette via `resolve_style` : `nowplaying_neutral_colors` (defaut `true`) fournit une palette neutre propre a chaque surface (blanc/gris/anthracite), les couleurs configurees restant appliquees quand l'option est desactivee. La barre Now Playing epinglee reutilise la meme resolution de palette et les memes surfaces (voile/ombre/rayon). L'application raccourcit le nom SMTC (`Brave.UserData.Profile1` -> `Brave`) pour l'affichage, sans toucher aux sources de pin. Reglages exposes dans le dashboard et le menu clic droit du widget.
+
+Raison : retour utilisateur : proposer plusieurs designs (dont transparent et mica) avec des couleurs neutres plutot que la palette rose/bleu personnalisee heritee.
+
+Consequence : nouveaux champs de config avec serde defaults (aucune migration destructive, les couleurs existantes sont conservees), 2 tests supplementaires (noms d'app, palettes/styles) ; 166 tests verts (+ 2 ignores) ; version 0.3.42. Captures comparatives dans `docs/screenshots/nowplaying-styles.png`.

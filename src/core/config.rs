@@ -337,6 +337,10 @@ pub struct Settings {
     // ---- Now Playing (partie 18) ----
     #[serde(default = "d_np_layout")]
     pub nowplaying_layout: String,
+    #[serde(default = "d_np_style")]
+    pub nowplaying_style: String,
+    #[serde(default = "dtrue2")]
+    pub nowplaying_neutral_colors: bool,
     #[serde(default = "d_np_bg")]
     pub nowplaying_bg_color: String,
     #[serde(default = "d_np_fg")]
@@ -642,6 +646,7 @@ impl Default for ContainerPortalSettings {
     }
 }
 fn d_np_layout() -> String { "Classic".to_string() }
+fn d_np_style() -> String { "Glass".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
 fn d_np_fg() -> String { "#FFFFFF".to_string() }
 fn d_np_accent() -> String { "#7DD3FC".to_string() }
@@ -727,6 +732,8 @@ impl Default for Settings {
             island_spring_stiffness: d_island_spring_k(),
             island_spring_bounce: d_island_spring_b(),
             nowplaying_layout: d_np_layout(),
+            nowplaying_style: d_np_style(),
+            nowplaying_neutral_colors: true,
             nowplaying_bg_color: d_np_bg(),
             nowplaying_text_color: d_np_fg(),
             nowplaying_accent_color: d_np_accent(),

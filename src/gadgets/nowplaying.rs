@@ -1,4 +1,6 @@
-﻿use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+﻿use egui::{
+    Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
+};
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, Default)]
@@ -34,6 +36,98 @@ impl MediaState {
 /// 5 layouts Now Playing (noms du .NET : Classic, Compact, Fluent, Taskbar, TaskbarSlim).
 pub const LAYOUTS: [&str; 5] = ["Classic", "Compact", "Fluent", "Taskbar", "TaskbarSlim"];
 
+/// Surfaces disponibles pour la carte Now Playing.
+pub const STYLES: [&str; 4] = ["Glass", "Mica", "Transparent", "Minimal"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NpStyle {
+    Glass,
+    Mica,
+    Transparent,
+    Minimal,
+}
+
+impl NpStyle {
+    pub fn from_name(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "mica" | "acrylic" => Self::Mica,
+            "transparent" | "clear" => Self::Transparent,
+            "minimal" | "flat" => Self::Minimal,
+            _ => Self::Glass,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Glass => "Glass",
+            Self::Mica => "Mica",
+            Self::Transparent => "Transparent",
+            Self::Minimal => "Minimal",
+        }
+    }
+}
+
+/// Palette neutre (blanc/gris/anthracite) propre a chaque surface ; l'accent
+/// reste clair pour un rendu sobre, sans rose/bleu criards.
+fn neutral_palette(style: NpStyle) -> (Color32, Color32, Color32, Color32) {
+    match style {
+        NpStyle::Glass => (
+            Color32::from_rgba_unmultiplied(13, 16, 21, 246),
+            Color32::from_rgb(244, 246, 249),
+            Color32::from_rgb(226, 232, 240),
+            Color32::from_rgba_unmultiplied(236, 240, 245, 210),
+        ),
+        NpStyle::Mica => (
+            Color32::from_rgba_unmultiplied(28, 30, 35, 250),
+            Color32::from_rgb(241, 243, 246),
+            Color32::from_rgb(204, 212, 223),
+            Color32::from_rgba_unmultiplied(224, 229, 237, 215),
+        ),
+        NpStyle::Transparent => (
+            Color32::from_rgba_unmultiplied(8, 10, 14, 60),
+            Color32::WHITE,
+            Color32::from_rgb(240, 243, 247),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 210),
+        ),
+        NpStyle::Minimal => (
+            Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            Color32::from_rgb(250, 250, 252),
+            Color32::from_rgb(240, 243, 247),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+        ),
+    }
+}
+
+/// Resout la surface, le mode de couleurs et la palette effective.
+pub fn resolve_style(
+    style_name: &str,
+    neutral: bool,
+    dark: bool,
+    bg_hex: &str,
+    fg_hex: &str,
+    accent_hex: &str,
+    buttons_hex: &str,
+) -> (NpStyle, Color32, Color32, Color32, Color32) {
+    let style = NpStyle::from_name(style_name);
+    if neutral {
+        let (bg, fg, accent, buttons) = neutral_palette(style);
+        return (style, bg, fg, accent, buttons);
+    }
+    let bg = if dark {
+        Color32::from_rgb(8, 12, 18)
+    } else {
+        crate::core::theme::parse_color(bg_hex, 0.95)
+    };
+    let fg = if dark {
+        Color32::WHITE
+    } else {
+        crate::core::theme::parse_color(fg_hex, 1.0)
+    };
+    let accent = crate::core::theme::parse_color(accent_hex, 1.0);
+    let buttons = crate::core::theme::parse_color(buttons_hex, 1.0);
+    (style, bg, fg, accent, buttons)
+}
+
 /// Options d'affichage pilotées par le menu contextuel (Widget_Ctx_Np*).
 #[derive(Clone, Copy)]
 pub struct NpOptions {
@@ -42,6 +136,7 @@ pub struct NpOptions {
     pub show_app_label: bool,
     pub show_cover: bool,
     pub buttons: egui::Color32,
+    pub style: NpStyle,
 }
 
 impl Default for NpOptions {
@@ -52,6 +147,7 @@ impl Default for NpOptions {
             show_app_label: true,
             show_cover: true,
             buttons: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
+            style: NpStyle::Glass,
         }
     }
 }
@@ -83,8 +179,413 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * a.clamp(0.0, 1.0)) as u8)
 }
 
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+}
+
+pub(crate) fn ink_on(c: Color32) -> Color32 {
+    let luma = (0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32) / 255.0;
+    if luma > 0.55 {
+        Color32::from_rgb(11, 16, 24)
+    } else {
+        Color32::WHITE
+    }
+}
+
 fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+/// Nom lisible pour une appli SMTC : les AUMID (`Brave.UserData.Profile1`,
+/// `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic`, `Spotify.exe`) sont
+/// ramenés à un nom court et propre.
+pub(crate) fn pretty_app(app: &str) -> String {
+    let raw = app.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let lower = raw.to_ascii_lowercase();
+    let known = [
+        ("zunemusic", "Media Player"),
+        ("zunevideo", "Movies & TV"),
+        ("spotify", "Spotify"),
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("vlc", "VLC"),
+        ("foobar", "foobar2000"),
+        ("musicbee", "MusicBee"),
+        ("applemusic", "Apple Music"),
+        ("itunes", "iTunes"),
+        ("amazonmusic", "Amazon Music"),
+        ("deezer", "Deezer"),
+        ("tidal", "TIDAL"),
+        ("youtube", "YouTube"),
+    ];
+    for (needle, label) in known {
+        if lower.contains(needle) {
+            return label.to_string();
+        }
+    }
+    let before_bang = raw.split('!').next().unwrap_or(raw);
+    let no_exe = before_bang
+        .strip_suffix(".exe")
+        .or_else(|| before_bang.strip_suffix(".EXE"))
+        .unwrap_or(before_bang);
+    let first = no_exe.split('.').next().unwrap_or(no_exe).trim();
+    let first = first.split('_').next().unwrap_or(first).trim();
+    if first.is_empty() {
+        raw.to_string()
+    } else {
+        first.to_string()
+    }
+}
+
+fn measure(p: &Painter, text: &str, font: &FontId) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    p.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x
+}
+
+/// Tronque avec `…` pour tenir dans `max_w` pixels.
+fn fit_text(p: &Painter, text: &str, font: &FontId, max_w: f32) -> String {
+    if text.is_empty() || max_w <= 4.0 {
+        return String::new();
+    }
+    if measure(p, text, font) <= max_w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let mut s: String = chars[..mid].iter().collect();
+        s.push('…');
+        if measure(p, &s, font) <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut s: String = chars[..lo].iter().collect();
+    s.push('…');
+    s
+}
+
+fn put_text(p: &Painter, pos: Pos2, align: Align2, text: &str, font: FontId, color: Color32, shadow: bool) {
+    if shadow {
+        let sa = (color.a() as f32 * 0.6).clamp(40.0, 160.0) as u8;
+        p.text(
+            pos + Vec2::new(0.0, 1.2),
+            align,
+            text,
+            font.clone(),
+            Color32::from_black_alpha(sa),
+        );
+    }
+    p.text(pos, align, text, font, color);
+}
+
+fn draw_note(p: &Painter, c: Pos2, s: f32, color: Color32) {
+    p.circle_filled(Pos2::new(c.x - s * 0.18, c.y + s * 0.22), s * 0.115, color);
+    p.circle_filled(Pos2::new(c.x + s * 0.235, c.y + s * 0.14), s * 0.115, color);
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(c.x - s * 0.10, c.y - s * 0.26), Vec2::new(s * 0.05, s * 0.48)),
+        CornerRadius::same(1),
+        color,
+    );
+    p.rect_filled(
+        Rect::from_min_size(Pos2::new(c.x + s * 0.30, c.y - s * 0.34), Vec2::new(s * 0.05, s * 0.48)),
+        CornerRadius::same(1),
+        color,
+    );
+    p.add(Shape::convex_polygon(
+        vec![
+            Pos2::new(c.x - s * 0.10, c.y - s * 0.30),
+            Pos2::new(c.x + s * 0.35, c.y - s * 0.38),
+            Pos2::new(c.x + s * 0.35, c.y - s * 0.27),
+            Pos2::new(c.x - s * 0.10, c.y - s * 0.19),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+fn draw_ghost_art(p: &Painter, rect: Rect, accent: Color32, fg: Color32) {
+    let rr = CornerRadius::same((rect.width() * 0.19).clamp(6.0, 16.0) as u8);
+    p.rect_filled(rect, rr, with_alpha(fg, 0.06));
+    p.circle_filled(rect.center(), rect.width() * 0.30, with_alpha(accent, 0.08));
+    p.rect_stroke(rect, rr, Stroke::new(1.0, with_alpha(fg, 0.14)), egui::StrokeKind::Inside);
+    draw_note(p, rect.center(), rect.width() * 0.62, with_alpha(accent, 0.82));
+}
+
+fn draw_art(
+    ui: &mut Ui,
+    state: &MediaState,
+    thumb: Option<&egui::TextureHandle>,
+    rect: Rect,
+    accent: Color32,
+    fg: Color32,
+    glow: f32,
+) {
+    if rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+    let p = ui.painter().clone();
+    let rr_f = (rect.width() * 0.17).clamp(6.0, 18.0);
+    let rr = CornerRadius::same(rr_f as u8);
+    // Halo accent (intensite selon la surface) + ombre portee.
+    let glow = glow.clamp(0.0, 1.2);
+    if glow > 0.01 {
+        p.rect_filled(
+            rect.expand(5.0),
+            CornerRadius::same((rr_f + 4.0) as u8),
+            with_alpha(accent, 0.10 * glow),
+        );
+        p.rect_filled(
+            rect.expand(2.5),
+            CornerRadius::same((rr_f + 2.0) as u8),
+            with_alpha(accent, 0.17 * glow),
+        );
+    }
+    p.rect_filled(rect.translate(Vec2::new(0.0, 3.0)), rr, Color32::from_black_alpha(85));
+    p.rect_filled(rect, rr, Color32::from_rgba_unmultiplied(16, 22, 32, 235));
+    if let Some(t) = thumb {
+        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
+            .fit_to_exact_size(rect.size())
+            .corner_radius(rr);
+        ui.put(rect, img);
+    } else {
+        // Pochette degradee stylisee + initiale.
+        let top = mix(Color32::from_rgb(20, 28, 44), accent, 0.38);
+        p.rect_filled(rect, rr, mix(Color32::from_rgb(13, 18, 28), accent, 0.16));
+        let mut upper = rect;
+        upper.set_height(rect.height() * 0.58);
+        p.rect_filled(
+            upper,
+            CornerRadius { nw: rr.nw, ne: rr.ne, sw: 0, se: 0 },
+            with_alpha(top, 0.72),
+        );
+        p.circle_filled(
+            Pos2::new(rect.center().x + rect.width() * 0.20, rect.center().y - rect.height() * 0.20),
+            rect.width() * 0.34,
+            with_alpha(accent, 0.26),
+        );
+        p.circle_filled(
+            Pos2::new(rect.center().x - rect.width() * 0.24, rect.center().y + rect.height() * 0.26),
+            rect.width() * 0.26,
+            with_alpha(accent, 0.14),
+        );
+        let init = state.title.chars().next().unwrap_or('?').to_uppercase().to_string();
+        if init.is_empty() || init == "?" {
+            draw_note(&p, rect.center(), rect.width() * 0.58, with_alpha(fg, 0.86));
+        } else {
+            p.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                init,
+                semibold((rect.width() * 0.36).clamp(11.0, 34.0)),
+                with_alpha(fg, 0.94),
+            );
+        }
+    }
+    // Reflet haut + ombre bas leger pour donner du volume, puis liseres.
+    let mut gloss = rect;
+    gloss.set_height((rect.height() * 0.40).max(1.0));
+    p.rect_filled(
+        gloss,
+        CornerRadius { nw: rr.nw, ne: rr.ne, sw: 0, se: 0 },
+        Color32::from_white_alpha(16),
+    );
+    let sh = (rect.height() * 0.26).max(1.0);
+    let shade = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - sh), rect.max);
+    p.rect_filled(
+        shade,
+        CornerRadius { nw: 0, ne: 0, sw: rr.sw, se: rr.se },
+        Color32::from_black_alpha(34),
+    );
+    p.rect_stroke(rect, rr, Stroke::new(1.0, with_alpha(fg, 0.20)), egui::StrokeKind::Inside);
+    if glow > 0.01 {
+        p.rect_stroke(
+            rect.expand(1.0),
+            CornerRadius::same((rr_f + 1.0) as u8),
+            Stroke::new(1.0, with_alpha(accent, 0.26 * glow)),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Pochette publique (reutilisee par la barre Now Playing epinglee).
+pub(crate) fn draw_cover(
+    ui: &mut Ui,
+    state: &MediaState,
+    thumb: Option<&egui::TextureHandle>,
+    rect: Rect,
+    accent: Color32,
+    fg: Color32,
+) {
+    draw_art(ui, state, thumb, rect, accent, fg, 1.0);
+}
+
+fn draw_glass_shell(
+    p: &Painter,
+    card: Rect,
+    radius: u8,
+    bg: Color32,
+    accent: Color32,
+    fg: Color32,
+    top_cap: bool,
+) {
+    let rr = CornerRadius::same(radius);
+    p.rect_filled(card.translate(Vec2::new(0.0, 3.0)), rr, Color32::from_black_alpha(85));
+    p.rect_filled(card.expand(1.5), CornerRadius::same(radius.saturating_add(2)), with_alpha(accent, 0.10));
+    if bg.a() > 0 {
+        p.rect_filled(card, rr, with_alpha(bg, 0.84));
+        p.rect_filled(card, rr, with_alpha(accent, 0.035));
+        let mut gloss = card;
+        gloss.set_height((card.height() * 0.50).max(1.0));
+        p.rect_filled(
+            gloss,
+            CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 },
+            Color32::from_white_alpha(10),
+        );
+    }
+    p.rect_stroke(card, rr, Stroke::new(1.0, with_alpha(accent, 0.42)), egui::StrokeKind::Inside);
+    if card.height() > 34.0 {
+        p.rect_stroke(
+            card.shrink(1.5),
+            CornerRadius::same(radius.saturating_sub(2)),
+            Stroke::new(1.0, with_alpha(fg, 0.07)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if top_cap {
+        let cw = (card.width() * 0.20).clamp(28.0, 96.0);
+        let cap = Rect::from_center_size(Pos2::new(card.center().x, card.top() + 1.5), Vec2::new(cw, 2.0));
+        p.rect_filled(cap, CornerRadius::same(1), with_alpha(accent, 0.85));
+    }
+}
+
+/// Surface Mica : carte opaque et mate, grain fin, voiles doux, radius 12.
+fn draw_mica_shell(p: &Painter, card: Rect, bg: Color32, fg: Color32, accent: Color32) {
+    let rr = 12u8;
+    let rad = CornerRadius::same(rr);
+    p.rect_filled(card.translate(Vec2::new(0.0, 4.0)), rad, Color32::from_black_alpha(105));
+    p.rect_filled(card.expand(1.0), CornerRadius::same(rr + 1), Color32::from_black_alpha(80));
+    let base = mix(with_alpha(bg, 0.985), Color32::from_rgb(52, 56, 64), 0.38);
+    p.rect_filled(card, rad, base);
+    let mut top = card;
+    top.set_height((card.height() * 0.5).max(1.0));
+    p.rect_filled(
+        top,
+        CornerRadius { nw: rr, ne: rr, sw: 0, se: 0 },
+        Color32::from_white_alpha(9),
+    );
+    let inner = card.shrink2(Vec2::new(10.0, 8.0));
+    if inner.width() > 20.0 && inner.height() > 16.0 {
+        // Nuages Mica tres doux (paliers 1/255 pour un degrade lisse), avec marges sures.
+        let cloud1 = Pos2::new(card.left() + 46.0, card.top() + 48.0);
+        for i in 0..10 {
+            let r = 42.0 - i as f32 * 3.3;
+            p.circle_filled(cloud1, r, Color32::from_white_alpha(1));
+        }
+        let cloud2 = Pos2::new(card.right() - 58.0, card.bottom() - 46.0);
+        for i in 0..10 {
+            let r = 42.0 - i as f32 * 3.3;
+            p.circle_filled(
+                cloud2,
+                r,
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 1),
+            );
+        }
+        // Grain Mica deterministe, confine au coeur de la carte (jamais hors coins).
+        let mut seed: u32 = 0x9E37_79B9u32 ^ ((inner.width() as u32) << 16) ^ (inner.height() as u32);
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) & 0xffff) as f32 / 65535.0
+        };
+        for i in 0..110 {
+            let fx = next();
+            let fy = next();
+            let r = 0.6 + next() * 1.6;
+            let pos = Pos2::new(inner.left() + fx * inner.width(), inner.top() + fy * inner.height());
+            if i % 3 == 0 {
+                let a = 16 + (next() * 16.0) as u8;
+                p.circle_filled(pos, r, Color32::from_black_alpha(a));
+            } else {
+                let a = 7 + (next() * 11.0) as u8;
+                p.circle_filled(pos, r, Color32::from_white_alpha(a));
+            }
+        }
+        let veil = Rect::from_min_size(
+            Pos2::new(inner.left(), inner.top()),
+            Vec2::new(inner.width() * 0.55, inner.height() * 0.42),
+        );
+        p.rect_filled(veil, CornerRadius::same(10), Color32::from_white_alpha(4));
+    }
+    // Fines aretes lumineuses (haut/gauche) pour l'effet materiau Windows 11.
+    p.line_segment(
+        [
+            Pos2::new(card.left() + rr as f32 + 4.0, card.top() + 1.0),
+            Pos2::new(card.right() - rr as f32 - 4.0, card.top() + 1.0),
+        ],
+        Stroke::new(1.0, Color32::from_white_alpha(34)),
+    );
+    p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        card.shrink(1.0),
+        CornerRadius::same(rr - 1),
+        Stroke::new(1.0, Color32::from_black_alpha(90)),
+        egui::StrokeKind::Inside,
+    );
+    let _ = fg;
+}
+
+/// Surface Transparente : simple voile sombre, liseré blanc, aucun fond opaque.
+fn draw_transparent_shell(p: &Painter, card: Rect, fg: Color32) {
+    let rr = 20u8;
+    let rad = CornerRadius::same(rr);
+    p.rect_filled(card.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(28));
+    p.rect_filled(card, rad, Color32::from_rgba_unmultiplied(8, 10, 14, 34));
+    let mut gloss = card;
+    gloss.set_height((card.height() * 0.42).max(1.0));
+    p.rect_filled(
+        gloss,
+        CornerRadius { nw: rr, ne: rr, sw: 0, se: 0 },
+        Color32::from_white_alpha(4),
+    );
+    p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(52)), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        card.shrink(2.0),
+        CornerRadius::same(rr - 2),
+        Stroke::new(1.0, with_alpha(fg, 0.05)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn draw_shell_style(
+    p: &Painter,
+    card: Rect,
+    style: NpStyle,
+    bg: Color32,
+    accent: Color32,
+    fg: Color32,
+    top_cap: bool,
+) {
+    match style {
+        NpStyle::Glass => {
+            let radius = (card.height() * 0.14).clamp(10.0, 18.0) as u8;
+            draw_glass_shell(p, card, radius, bg, accent, fg, top_cap);
+        }
+        NpStyle::Mica => draw_mica_shell(p, card, bg, fg, accent),
+        NpStyle::Transparent => draw_transparent_shell(p, card, fg),
+        NpStyle::Minimal => {}
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -94,167 +595,347 @@ enum BtnKind {
     Next,
 }
 
-fn draw_transport(
+fn draw_ctrl(
     ui: &mut Ui,
     state: &MediaState,
     cmd: &Sender<MediaCmd>,
-    opts: &NpOptions,
-    right: f32,
-    center_y: f32,
-    scale: f32,
+    kind: BtnKind,
+    center: Pos2,
+    radius: f32,
     accent: Color32,
     fg: Color32,
+    buttons: Color32,
     tag: &'static str,
+    style: NpStyle,
 ) {
-    if !opts.show_controls {
-        return;
+    let hit = Rect::from_center_size(center, Vec2::splat((radius * 2.0 + 4.0).max(28.0)));
+    let resp = ui.interact(hit, ui.id().with(("np_ctrl", tag, kind as u8)), Sense::click());
+    if resp.clicked() {
+        let _ = match kind {
+            BtnKind::Prev => cmd.send(MediaCmd::Previous),
+            BtnKind::Play => cmd.send(MediaCmd::Toggle),
+            BtnKind::Next => cmd.send(MediaCmd::Next),
+        };
     }
-    let btn_c = if opts.buttons.a() == 0 { fg } else { opts.buttons };
-    let next_w = 28.0 * scale;
-    let play_w = 32.0 * scale;
-    let prev_w = 28.0 * scale;
-    let next = Rect::from_center_size(Pos2::new(right - next_w * 0.5, center_y), Vec2::new(next_w, 28.0 * scale));
-    let play = Rect::from_center_size(Pos2::new(next.left() - 4.0 * scale - play_w * 0.5, center_y), Vec2::new(play_w, 32.0 * scale));
-    let prev = Rect::from_center_size(Pos2::new(play.left() - 4.0 * scale - prev_w * 0.5, center_y), Vec2::new(prev_w, 28.0 * scale));
-    for (kind, rect) in [(BtnKind::Prev, prev), (BtnKind::Play, play), (BtnKind::Next, next)] {
-        let id = ui.id().with(("np_btn", tag, match kind { BtnKind::Prev => 0, BtnKind::Play => 1, BtnKind::Next => 2 }));
-        let resp = ui.interact(rect, id, Sense::click());
-        let p = ui.painter().clone();
-        let cs = if kind as u8 == 1 { 1.0 } else { 1.0 };
-        let _ = cs;
-        if resp.clicked() {
-            match kind {
-                BtnKind::Prev => {
-                    let _ = cmd.send(MediaCmd::Previous);
-                }
-                BtnKind::Play => {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
-                BtnKind::Next => {
-                    let _ = cmd.send(MediaCmd::Next);
-                }
+    let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let p = ui.painter().clone();
+    let btn_c = if buttons.a() == 0 { with_alpha(fg, 0.92) } else { buttons };
+    match kind {
+        BtnKind::Play => {
+            let ht = if hovered { 1.0 } else { 0.0 };
+            let halo = match style {
+                NpStyle::Minimal => 0.0,
+                NpStyle::Mica => 0.45,
+                NpStyle::Transparent => 0.7,
+                NpStyle::Glass => 1.0,
+            };
+            p.circle_filled(center + Vec2::new(0.0, 2.0), radius + 1.0, Color32::from_black_alpha(70));
+            if halo > 0.01 {
+                p.circle_filled(center, radius + 4.5, with_alpha(accent, (0.13 + 0.07 * ht) * halo));
+                p.circle_filled(center, radius + 1.5, with_alpha(accent, (0.20 + 0.08 * ht) * halo));
+            }
+            let base = mix(accent, Color32::WHITE, ht * 0.16);
+            p.circle_filled(center, radius, base);
+            p.circle_filled(
+                center + Vec2::new(0.0, -radius * 0.30),
+                radius * 0.68,
+                Color32::from_white_alpha(26),
+            );
+            let ink = ink_on(base);
+            if state.playing {
+                let bw = (radius * 0.22).max(2.2);
+                let bh = (radius * 0.72).max(6.5);
+                let gap = (radius * 0.20).max(2.0);
+                p.rect_filled(
+                    Rect::from_center_size(center + Vec2::new(-gap, 0.0), Vec2::new(bw, bh)),
+                    CornerRadius::same((bw * 0.45) as u8),
+                    ink,
+                );
+                p.rect_filled(
+                    Rect::from_center_size(center + Vec2::new(gap, 0.0), Vec2::new(bw, bh)),
+                    CornerRadius::same((bw * 0.45) as u8),
+                    ink,
+                );
+            } else {
+                let s = radius * 0.52;
+                p.add(Shape::convex_polygon(
+                    vec![
+                        center + Vec2::new(-s * 0.62, -s * 0.95),
+                        center + Vec2::new(s * 1.05, 0.0),
+                        center + Vec2::new(-s * 0.62, s * 0.95),
+                    ],
+                    ink,
+                    Stroke::NONE,
+                ));
             }
         }
-        if resp.hovered() {
-            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_white_alpha(28));
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        } else if kind != BtnKind::Play {
-            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.46, Color32::from_white_alpha(12));
-        }
-        match kind {
-            BtnKind::Prev => {
-                let s = 5.0 * scale;
-                let cx = rect.center().x;
-                let cy = rect.center().y;
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx - s, cy), Pos2::new(cx, cy - s), Pos2::new(cx, cy + s)], btn_c, Stroke::NONE));
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx + s, cy - s), Pos2::new(cx + s, cy + s)], btn_c, Stroke::NONE));
+        BtnKind::Prev | BtnKind::Next => {
+            let idle = match style {
+                NpStyle::Minimal => Color32::TRANSPARENT,
+                NpStyle::Mica => Color32::from_white_alpha(12),
+                _ => Color32::from_white_alpha(15),
+            };
+            let plate = if hovered {
+                Color32::from_white_alpha(if style == NpStyle::Minimal { 44 } else { 46 })
+            } else {
+                idle
+            };
+            if plate.a() > 0 {
+                p.circle_filled(center, radius, plate);
             }
-            BtnKind::Next => {
-                let s = 5.0 * scale;
-                let cx = rect.center().x;
-                let cy = rect.center().y;
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx + s, cy), Pos2::new(cx, cy - s), Pos2::new(cx, cy + s)], btn_c, Stroke::NONE));
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx - s, cy - s), Pos2::new(cx - s, cy + s)], btn_c, Stroke::NONE));
+            if hovered {
+                let ring_a = if style == NpStyle::Minimal { 0.35 } else { 0.50 };
+                p.circle_stroke(center, radius, Stroke::new(1.0, with_alpha(accent, ring_a)));
             }
-            BtnKind::Play => {
-                let cr = rect.width().min(rect.height()) * 0.5;
-                p.circle_filled(rect.center(), cr + 3.0 * scale, with_alpha(accent, 0.22));
-                p.circle_filled(rect.center(), cr, accent);
-                let cx = rect.center().x;
-                let cy = rect.center().y;
-                let s = 5.5 * scale;
-                if state.playing {
-                    let bar_w = 2.4 * scale;
-                    let h = 6.0 * scale;
-                    p.rect_filled(Rect::from_center_size(Pos2::new(cx - 3.0 * scale, cy), Vec2::new(bar_w, h)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
-                    p.rect_filled(Rect::from_center_size(Pos2::new(cx + 3.0 * scale, cy), Vec2::new(bar_w, h)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
-                } else {
-                    p.add(Shape::convex_polygon(
-                        vec![Pos2::new(cx - s * 0.6, cy - s), Pos2::new(cx + s, cy), Pos2::new(cx - s * 0.6, cy + s)],
-                        Color32::from_rgb(0x14, 0x14, 0x14),
-                        Stroke::NONE,
-                    ));
-                }
-            }
+            let col = if hovered { mix(btn_c, Color32::WHITE, 0.45) } else { btn_c };
+            let s = radius * 0.42;
+            let dir = if kind == BtnKind::Prev { -1.0 } else { 1.0 };
+            let bar_x = center.x - dir * s * 1.15;
+            p.rect_filled(
+                Rect::from_center_size(Pos2::new(bar_x, center.y), Vec2::new((s * 0.34).max(1.6), s * 1.75)),
+                CornerRadius::same(1),
+                col,
+            );
+            p.add(Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x + dir * s * 1.15, center.y),
+                    Pos2::new(center.x - dir * s * 0.75, center.y - s * 0.90),
+                    Pos2::new(center.x - dir * s * 0.75, center.y + s * 0.90),
+                ],
+                col,
+                Stroke::NONE,
+            ));
         }
     }
 }
 
-fn draw_art(ui: &mut Ui, state: &MediaState, thumb: Option<&egui::TextureHandle>, rect: Rect, accent: Color32, fg: Color32) {
+fn draw_seek(
+    ui: &mut Ui,
+    state: &MediaState,
+    cmd: &Sender<MediaCmd>,
+    left: f32,
+    right: f32,
+    center_y: f32,
+    accent: Color32,
+    fg: Color32,
+    h: f32,
+    labels: bool,
+    tag: &'static str,
+    shadow: bool,
+) {
     let p = ui.painter().clone();
-    let rr = CornerRadius::same((rect.width() * 0.2).clamp(6.0, 14.0) as u8);
-    // Halo accent + ombre portee.
-    p.rect_filled(
-        Rect::from_min_size(rect.min + Vec2::new(1.5, 3.0), rect.size()),
-        rr,
-        Color32::from_black_alpha(70),
-    );
-    p.circle_filled(
-        Pos2::new(rect.center().x, rect.center().y + rect.height() * 0.18),
-        rect.width() * 0.62,
-        with_alpha(accent, 0.18),
-    );
-    p.rect_filled(rect, rr, with_alpha(fg, 0.08));
-    if let Some(t) = thumb {
-        let img = egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
-            .fit_to_exact_size(rect.size())
-            .corner_radius(rr);
-        ui.put(rect, img);
-    } else {
-        // Pochette degradee stylisee + initiale.
-        let top = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120);
-        let mut mid = rect;
-        mid.set_height(rect.height() * 0.55);
-        p.rect_filled(rect, rr, Color32::from_rgba_unmultiplied(20, 26, 38, 190));
-        p.rect_filled(mid, rr, top);
-        p.circle_filled(
-            Pos2::new(rect.center().x + rect.width() * 0.18, rect.center().y - rect.height() * 0.16),
-            rect.width() * 0.34,
-            with_alpha(accent, 0.28),
+    let (bar_l, bar_r) = if labels && right - left > 150.0 {
+        put_text(
+            &p,
+            Pos2::new(left, center_y),
+            Align2::LEFT_CENTER,
+            &fmt_time(state.position_s),
+            semibold(9.5),
+            with_alpha(fg, 0.84),
+            shadow,
         );
-        let init = state.title.chars().next().unwrap_or('?').to_uppercase().to_string();
-        p.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            init,
-            semibold((rect.width() * 0.42).clamp(11.0, 30.0)),
-            with_alpha(fg, 0.92),
+        put_text(
+            &p,
+            Pos2::new(right, center_y),
+            Align2::RIGHT_CENTER,
+            &fmt_time(state.duration_s),
+            FontId::proportional(9.5),
+            with_alpha(fg, 0.42),
+            shadow,
         );
-    }
-    p.rect_stroke(rect, rr, Stroke::new(1.0, with_alpha(fg, 0.20)), egui::StrokeKind::Inside);
-}
-
-fn draw_seek(ui: &mut Ui, state: &MediaState, cmd: &Sender<MediaCmd>, left: f32, right: f32, center_y: f32, accent: Color32, fg: Color32, h: f32, labels: bool) {
-    let p = ui.painter().clone();
-    let pos_c = with_alpha(fg, 0.82);
-    let text_c = with_alpha(fg, 0.42);
-    let (bar_l, bar_r) = if labels {
-        p.text(Pos2::new(left, center_y), Align2::LEFT_CENTER, fmt_time(state.position_s), semibold(9.5), pos_c);
-        p.text(Pos2::new(right, center_y), Align2::RIGHT_CENTER, fmt_time(state.duration_s), FontId::proportional(9.5), text_c);
         (left + 44.0, right - 44.0)
     } else {
         (left, right)
     };
-    let bar = Rect::from_min_max(Pos2::new(bar_l, center_y - h * 0.5), Pos2::new(bar_r, center_y + h * 0.5));
-    p.rect_filled(bar, CornerRadius::same((h * 0.5) as u8), with_alpha(fg, 0.14));
-    let frac = if state.duration_s > 0.0 { (state.position_s / state.duration_s).clamp(0.0, 1.0) as f32 } else { 0.0 };
-    if frac > 0.0 {
-        let mut filled = bar;
-        filled.set_width((bar.width() * frac).max(h));
-        p.rect_filled(filled.expand2(Vec2::new(0.0, 1.5)), CornerRadius::same((h * 0.5 + 1.5) as u8), with_alpha(accent, 0.22));
-        p.rect_filled(filled, CornerRadius::same((h * 0.5) as u8), accent);
-        let dot = Pos2::new(bar_l + bar.width() * frac, center_y);
-        p.circle_filled(dot, (h * 2.4).max(4.0), with_alpha(accent, 0.30));
-        p.circle_filled(dot, (h * 0.55).max(1.6), Color32::WHITE);
+    if bar_r <= bar_l + 4.0 {
+        return;
     }
-    let hit = Rect::from_min_max(Pos2::new(bar_l, center_y - 8.0), Pos2::new(bar_r, center_y + 8.0));
-    let resp = ui.interact(hit, ui.id().with(("np_seek", left as i32, center_y as i32)), Sense::click_and_drag());
+    let hit = Rect::from_min_max(Pos2::new(bar_l, center_y - 9.0), Pos2::new(bar_r, center_y + 9.0));
+    let resp = ui.interact(
+        hit,
+        ui.id().with(("np_seek", tag, left as i32, center_y as i32)),
+        Sense::click_and_drag(),
+    );
+    let active = resp.hovered() || resp.dragged();
+    let hh = if active { h + 1.5 } else { h };
+    let bar = Rect::from_min_max(
+        Pos2::new(bar_l, center_y - hh * 0.5),
+        Pos2::new(bar_r, center_y + hh * 0.5),
+    );
+    p.rect_filled(bar, CornerRadius::same((hh * 0.5).ceil() as u8), with_alpha(fg, 0.15));
+    let frac = if state.duration_s > 0.0 {
+        (state.position_s / state.duration_s).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    if frac > 0.0 {
+        let filled = Rect::from_min_size(bar.min, Vec2::new((bar.width() * frac).max(hh), hh));
+        if h >= 4.0 {
+            p.rect_filled(
+                filled.expand2(Vec2::new(0.0, 2.5)),
+                CornerRadius::same((hh * 0.5 + 2.5).ceil() as u8),
+                with_alpha(accent, 0.20),
+            );
+        }
+        p.rect_filled(filled, CornerRadius::same((hh * 0.5).ceil() as u8), accent);
+        let dot = Pos2::new(bar_l + bar.width() * frac, center_y);
+        let dr = if active { 4.7 } else { 3.7 };
+        p.circle_filled(dot, dr + 3.2, with_alpha(accent, 0.26));
+        p.circle_filled(dot, dr, Color32::WHITE);
+        p.circle_stroke(dot, dr, Stroke::new(1.2, with_alpha(accent, 0.85)));
+    }
     if (resp.clicked() || resp.dragged()) && state.duration_s > 0.0 {
         if let Some(pos) = resp.interact_pointer_pos() {
             let f = ((pos.x - bar_l) / bar.width().max(1.0)).clamp(0.0, 1.0) as f64;
             let _ = cmd.send(MediaCmd::Seek(f * state.duration_s));
         }
     }
+}
+
+/// Pastille application (petites barres d'egaliseur + nom court) en haut a droite.
+/// Retourne la largeur occupee (0 si aucune appli).
+fn draw_app_chip(
+    p: &Painter,
+    app: &str,
+    playing: bool,
+    right: f32,
+    center_y: f32,
+    accent: Color32,
+    max_total_w: f32,
+    style: NpStyle,
+    shadow: bool,
+) -> f32 {
+    let label = pretty_app(app);
+    if label.is_empty() {
+        return 0.0;
+    }
+    let up = label.to_uppercase();
+    let cf = semibold(8.2);
+    let max_chip_w = (max_total_w * 0.38).clamp(44.0, 116.0);
+    let bars_w = 13.0f32;
+    let inner_max = (max_chip_w - 16.0 - bars_w - 5.0).max(10.0);
+    let label_fit = fit_text(p, &up, &cf, inner_max);
+    let lw = measure(p, &label_fit, &cf);
+    let chip_w = (16.0 + bars_w + 5.0 + lw).min(max_chip_w);
+    if style == NpStyle::Minimal {
+        let total_w = (bars_w + 5.0 + lw).min(max_chip_w);
+        let x0 = right - total_w;
+        let bx = x0;
+        for (i, hh) in [5.0f32, 9.0, 6.5].iter().enumerate() {
+            let bh = if playing { *hh } else { 3.0 };
+            let br = Rect::from_center_size(
+                Pos2::new(bx + i as f32 * 4.2 + 0.9, center_y),
+                Vec2::new(1.8, bh),
+            );
+            p.rect_filled(
+                br,
+                CornerRadius::same(1),
+                if playing { accent } else { with_alpha(accent, 0.55) },
+            );
+        }
+        put_text(
+            p,
+            Pos2::new(x0 + bars_w + 5.0, center_y),
+            Align2::LEFT_CENTER,
+            &label_fit,
+            cf,
+            with_alpha(accent, 0.95),
+            shadow,
+        );
+        return total_w;
+    }
+    let chip = Rect::from_min_size(Pos2::new(right - chip_w, center_y - 9.0), Vec2::new(chip_w, 18.0));
+    let (chip_bg, chip_border) = match style {
+        NpStyle::Glass => (with_alpha(accent, 0.14), with_alpha(accent, 0.34)),
+        NpStyle::Mica => (Color32::from_white_alpha(16), Color32::from_white_alpha(30)),
+        NpStyle::Transparent => (Color32::from_white_alpha(18), Color32::from_white_alpha(44)),
+        NpStyle::Minimal => unreachable!(),
+    };
+    p.rect_filled(chip, CornerRadius::same(9), chip_bg);
+    p.rect_stroke(
+        chip,
+        CornerRadius::same(9),
+        Stroke::new(1.0, chip_border),
+        egui::StrokeKind::Inside,
+    );
+    let bx = chip.left() + 8.0;
+    for (i, hh) in [5.0f32, 9.0, 6.5].iter().enumerate() {
+        let bh = if playing { *hh } else { 3.0 };
+        let br = Rect::from_center_size(
+            Pos2::new(bx + i as f32 * 4.2 + 0.9, chip.center().y),
+            Vec2::new(1.8, bh),
+        );
+        p.rect_filled(
+            br,
+            CornerRadius::same(1),
+            if playing { accent } else { with_alpha(accent, 0.55) },
+        );
+    }
+    put_text(
+        p,
+        Pos2::new(chip.left() + 8.0 + bars_w + 5.0, chip.center().y),
+        Align2::LEFT_CENTER,
+        &label_fit,
+        cf,
+        with_alpha(accent, 0.95),
+        shadow,
+    );
+    chip_w
+}
+
+/// Ligne artiste + album (l'album, s'il differe, est plus discret).
+fn draw_artist_line(
+    p: &Painter,
+    state: &MediaState,
+    x: f32,
+    y: f32,
+    max_w: f32,
+    fg: Color32,
+    size: f32,
+    shadow: bool,
+) -> f32 {
+    let font = FontId::proportional(size);
+    let primary = if state.artist.trim().is_empty() {
+        state.album.trim()
+    } else {
+        state.artist.trim()
+    };
+    if primary.is_empty() {
+        return 0.0;
+    }
+    let fit = fit_text(p, primary, &font, max_w);
+    let w = measure(p, &fit, &font);
+    put_text(p, Pos2::new(x, y), Align2::LEFT_CENTER, &fit, font.clone(), with_alpha(fg, 0.64), shadow);
+    let album = state.album.trim();
+    if !album.is_empty() && album != primary {
+        let sep = "  ·  ";
+        let sep_w = measure(p, sep, &font);
+        if max_w - w - sep_w > 24.0 {
+            put_text(
+                p,
+                Pos2::new(x + w, y),
+                Align2::LEFT_CENTER,
+                sep,
+                font.clone(),
+                with_alpha(fg, 0.28),
+                shadow,
+            );
+            let album_fit = fit_text(p, album, &font, max_w - w - sep_w);
+            put_text(
+                p,
+                Pos2::new(x + w + sep_w, y),
+                Align2::LEFT_CENTER,
+                &album_fit,
+                font,
+                with_alpha(fg, 0.40),
+                shadow,
+            );
+        }
+    }
+    w
 }
 
 /// Rendu NowPlaying fidèle au NowPlayingView du .NET (5 layouts, couleurs
@@ -273,42 +954,19 @@ pub fn draw_styled(
 ) {
     let rect = ui.available_rect_before_wrap();
     let _ = ui.allocate_rect(rect, Sense::hover());
-    let p = ui.painter().clone();
-    // Carte verre : fond translucide, liseré accent et reflet haut.
-    let card = rect.shrink(1.5);
-    if bg.a() > 0 {
-        p.rect_filled(card.translate(Vec2::new(0.0, 1.5)), CornerRadius::same(16), Color32::from_black_alpha(60));
-        p.rect_filled(card, CornerRadius::same(16), with_alpha(bg, 0.80));
-        let mut gloss = card;
-        gloss.set_height((card.height() * 0.45).max(1.0));
-        p.rect_filled(gloss, CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 }, Color32::from_white_alpha(9));
-    }
-    p.rect_stroke(card, CornerRadius::same(16), Stroke::new(1.0, with_alpha(accent, 0.32)), egui::StrokeKind::Inside);
-    p.rect_filled(
-        Rect::from_min_size(Pos2::new(card.left() + 10.0, card.top()), Vec2::new((card.width() - 20.0).max(4.0), 2.0)),
-        CornerRadius::same(1),
-        with_alpha(accent, 0.75),
-    );
-    let artist_c = with_alpha(fg, 0.62);
-    let app_c = with_alpha(accent, 0.85);
-    let dim = with_alpha(fg, 0.5);
-    if state.is_empty() {
-        // Pochette fantome + message.
-        let art_sz = 44.0f32.min((rect.height() - 20.0).max(24.0));
-        let art = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.center().y - art_sz * 0.5), Vec2::new(art_sz, art_sz));
-        p.rect_filled(art, CornerRadius::same(10), with_alpha(fg, 0.07));
-        p.circle_stroke(art.center(), art_sz * 0.24, Stroke::new(1.6, with_alpha(accent, 0.6)));
-        p.circle_filled(art.center(), art_sz * 0.07, with_alpha(accent, 0.8));
-        p.text(
-            Pos2::new(art.right() + 12.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            &crate::i18n::tr("No media playing"),
-            semibold(12.0),
-            with_alpha(fg, 0.85),
-        );
+    if rect.width() < 40.0 || rect.height() < 28.0 {
         return;
     }
-    let title_text = |max_chars: usize| truncate(&state.title, max_chars);
+    let p = ui.painter().clone();
+    let card = rect.shrink(1.5);
+    let style = opts.style;
+    let shadow = matches!(style, NpStyle::Transparent | NpStyle::Minimal);
+    let glow = match style {
+        NpStyle::Glass => 1.0,
+        NpStyle::Mica => 0.45,
+        NpStyle::Transparent => 0.6,
+        NpStyle::Minimal => 0.25,
+    };
     let layout_name = match layout {
         "Compact" => "Compact",
         "Fluent" => "Fluent",
@@ -319,235 +977,245 @@ pub fn draw_styled(
     };
     match layout_name {
         "Compact" => {
-            let left = rect.left() + 8.0;
-            let right = rect.right() - 8.0;
-            let cy = rect.center().y;
-            let mut info_left = left;
+            draw_shell_style(&p, card, style, bg, accent, fg, false);
+            let left = card.left() + 10.0;
+            let right = card.right() - 10.0;
+            let cy = card.center().y;
+            let art_sz = (card.height() - 14.0).clamp(32.0, 48.0);
+            let mut text_left = left;
             if opts.show_cover {
-                let art = Rect::from_min_size(Pos2::new(left, cy - 20.0), Vec2::new(40.0, 40.0));
-                draw_art(ui, state, thumb, art, accent, fg);
-                info_left = art.right() + 8.0;
+                let art = Rect::from_center_size(Pos2::new(left + art_sz * 0.5, cy), Vec2::splat(art_sz));
+                if state.is_empty() {
+                    draw_ghost_art(&p, art, accent, fg);
+                } else {
+                    draw_art(ui, state, thumb, art, accent, fg, glow);
+                }
+                text_left = art.right() + 10.0;
             }
-            draw_transport(ui, state, cmd, opts, right, cy, 1.0, accent, fg, "compact");
-            let controls_w = if opts.show_controls { 100.0 } else { 0.0 };
-            let max_w = (right - info_left - controls_w - 4.0).max(30.0);
-            let chars = ((max_w / 6.5) as usize).clamp(6, 30);
-            p.text(Pos2::new(info_left, cy - 8.0), Align2::LEFT_CENTER, title_text(chars), semibold(12.0), fg);
-            p.text(Pos2::new(info_left, cy + 8.0), Align2::LEFT_CENTER, truncate(&state.artist, chars), FontId::proportional(12.0), artist_c);
+            let mut text_right = right;
+            if opts.show_controls && !state.is_empty() {
+                let play_r = 15.5f32;
+                let side_r = 12.0f32;
+                let gap = 4.0f32;
+                let next_x = right - side_r;
+                let play_x = next_x - side_r - gap - play_r;
+                let prev_x = play_x - play_r - gap - side_r;
+                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, opts.buttons, "compact", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, opts.buttons, "compact", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, opts.buttons, "compact", style);
+                text_right = prev_x - side_r - 8.0;
+            }
+            let max_w = (text_right - text_left).max(24.0);
+            if state.is_empty() {
+                put_text(
+                    &p,
+                    Pos2::new(text_left, cy),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("No media playing"),
+                    semibold(12.5),
+                    with_alpha(fg, 0.85),
+                    shadow,
+                );
+            } else {
+                let title_f = semibold(12.5);
+                let title = fit_text(&p, &state.title, &title_f, max_w);
+                put_text(&p, Pos2::new(text_left, cy - 7.5), Align2::LEFT_CENTER, &title, title_f, fg, shadow);
+                draw_artist_line(&p, state, text_left, cy + 8.0, max_w, fg, 10.5, shadow);
+            }
         }
         "Fluent" => {
-            let left = rect.left() + 12.0;
-            let right = rect.right() - 12.0;
-            let mut info_left = left;
-            if opts.show_cover {
-                let art = Rect::from_min_size(Pos2::new(left, rect.top() + 10.0), Vec2::new(96.0, 96.0)).intersect(rect);
-                draw_art(ui, state, thumb, art, accent, fg);
-                info_left = left + 96.0 + 14.0;
+            draw_shell_style(&p, card, style, bg, accent, fg, true);
+            let pad = 14.0f32;
+            let left = card.left() + pad;
+            let right = card.right() - pad;
+            let info_top = card.top() + 11.0;
+            let seek_y = card.bottom() - 15.0;
+            let art_sz = (seek_y - 12.0 - info_top)
+                .clamp(44.0, 104.0)
+                .min((card.width() * 0.36).max(40.0));
+            let art = Rect::from_min_size(Pos2::new(left, info_top), Vec2::splat(art_sz));
+            if state.is_empty() {
+                draw_ghost_art(&p, art, accent, fg);
+                let tx = art.right() + 14.0;
+                put_text(
+                    &p,
+                    Pos2::new(tx, art.center().y - 8.0),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("No media playing"),
+                    semibold(13.0),
+                    with_alpha(fg, 0.88),
+                    shadow,
+                );
+                put_text(
+                    &p,
+                    Pos2::new(tx, art.center().y + 10.0),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("Play music or a video to see it here"),
+                    FontId::proportional(10.5),
+                    with_alpha(fg, 0.42),
+                    shadow,
+                );
+                return;
             }
-            let chars = (((right - info_left) / 8.0) as usize).clamp(8, 40);
-            let mut y = rect.top() + 10.0;
-            p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, title_text(chars), semibold(16.0), fg);
-            y += 22.0;
-            p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, truncate(&state.artist, chars), FontId::proportional(12.0), artist_c);
-            y += 18.0;
-            if opts.show_app_label && !state.app.is_empty() {
-                p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, truncate(&state.app, chars), FontId::proportional(10.0), app_c);
-                y += 15.0;
-            }
-            if opts.show_controls {
-                let cy = y + 16.0;
-                for (kind, cx) in [(0u8, 14.0f32), (1u8, 46.0f32), (2u8, 78.0f32)] {
-                    let w = if kind == 1 { 32.0 } else { 28.0 };
-                    let r = Rect::from_center_size(Pos2::new(info_left + cx, cy), Vec2::new(w, 32.0));
-                    draw_one_control(ui, state, cmd, kind, r, accent, opts.buttons, "fluent");
+            draw_art(ui, state, thumb, art, accent, fg, glow);
+            let info_left = art.right() + 14.0;
+            let info_w = (right - info_left).max(20.0);
+            let st = (art_sz / 98.0).clamp(0.72, 1.0);
+            let title_y = info_top + 10.0 * st.max(0.85);
+            let artist_y = title_y + 20.0 * st.max(0.85);
+            let mut title_max = info_w;
+            if opts.show_app_label {
+                let cw = draw_app_chip(&p, &state.app, state.playing, right, title_y, accent, info_w, style, shadow);
+                if cw > 0.0 {
+                    title_max = (info_w - cw - 8.0).max(20.0);
                 }
             }
+            let title_f = semibold(15.5 * st);
+            let title = fit_text(&p, &state.title, &title_f, title_max);
+            put_text(&p, Pos2::new(info_left, title_y), Align2::LEFT_CENTER, &title, title_f, fg, shadow);
+            draw_artist_line(&p, state, info_left, artist_y, info_w, fg, 11.5 * st.max(0.85), shadow);
+            if opts.show_controls {
+                let play_r = (art_sz * 0.19).clamp(12.5, 18.5);
+                let side_r = (art_sz * 0.135).clamp(10.0, 13.2);
+                let gap = 5.0;
+                let cy = ((artist_y + 9.0) + (seek_y - 12.0)) * 0.5;
+                let prev_x = info_left + side_r + 1.0;
+                let play_x = prev_x + side_r + gap + play_r;
+                let next_x = play_x + play_r + gap + side_r;
+                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, opts.buttons, "fluent", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, opts.buttons, "fluent", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, opts.buttons, "fluent", style);
+            }
             if opts.show_seek_bar {
-                draw_seek(ui, state, cmd, left, right, rect.bottom() - 16.0, accent, fg, 4.0, true);
+                let bar_h = if style == NpStyle::Minimal { 3.0 } else { 4.5 };
+                draw_seek(ui, state, cmd, left, right, seek_y, accent, fg, bar_h, true, "fluent", shadow);
             }
         }
         "Taskbar" | "TaskbarSlim" => {
             let slim = layout_name == "TaskbarSlim";
-            let scale = if slim { 0.7 } else { 1.0 };
-            let (mx, my) = if slim { (6.0, 3.0) } else { (6.0, 4.0) };
-            let left = rect.left() + mx;
-            let right = rect.right() - mx;
-            let cy = (rect.top() + my + (rect.bottom() - rect.top() - my) * 0.5).min(rect.center().y);
-            let art_sz = if slim { 22.0 } else { 32.0 };
-            let mut info_left = left;
+            draw_shell_style(&p, card, style, bg, accent, fg, false);
+            let scale = if slim { 0.78 } else { 1.0 };
+            let left = card.left() + 8.0;
+            let right = card.right() - 8.0;
+            let show_seek = opts.show_seek_bar && state.duration_s > 0.0;
+            let cy = card.center().y - if show_seek { 1.0 } else { 0.0 };
+            let art_sz = if slim { 24.0 } else { 32.0 };
+            let mut text_left = left;
             if opts.show_cover {
-                let art = Rect::from_min_size(Pos2::new(left, cy - art_sz * 0.5), Vec2::new(art_sz, art_sz));
-                draw_art(ui, state, thumb, art, accent, fg);
-                info_left = art.right() + 6.0;
-            }
-            let controls_w = if opts.show_controls { 104.0 * scale } else { 0.0 };
-            let chars = (((right - info_left - controls_w) / (if slim { 5.0 } else { 6.2 })) as usize).clamp(6, 34);
-            let (ts, asz) = if slim { (9.0, 8.0) } else { (11.0, 9.0) };
-            p.text(Pos2::new(info_left, cy - asz * 0.65), Align2::LEFT_CENTER, title_text(chars), semibold(ts), fg);
-            p.text(Pos2::new(info_left, cy + asz * 0.8 + 1.0), Align2::LEFT_CENTER, truncate(&state.artist, chars), FontId::proportional(asz), artist_c);
-            draw_transport(ui, state, cmd, opts, right, cy, scale, accent, fg, if slim { "slim" } else { "taskbar" });
-            if opts.show_seek_bar {
-                draw_seek(ui, state, cmd, rect.left(), rect.right(), rect.bottom() - 1.0, accent, fg, 2.0, false);
-            }
-        }
-        _ => {
-            // Classic : art 72, marges contenu 10,8,10,4, barre de progression 10,0,10,8.
-            let left = rect.left() + 10.0;
-            let right = rect.right() - 10.0;
-            let top = rect.top() + 8.0;
-            let art_sz = 72.0f32.min((rect.height() - 16.0).max(24.0));
-            let mut info_left = left;
-            if opts.show_cover {
-                let art = Rect::from_min_size(Pos2::new(left, top), Vec2::new(art_sz, art_sz));
-                draw_art(ui, state, thumb, art, accent, fg);
-                info_left = left + 82.0;
-            }
-            let chars = (((right - info_left) / 7.0) as usize).clamp(8, 40);
-            let mut y = top;
-            p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, title_text(chars), semibold(13.0), fg);
-            y += 18.0;
-            p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, truncate(&state.artist, chars), FontId::proportional(12.0), artist_c);
-            y += 16.0;
-            if opts.show_app_label && !state.app.is_empty() {
-                p.text(Pos2::new(info_left, y), Align2::LEFT_TOP, truncate(&state.app, chars), FontId::proportional(9.0), app_c);
-                y += 12.0;
-            }
-            if opts.show_controls {
-                let cy = y + 4.0 + 16.0;
-                let max_x = (info_left + 104.0).min(right);
-                draw_transport_left(ui, state, cmd, opts, info_left, cy, accent, fg);
-                let _ = max_x;
-            }
-            if opts.show_seek_bar {
-                let sy = rect.bottom() - 8.0 - 7.0;
-                draw_seek(ui, state, cmd, left, right, sy, accent, fg, 4.0, true);
-            }
-            let _ = dim;
-        }
-    }
-}
-
-fn draw_one_control(
-    ui: &mut Ui,
-    state: &MediaState,
-    cmd: &Sender<MediaCmd>,
-    kind: u8,
-    rect: Rect,
-    accent: Color32,
-    buttons: Color32,
-    tag: &'static str,
-) {
-    let resp = ui.interact(rect, ui.id().with(("np_one", tag, kind)), Sense::click());
-    let p = ui.painter().clone();
-    if resp.clicked() {
-        match kind {
-            0 => {
-                let _ = cmd.send(MediaCmd::Previous);
-            }
-            1 => {
-                let _ = cmd.send(MediaCmd::Toggle);
-            }
-            _ => {
-                let _ = cmd.send(MediaCmd::Next);
-            }
-        }
-    }
-    if resp.hovered() {
-        p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_white_alpha(28));
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    } else if kind != 1 {
-        p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.46, Color32::from_white_alpha(12));
-    }
-    let cx = rect.center().x;
-    let cy = rect.center().y;
-    let btn_c = if buttons.a() == 0 { Color32::WHITE } else { buttons };
-    match kind {
-        1 => {
-            let cr = rect.width().min(rect.height()) * 0.5;
-            p.circle_filled(rect.center(), cr + 3.0, with_alpha(accent, 0.22));
-            p.circle_filled(rect.center(), cr, accent);
-            if state.playing {
-                p.rect_filled(Rect::from_center_size(Pos2::new(cx - 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
-                p.rect_filled(Rect::from_center_size(Pos2::new(cx + 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
-            } else {
-                p.add(Shape::convex_polygon(
-                    vec![Pos2::new(cx - 3.0, cy - 5.5), Pos2::new(cx + 5.5, cy), Pos2::new(cx - 3.0, cy + 5.5)],
-                    Color32::from_rgb(0x14, 0x14, 0x14),
-                    Stroke::NONE,
-                ));
-            }
-        }
-        0 => {
-            p.add(Shape::convex_polygon(vec![Pos2::new(cx - 5.0, cy), Pos2::new(cx, cy - 5.0), Pos2::new(cx, cy + 5.0)], btn_c, Stroke::NONE));
-            p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx + 5.0, cy - 5.0), Pos2::new(cx + 5.0, cy + 5.0)], btn_c, Stroke::NONE));
-        }
-        _ => {
-            p.add(Shape::convex_polygon(vec![Pos2::new(cx + 5.0, cy), Pos2::new(cx, cy - 5.0), Pos2::new(cx, cy + 5.0)], btn_c, Stroke::NONE));
-            p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx - 5.0, cy - 5.0), Pos2::new(cx - 5.0, cy + 5.0)], btn_c, Stroke::NONE));
-        }
-    }
-}
-
-fn draw_transport_left(
-    ui: &mut Ui,
-    state: &MediaState,
-    cmd: &Sender<MediaCmd>,
-    opts: &NpOptions,
-    left: f32,
-    center_y: f32,
-    accent: Color32,
-    fg: Color32,
-) {
-    if !opts.show_controls {
-        return;
-    }
-    let btn_c = if opts.buttons.a() == 0 { fg } else { opts.buttons };
-    let prev = Rect::from_min_size(Pos2::new(left, center_y - 14.0), Vec2::new(28.0, 28.0));
-    let play = Rect::from_min_size(Pos2::new(left + 32.0, center_y - 16.0), Vec2::new(32.0, 32.0));
-    let next = Rect::from_min_size(Pos2::new(left + 68.0, center_y - 14.0), Vec2::new(28.0, 28.0));
-    for (kind, rect) in [(BtnKind::Prev, prev), (BtnKind::Play, play), (BtnKind::Next, next)] {
-        let id = ui.id().with(("npl", match kind { BtnKind::Prev => 0, BtnKind::Play => 1, BtnKind::Next => 2 }));
-        let resp = ui.interact(rect, id, Sense::click());
-        if resp.clicked() {
-            match kind {
-                BtnKind::Prev => {
-                    let _ = cmd.send(MediaCmd::Previous);
-                }
-                BtnKind::Play => {
-                    let _ = cmd.send(MediaCmd::Toggle);
-                }
-                BtnKind::Next => {
-                    let _ = cmd.send(MediaCmd::Next);
-                }
-            }
-        }
-        let p = ui.painter().clone();
-        if resp.hovered() {
-            p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
-        }
-        let cx = rect.center().x;
-        let cy = rect.center().y;
-        match kind {
-            BtnKind::Prev => {
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx - 5.0, cy), Pos2::new(cx, cy - 5.0), Pos2::new(cx, cy + 5.0)], btn_c, Stroke::NONE));
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx + 5.0, cy - 5.0), Pos2::new(cx + 5.0, cy + 5.0)], btn_c, Stroke::NONE));
-            }
-            BtnKind::Play => {
-                p.circle_filled(rect.center(), rect.width().min(rect.height()) * 0.5, accent);
-                if state.playing {
-                    p.rect_filled(Rect::from_center_size(Pos2::new(cx - 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
-                    p.rect_filled(Rect::from_center_size(Pos2::new(cx + 3.0, cy), Vec2::new(2.4, 6.0)), CornerRadius::ZERO, Color32::from_rgb(0x14, 0x14, 0x14));
+                let art = Rect::from_center_size(Pos2::new(left + art_sz * 0.5, cy), Vec2::splat(art_sz));
+                if state.is_empty() {
+                    draw_ghost_art(&p, art, accent, fg);
                 } else {
-                    p.add(Shape::convex_polygon(
-                        vec![Pos2::new(cx - 3.0, cy - 5.5), Pos2::new(cx + 5.5, cy), Pos2::new(cx - 3.0, cy + 5.5)],
-                        Color32::from_rgb(0x14, 0x14, 0x14),
-                        Stroke::NONE,
-                    ));
+                    draw_art(ui, state, thumb, art, accent, fg, glow);
+                }
+                text_left = art.right() + 7.0;
+            }
+            let mut text_right = right;
+            if opts.show_controls && !state.is_empty() {
+                let play_r = 15.0 * scale;
+                let side_r = 11.5 * scale;
+                let gap = 4.0 * scale;
+                let next_x = right - side_r;
+                let play_x = next_x - side_r - gap - play_r;
+                let prev_x = play_x - play_r - gap - side_r;
+                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, opts.buttons, "taskbar", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, opts.buttons, "taskbar", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, opts.buttons, "taskbar", style);
+                text_right = prev_x - side_r - 8.0;
+            }
+            let max_w = (text_right - text_left).max(24.0);
+            if state.is_empty() {
+                put_text(
+                    &p,
+                    Pos2::new(text_left, cy),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("No media playing"),
+                    semibold(12.5 * scale),
+                    with_alpha(fg, 0.85),
+                    shadow,
+                );
+                return;
+            }
+            if slim {
+                let tf = semibold(11.5);
+                let title = fit_text(&p, &state.title, &tf, max_w);
+                put_text(&p, Pos2::new(text_left, cy), Align2::LEFT_CENTER, &title, tf, fg, shadow);
+            } else {
+                let tf = semibold(12.0);
+                let title = fit_text(&p, &state.title, &tf, max_w);
+                put_text(&p, Pos2::new(text_left, cy - 7.0), Align2::LEFT_CENTER, &title, tf, fg, shadow);
+                draw_artist_line(&p, state, text_left, cy + 8.5, max_w, fg, 10.0, shadow);
+            }
+            if show_seek {
+                draw_seek(ui, state, cmd, card.left() + 10.0, card.right() - 10.0, card.bottom() - 5.0, accent, fg, 2.5, false, "taskbar", shadow);
+            }
+        }
+        _ => {
+            // Classic : pochette a gauche, textes, transport, barre de progression.
+            draw_shell_style(&p, card, style, bg, accent, fg, true);
+            let left = card.left() + 12.0;
+            let right = card.right() - 12.0;
+            let info_top = card.top() + 10.0;
+            let seek_y = card.bottom() - 15.0;
+            let art_sz = (seek_y - 12.0 - info_top)
+                .clamp(44.0, 96.0)
+                .min((card.width() * 0.36).max(40.0));
+            let art = Rect::from_min_size(Pos2::new(left, info_top), Vec2::splat(art_sz));
+            if state.is_empty() {
+                draw_ghost_art(&p, art, accent, fg);
+                let tx = art.right() + 12.0;
+                put_text(
+                    &p,
+                    Pos2::new(tx, art.center().y - 7.0),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("No media playing"),
+                    semibold(12.5),
+                    with_alpha(fg, 0.88),
+                    shadow,
+                );
+                put_text(
+                    &p,
+                    Pos2::new(tx, art.center().y + 9.0),
+                    Align2::LEFT_CENTER,
+                    &crate::i18n::tr("Play music or a video to see it here"),
+                    FontId::proportional(10.0),
+                    with_alpha(fg, 0.42),
+                    shadow,
+                );
+                return;
+            }
+            draw_art(ui, state, thumb, art, accent, fg, glow);
+            let info_left = art.right() + 12.0;
+            let info_w = (right - info_left).max(20.0);
+            let st = (art_sz / 96.0).clamp(0.72, 1.0);
+            let title_y = info_top + 9.0 * st.max(0.85);
+            let artist_y = title_y + 18.0 * st.max(0.85);
+            let mut title_max = info_w;
+            if opts.show_app_label {
+                let cw = draw_app_chip(&p, &state.app, state.playing, right, title_y, accent, info_w, style, shadow);
+                if cw > 0.0 {
+                    title_max = (info_w - cw - 8.0).max(20.0);
                 }
             }
-            BtnKind::Next => {
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx + 5.0, cy), Pos2::new(cx, cy - 5.0), Pos2::new(cx, cy + 5.0)], btn_c, Stroke::NONE));
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx, cy), Pos2::new(cx - 5.0, cy - 5.0), Pos2::new(cx - 5.0, cy + 5.0)], btn_c, Stroke::NONE));
+            let title_f = semibold(14.0 * st);
+            let title = fit_text(&p, &state.title, &title_f, title_max);
+            put_text(&p, Pos2::new(info_left, title_y), Align2::LEFT_CENTER, &title, title_f, fg, shadow);
+            draw_artist_line(&p, state, info_left, artist_y, info_w, fg, 11.0 * st.max(0.85), shadow);
+            if opts.show_controls {
+                let play_r = (art_sz * 0.19).clamp(12.0, 16.5);
+                let side_r = (art_sz * 0.135).clamp(9.5, 12.0);
+                let gap = 5.0;
+                let cy = ((artist_y + 9.0) + (seek_y - 12.0)) * 0.5;
+                let prev_x = info_left + side_r + 1.0;
+                let play_x = prev_x + side_r + gap + play_r;
+                let next_x = play_x + play_r + gap + side_r;
+                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, opts.buttons, "classic", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, opts.buttons, "classic", style);
+                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, opts.buttons, "classic", style);
+            }
+            if opts.show_seek_bar {
+                let bar_h = if style == NpStyle::Minimal { 3.0 } else { 4.5 };
+                draw_seek(ui, state, cmd, left, right, seek_y, accent, fg, bar_h, true, "classic", shadow);
             }
         }
     }
@@ -558,13 +1226,27 @@ fn fmt_time(sec: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() > max {
-        let mut out: String = chars.iter().take(max).collect();
-        out.push('…');
-        out
-    } else {
-        s.to_string()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pretty_app_shortens_aumids() {
+        assert_eq!(pretty_app("Brave.UserData.Profile1"), "Brave");
+        assert_eq!(pretty_app("Spotify.exe"), "Spotify");
+        assert_eq!(pretty_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+        assert_eq!(pretty_app("vlc.exe"), "VLC");
+        assert_eq!(pretty_app(""), "");
+    }
+
+    #[test]
+    fn style_names_and_neutral_palette() {
+        assert_eq!(NpStyle::from_name("mica"), NpStyle::Mica);
+        assert_eq!(NpStyle::from_name("Transparent"), NpStyle::Transparent);
+        assert_eq!(NpStyle::from_name("minimal"), NpStyle::Minimal);
+        assert_eq!(NpStyle::from_name("unknown"), NpStyle::Glass);
+        let (st, bg, fg, accent, _) = resolve_style("Mica", true, false, "#FF0000", "#FF0000", "#FF0000", "#FF0000");
+        assert_eq!(st, NpStyle::Mica);
+        assert!(bg.r() < 80 && fg.r() > 200 && accent.r() > 150);
     }
 }

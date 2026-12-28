@@ -1,5 +1,13 @@
 # Changelog
 
+### Now Playing : nouvelle carte, 4 surfaces (Glass, Mica, Transparent, Minimal) et palette neutre (2026-12-28, 0.3.42)
+- **Carte Now Playing retravaillée** : pochette arrondie avec halo et liseré, titre/artiste/album hiérarchisés, pastille application avec nom lisible (`Brave.UserData.Profile1` → `Brave`) et petites barres d'égaliseur, boutons vectoriels (play en dégradé/halo, pauses/lecture, précédent/suivant), barre de progression fine avec temps, état « aucun média » illustré.
+- **4 surfaces au choix** (`nowplaying_style`) : `Glass` (verre sombre translucide, coins 18 px, reflet + liseré accent), `Mica` (carte mate opaque gris anthracite, coins 12 px, grain et voiles doux façon Windows 11), `Transparent` (voile presque invisible, fin liseré blanc, ombres de texte) et `Minimal` (aucune carte, éléments flottants, barre fine).
+- **Palette neutre par défaut** (`nowplaying_neutral_colors`, activée) : blanc/gris/anthracite par surface ; les couleurs personnalisées (fond, texte, accent, boutons) restent utilisables en désactivant l'option.
+- **Barre Now Playing épinglée** harmonisée : mêmes palettes/surfaces, app raccourcie à côté de l'artiste, pochette et bouton lecture retravaillés.
+- Réglages : combo `Style` + interrupteur `Neutral colors` dans le dashboard (page Now Playing + réglages du widget) et sous-menus `Style` / `Neutral colors` du clic droit. Captures de comparaison : `docs/screenshots/nowplaying-styles.png`.
+- Version 0.3.42 ; 166 tests verts (+ 2 ignorés).
+
 ### README : démos GIF et captures de tous les widgets (2026-12-28, 0.3.41)
 - **Démos visuelles restaurées** dans `README.md` et `README.fr.md` : GIF des curtains (gauche et bas), aperçu conteneurs + gadgets, GIF Android folder, Radio, Football (cartes sombres + lignes classiques), Now Playing + barre taskbar, Discord Rich Presence, Dynamic Island (widgets + thèmes), en plus des captures réelles Rust (dashboard, conteneurs, thèmes, Ambient Aurora).
 - Version 0.3.41 ; 164 tests verts (+ 2 ignorés).
