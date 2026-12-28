@@ -257,6 +257,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::AppSettings, "Backup & Administration", "Backup & Administration", "export import backup restore reset database"),
     (DashPage::AppSettings, "Updates", "Updates", "version update"),
     (DashPage::AppSettings, "Performance", "Pause Palisades when a fullscreen app is focused", "fullscreen game pause performance"),
+    (DashPage::AppSettings, "Performance", "Delay before pausing (seconds)", "fullscreen delay pause seconds"),
     (DashPage::AppSettings, "Palisades", "Palisades", "version about"),
     (DashPage::AppSettings, "Contributors", "Contributors", "github coffee buy me a coffee walkoud xstoudi contributors"),
 ];
@@ -7609,6 +7610,20 @@ impl PalisadesApp {
                 &mut self.config.settings.pause_when_fullscreen,
                 "Pause Palisades when a fullscreen app is focused",
             );
+            if self.config.settings.pause_when_fullscreen {
+                changed |= arctic_slider(
+                    ui,
+                    &mut self.config.settings.pause_fullscreen_delay_secs,
+                    0.0,
+                    60.0,
+                    "Delay before pausing (seconds)",
+                );
+            }
+            ui.label(
+                egui::RichText::new(crate::i18n::tr("The pause starts only after the delay; switching back before cancels it."))
+                    .size(10.0)
+                    .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
             ui.label(
                 egui::RichText::new(crate::i18n::tr("Suspends the overlay and widgets while a game or fullscreen video is active, then resumes automatically."))
                     .size(10.0)
@@ -10178,7 +10193,9 @@ impl PalisadesApp {
             .frame(Frame::new().fill(Color32::TRANSPARENT))
             .show(ui, |ui| {
                 let full = ui.max_rect();
-                let area = full.shrink2(Vec2::new(4.0, 3.0));
+                // Collée à la barre des tâches : quasi aucun jour vertical.
+                let vpad = if full.height() <= 56.0 { 1.0 } else { 3.0 };
+                let area = full.shrink2(Vec2::new(4.0, vpad));
                 let p = ui.painter().clone();
                 match bar_style {
                     nowplaying::NpStyle::Minimal => {}
@@ -10228,7 +10245,7 @@ impl PalisadesApp {
                         p.rect_stroke(area, rad, Stroke::new(1.0, Color32::from_white_alpha(44)), egui::StrokeKind::Inside);
                     }
                 }
-                let cover_sz = if slim { 30.0 } else { 38.0 };
+                let cover_sz = if slim { 28.0 } else { 36.0 };
                 let cover_x = area.left() + 14.0;
                 let cover_rect = Rect::from_min_size(
                     Pos2::new(cover_x, area.center().y - cover_sz * 0.5),
@@ -10388,7 +10405,14 @@ impl PalisadesApp {
                     }
                     if show_bar {
                         let frac = (media.position_s / media.duration_s).clamp(0.0, 1.0) as f32;
-                        let bar_y = area.bottom() - if slim { 6.5 } else { 8.5 };
+                        let bar_y = area.bottom()
+                            - if full.height() <= 56.0 {
+                                4.5
+                            } else if slim {
+                                6.5
+                            } else {
+                                8.5
+                            };
                         let bar = Rect::from_min_max(Pos2::new(text_left, bar_y - 1.5), Pos2::new(info_right, bar_y + 1.5));
                         p.rect_filled(bar, CornerRadius::same(2), Color32::from_white_alpha(38));
                         let mut fill = bar;

@@ -53,10 +53,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.42
+          name: Palisades Rust 0.3.43
           body: |
             Portage Rust de Palisades (Windows 10/11 x64).
 
+            - Barre Now Playing épinglée : ancrée SUR la barre des tâches (même hauteur, collée au bas de l'écran) au lieu de flotter au-dessus
+            - Mode Performance plein écran : délai de grâce de 5 s par défaut avant la pause auto (annulé si le focus revient avant), délai réglable dans le dashboard
             - Now Playing : nouvelle carte raffinée (pochette arrondie + halo, typo hiérarchisée, nom d'application lisible, égaliseur, boutons et barre de progression vectoriels) + barre taskbar assortie
             - Now Playing : 4 surfaces au choix (Glass, Mica, Transparent, Minimal) et palette neutre par défaut (blanc/gris/anthracite), couleurs personnalisées conservées en option ; réglage dans le dashboard et le menu clic droit du widget
             - README : toutes les demonstrations visuelles (conteneurs, curtains, Android folders, Radio, Football, Now Playing, Discord, Dynamic Island, Ambient Scene, dashboard) + captures reelles de l'app

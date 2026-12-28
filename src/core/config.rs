@@ -260,6 +260,10 @@ pub struct Settings {
     /// Mode Performance : suspend l'overlay quand une app plein écran a le focus.
     #[serde(default)]
     pub pause_when_fullscreen: bool,
+    /// Délai (secondes) de plein écran continu avant la pause auto (défaut 5 s ;
+    /// annulé si le focus revient avant la fin du délai).
+    #[serde(default = "d_pause_fs_delay")]
+    pub pause_fullscreen_delay_secs: f32,
     /// Overlay : ouvrir les icônes du bureau en un seul clic (défaut double-clic).
     #[serde(default)]
     pub desktop_single_click: bool,
@@ -646,6 +650,7 @@ impl Default for ContainerPortalSettings {
     }
 }
 fn d_np_layout() -> String { "Classic".to_string() }
+fn d_pause_fs_delay() -> f32 { 5.0 }
 fn d_np_style() -> String { "Glass".to_string() }
 fn d_np_bg() -> String { "#101418".to_string() }
 fn d_np_fg() -> String { "#FFFFFF".to_string() }
@@ -700,6 +705,7 @@ impl Default for Settings {
             snap_enabled: true,
             show_desktop_resize_handle: true,
             pause_when_fullscreen: false,
+            pause_fullscreen_delay_secs: d_pause_fs_delay(),
             desktop_single_click: false,
             containers_single_click: false,
             private_box_auto_lock_seconds: 300,

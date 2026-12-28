@@ -581,6 +581,8 @@ struct PalisadesApp {
     auto_suspended: bool,
     /// Dernier contrôle de fenêtre plein écran (toutes les 2 s).
     last_fullscreen_check: Instant,
+    /// Délai de grâce avant la pause auto en plein écran (début du plein écran continu).
+    fullscreen_pending_since: Option<Instant>,
     /// Ratio de mise à l'échelle egui courant (pour les snapshots).
     ui_ppp: f32,
     dash_container_list: bool,
@@ -771,6 +773,27 @@ fn overlay_work_bottom(screen_h: f32) -> f32 {
         (dwm::work_area_bottom() as f32 * (screen_h / phys_h)).clamp(1.0, screen_h)
     } else {
         screen_h
+    }
+}
+
+/// DǸcision de pause auto en plein Ǹcran avec dǸlai de grǢce : il faut
+/// `delay` de plein Ǹcran continu pour suspendre ; si le plein Ǹcran disparaǩt
+/// avant, l'attente est annulǸe (retour `(false, None)`).
+fn fullscreen_grace_decision(
+    enabled: bool,
+    fullscreen: bool,
+    delay: Duration,
+    pending_since: Option<Instant>,
+    now: Instant,
+) -> (bool, Option<Instant>) {
+    if !enabled || !fullscreen {
+        return (false, None);
+    }
+    let since = pending_since.unwrap_or(now);
+    if delay.is_zero() || now.saturating_duration_since(since) >= delay {
+        (true, None)
+    } else {
+        (false, Some(since))
     }
 }
 
@@ -3396,6 +3419,7 @@ impl PalisadesApp {
             suspended: false,
             auto_suspended: false,
             last_fullscreen_check: Instant::now(),
+            fullscreen_pending_since: None,
             ui_ppp: 1.0,
             dash_container_list: false,
             dash_search: String::new(),
@@ -7030,6 +7054,12 @@ impl PalisadesApp {
             let bar_full = self.config.settings.nowplaying_bar_full_width;
             let bar_w = if bar_full { pr.width() } else { 580.0f32.min(pr.width()) };
             let bar_x = pr.left() + ((pr.width() - bar_w) / 2.0).max(0.0);
+            // Ancree SUR la barre des taches : hauteur = celle de la barre des
+            // taches (work area -> bas d'ecran), collee au bas du moniteur principal.
+            let work_bottom_pts = (dwm::work_area_bottom() as f32 / ppp.max(0.01)).max(1.0);
+            let taskbar_h = (pr.height() - work_bottom_pts).max(0.0);
+            let bar_h = if taskbar_h >= 24.0 { taskbar_h.clamp(44.0, 64.0) } else { 48.0 };
+            let bar_y = ov_y + pr.top() + (pr.height() - bar_h).max(0.0);
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 bar_id(),
@@ -7039,11 +7069,8 @@ impl PalisadesApp {
                     .with_transparent(true)
                     .with_taskbar(false)
                     .with_always_on_top()
-                    .with_inner_size([bar_w, 52.0])
-                    .with_position([
-                        ov_x + bar_x,
-                        ov_y + pr.top() + (pr.height() - 104.0).max(0.0),
-                    ]),
+                    .with_inner_size([bar_w, bar_h])
+                    .with_position([ov_x + bar_x, bar_y]),
                 move |ctx2, _class| {
                     clipboard_bridge_begin(ctx2);
                     app.draw_nowplaying_bar(ctx2);
@@ -10993,22 +11020,60 @@ impl eframe::App for PalisadesApp {
         }
         // Mode Performance : suspend automatiquement quand une app plein écran
         // a le focus, reprend à sa sortie (contrôle toutes les 2 s, comme le .NET).
-        if self.last_fullscreen_check.elapsed() >= Duration::from_secs(2) {
+        // Mode Performance : suspend automatiquement quand une app plein écran
+        // reste au premier plan pendant le délai de grâce (5 s par défaut) ;
+        // annulé si le focus revient avant, reprise immédiate à la sortie.
+        let fs_interval = if self.fullscreen_pending_since.is_some() {
+            Duration::from_millis(120)
+        } else {
+            Duration::from_secs(2)
+        };
+        if self.last_fullscreen_check.elapsed() >= fs_interval {
             self.last_fullscreen_check = Instant::now();
             let enabled = self.config.settings.pause_when_fullscreen;
             let fullscreen = dwm::foreground_is_fullscreen();
-            if enabled && fullscreen {
+            let delay = Duration::from_secs_f32(
+                self.config
+                    .settings
+                    .pause_fullscreen_delay_secs
+                    .round()
+                    .clamp(0.0, 300.0),
+            );
+            let now = Instant::now();
+            let (pause_now, pending) = if self.suspended && enabled && fullscreen {
+                // Déjà suspendu (auto ou manuel) en plein écran : rien à temporiser.
+                (true, None)
+            } else {
+                fullscreen_grace_decision(
+                    enabled,
+                    fullscreen,
+                    delay,
+                    self.fullscreen_pending_since,
+                    now,
+                )
+            };
+            self.fullscreen_pending_since = pending;
+            if pause_now && enabled && fullscreen {
                 if !self.suspended {
                     self.auto_suspended = true;
                     self.set_suspended_mode(true);
                     ctx.request_repaint();
                 }
-            } else if self.auto_suspended {
+            } else if !(enabled && fullscreen) && self.auto_suspended {
                 self.auto_suspended = false;
                 if self.suspended {
                     self.set_suspended_mode(false);
                     ctx.request_repaint();
                 }
+            }
+            if let Some(since) = pending {
+                // Réveil juste avant l'échéance (et vérification rapprochée pour
+                // annuler vite si l'utilisateur refocalise autre chose).
+                let rem = delay.saturating_sub(now.saturating_duration_since(since));
+                ctx.request_repaint_after(
+                    rem.min(Duration::from_millis(120))
+                        .max(Duration::from_millis(40)),
+                );
             }
         }
         ctx.request_repaint_after(Duration::from_millis(HOUSEKEEPING_MS));
@@ -11126,6 +11191,37 @@ mod tests {
     use super::*;
     use crate::core::container::GadgetInstance;
     use crate::gadgets::nowplaying::MediaState;
+    #[test]
+    fn fullscreen_pause_respects_grace_delay_and_cancels() {
+        let t0 = Instant::now();
+        let delay = Duration::from_secs(5);
+        let (pause, pending) = fullscreen_grace_decision(true, true, delay, None, t0);
+        assert!(!pause);
+        assert_eq!(pending, Some(t0));
+        let t3 = t0 + Duration::from_secs(3);
+        let (pause, pending) = fullscreen_grace_decision(true, true, delay, pending, t3);
+        assert!(!pause);
+        assert_eq!(pending, Some(t0));
+        // Retour non plein écran avant les 5 s : annulé.
+        let (pause, pending) = fullscreen_grace_decision(true, false, delay, pending, t3);
+        assert!(!pause);
+        assert_eq!(pending, None);
+        // Nouveau plein écran : le délai repart de zéro.
+        let t4 = t0 + Duration::from_secs(4);
+        let (pause, pending) = fullscreen_grace_decision(true, true, delay, pending, t4);
+        assert!(!pause);
+        assert_eq!(pending, Some(t4));
+        let t5 = t4 + Duration::from_secs(5);
+        let (pause, pending) = fullscreen_grace_decision(true, true, delay, pending, t5);
+        assert!(pause);
+        assert_eq!(pending, None);
+        let (pause, _) = fullscreen_grace_decision(true, true, Duration::ZERO, None, t0);
+        assert!(pause);
+        let (pause, pending) = fullscreen_grace_decision(false, true, delay, None, t0);
+        assert!(!pause);
+        assert_eq!(pending, None);
+    }
+
     fn test_ctx() -> egui::Context {
         let ctx = egui::Context::default();
         ctx.set_embed_viewports(true);

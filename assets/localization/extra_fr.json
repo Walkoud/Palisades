@@ -460,6 +460,8 @@
   "Show macro notifications": "Afficher les notifications de macro",
   "Play a sound when a macro runs": "Jouer un son quand une macro s'exécute",
   "Play music or a video to see it here": "Lancez une musique ou une vidéo pour la voir ici",
+  "Delay before pausing (seconds)": "Délai avant la pause (secondes)",
+  "The pause starts only after the delay; switching back before cancels it.": "La pause ne démarre qu'après le délai ; revenir avant l'annule.",
   "Neutral colors": "Couleurs neutres",
   "Style": "Style",
   "Glass": "Verre",

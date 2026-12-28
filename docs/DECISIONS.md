@@ -660,3 +660,11 @@ Decision : `src/gadgets/nowplaying.rs` rend la carte Now Playing avec une surfac
 Raison : retour utilisateur : proposer plusieurs designs (dont transparent et mica) avec des couleurs neutres plutot que la palette rose/bleu personnalisee heritee.
 
 Consequence : nouveaux champs de config avec serde defaults (aucune migration destructive, les couleurs existantes sont conservees), 2 tests supplementaires (noms d'app, palettes/styles) ; 166 tests verts (+ 2 ignores) ; version 0.3.42. Captures comparatives dans `docs/screenshots/nowplaying-styles.png`.
+
+## ADR-091 - Barre Now Playing sur la taskbar + delai de grace plein ecran (2026-12-28, accepte)
+
+Decision : la barre Now Playing epinglee est dimensionnee et positionnee sur la barre des taches : hauteur = hauteur de taskbar deduite de `dwm::work_area_bottom()` (clamp 44..64 pts, repli 48 si taskbar absente/auto-hide), collee au bas du moniteur principal (plus de fenetre 52 pts a `height - 104`), contenu interne recale (vpadding 1 px, pochette 36 px, barre de progression a 4,5 px du bas). Le mode Performance plein ecran passe par `fullscreen_grace_decision` : il faut `pause_fullscreen_delay_secs` (defaut 5 s, reglable 0..60 s, 0 = immediat) de plein ecran continu pour suspendre ; quitter le plein ecran avant annule l'attente. Pendant l'attente seulement, le controle passe de 2 s a 120 ms pour annuler/reactiver vite, sans polling au repos.
+
+Raison : retour utilisateur : la barre epinglee flottait au-dessus de la taskbar au lieu d'etre dessus, et la pause plein ecran se declenchait instantanement (genant si on refocalise avant).
+
+Consequence : aucun champ supprime, un nouveau reglage avec defaut 5 s ; 1 test supplementaire (grace/cancel/0/desactive) ; 167 tests verts (+ 2 ignores) ; version 0.3.43.

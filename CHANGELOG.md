@@ -1,5 +1,10 @@
 # Changelog
 
+### Barre Now Playing ancrée sur la taskbar + délai de grâce plein écran (2026-12-28, 0.3.43)
+- **Barre Now Playing épinglée** : elle est désormais posée SUR la barre des tâches (hauteur = celle de la taskbar, collée au bas du moniteur principal, contenu recalé : pochette 36 px, barre de progression plus basse) au lieu de flotter ~50 px au-dessus.
+- **Mode Performance plein écran** : la pause automatique attend un délai de grâce continu de **5 s par défaut** ; si le focus revient (ou quitte le plein écran) avant l'échéance, la pause est annulée et le compteur repart à zéro au prochain plein écran. Délai réglable de 0 à 60 s dans Dashboard → App Settings → Performance (`pause_fullscreen_delay_secs`, 0 = pause immédiate), vérification rapprochée (120 ms) pendant l'attente uniquement.
+- Version 0.3.43 ; 167 tests verts (+ 2 ignorés).
+
 ### Now Playing : nouvelle carte, 4 surfaces (Glass, Mica, Transparent, Minimal) et palette neutre (2026-12-28, 0.3.42)
 - **Carte Now Playing retravaillée** : pochette arrondie avec halo et liseré, titre/artiste/album hiérarchisés, pastille application avec nom lisible (`Brave.UserData.Profile1` → `Brave`) et petites barres d'égaliseur, boutons vectoriels (play en dégradé/halo, pauses/lecture, précédent/suivant), barre de progression fine avec temps, état « aucun média » illustré.
 - **4 surfaces au choix** (`nowplaying_style`) : `Glass` (verre sombre translucide, coins 18 px, reflet + liseré accent), `Mica` (carte mate opaque gris anthracite, coins 12 px, grain et voiles doux façon Windows 11), `Transparent` (voile presque invisible, fin liseré blanc, ombres de texte) et `Minimal` (aucune carte, éléments flottants, barre fine).
