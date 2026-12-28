@@ -1,0 +1,4 @@
+# Binary assets: no line-ending or diff conversion
+*.png binary
+*.jpg binary
+*.ico binary
