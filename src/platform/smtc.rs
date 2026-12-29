@@ -207,6 +207,7 @@ fn read_state(
         thumbnail,
         sources,
         pinned: pinned.unwrap_or("").to_string(),
+        palette: None,
     })
 }
 

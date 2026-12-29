@@ -6039,7 +6039,7 @@ impl PalisadesApp {
         ctx.request_repaint();
     }
     fn poll_channels(&mut self, ctx: &egui::Context) {
-        while let Ok(st) = self.media_rx.try_recv() {
+        while let Ok(mut st) = self.media_rx.try_recv() {
             match &st.thumbnail {
                 Some(bytes) => {
                     let k = hash_bytes(bytes);
@@ -6048,9 +6048,12 @@ impl PalisadesApp {
                             let img = img.to_rgba8();
                             let (w, h) = (img.width() as usize, img.height() as usize);
                             let color = egui::ColorImage::from_rgba_unmultiplied([w, h], img.as_raw());
+                            st.palette = Some(nowplaying::NpPalette::from_rgba(&img));
                             self.media_tex = Some(ctx.load_texture("np-thumb", color, egui::TextureOptions::default()));
                             self.media_thumb_key = k;
                         }
+                    } else {
+                        st.palette = self.media.palette;
                     }
                 }
                 None => {
@@ -6058,6 +6061,7 @@ impl PalisadesApp {
                         self.media_tex = None;
                         self.media_thumb_key = 0;
                     }
+                    st.palette = None;
                 }
             }
             self.media = st;
@@ -9978,11 +9982,7 @@ impl PalisadesApp {
                 .map(|h| theme::parse_color(h, 1.0))
                 .unwrap_or_else(|| Color32::from_white_alpha(90));
             let np_minimal = np_style == nowplaying::NpStyle::Minimal;
-            let np_opts = nowplaying::NpOptions {
-                show_seek_bar: np_app.show_seek_bar,
-                show_controls: np_app.show_controls,
-                show_app_label: np_app.show_app_label,
-                show_cover: np_app.show_cover,
+            let np_opts = np_app.apply_to_options(nowplaying::NpOptions {
                 buttons: np_buttons_c,
                 style: np_style,
                 corner_radius: np_radius,
@@ -9993,7 +9993,9 @@ impl PalisadesApp {
                 } else {
                     Some((np_border_c, np_border_w))
                 },
-            };
+                palette: self.media.palette,
+                ..Default::default()
+            });
             let fb_cfg = football_g::config_from_custom(
                 &g.custom,
                 &self.config.settings.football_card_style,

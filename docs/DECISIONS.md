@@ -708,3 +708,11 @@ Decision : `NpAppearance` (nowplaying.rs) resout l'apparence d'un widget Now Pla
 Raison : l'utilisateur ne veut pas que le Now Playing de l'overlay et celui de la barre des taches soient le meme ; « Edit Properties » doit modifier chaque instance individuellement.
 
 Consequence : pas de migration necessaire (un widget sans cles propres herite de l'apparence de la barre comme avant) ; 1 test supplementaire ; 173 tests verts (+ 2 ignores) ; version 0.3.48.
+
+## ADR-097 - Now Playing : couleurs adaptatives, pochette et controles entierement personnalisables (2026-12-29, accepte)
+
+Decision : `NpPalette::from_rgba` (nowplaying.rs) echantillonne la pochette (~64x64) et calcule moyenne, dominante, vive, douce, sombre et claire ; la palette est stockee dans `MediaState.palette` lors du decodage de la vignette (poll_channels). `NpAppearance`/`NpAdaptive` (custom du widget) exposent : adaptation des couleurs (source, intensite, assombrissement, elements cibles fond/texte/accent/boutons/bordure/halo), pochette (`cover_full`, `cover_scale`, `cover_aspect`, `cover_radius`, `cover_glow`, `cover_glow_color`, `cover_border_width`, `cover_border_color`, `cover_shadow`), boutons (`button_style` Glass/Solid/Outline/Flat/Neon, `button_scale`), texte (`text_scale`) et progression (`seek_scale`). Le fond personnalise respecte desormais la couleur/alpha choisis (plus de facteur 0.34 ni de 0.84) et choisir une couleur avec opacite 0 remet l'opacite a 100 %. Le panneau de personnalisation du widget devient un editeur complet organise en sections.
+
+Raison : demande utilisateur de personnalisation totale du Now Playing (couleurs qui s'adaptent a la pochette, choix de la source, pochette non carree / pleine hauteur, halo et coins, styles de boutons, couleur de fond inoperante, panneau pas clair).
+
+Consequence : aucun champ existant supprime ; nouveaux reglages stockes dans le custom du widget Now Playing (aucune migration, defauts compatibles) ; 175 tests verts (+ 2 ignores) ; version 0.3.49.

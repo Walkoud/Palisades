@@ -7857,15 +7857,21 @@ impl PalisadesApp {
         ui: &mut Ui,
         kind: &GadgetKind,
         custom: &mut serde_json::Value,
+        widget_opacity: Option<&mut f32>,
         settings: &mut crate::core::config::Settings,
         football_favorites: &[String],
     ) -> bool {
         let mut changed = false;
         if *kind == GadgetKind::NowPlaying {
-            // Personnalisation du widget Now Playing du bureau : stockée dans
-            // son `custom`, indépendante des réglages de la barre de tâches.
+            // Personnalisation complète du widget Now Playing du bureau :
+            // stockée dans son `custom`, indépendante de la barre de tâches.
+            let mut widget_opacity = widget_opacity;
             let mut app = nowplaying::NpAppearance::resolve(custom, settings);
             let before = app.clone();
+            let set = |custom: &mut serde_json::Value, k: &str, v: serde_json::Value| {
+                Self::custom_set_val(custom, k, v);
+            };
+
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new(crate::i18n::tr(
@@ -7874,8 +7880,10 @@ impl PalisadesApp {
                 .size(10.0)
                 .color(Color32::from_rgb(0x52, 0x64, 0x75)),
             );
-            ui.add_space(6.0);
-            field_label(ui, "Layout");
+
+            // ----- Apparence générale -----
+            ui.add_space(8.0);
+            field_label(ui, "Appearance");
             egui::ComboBox::from_id_salt("w_np_layout")
                 .width(ui.available_width())
                 .selected_text(app.layout.clone())
@@ -7889,8 +7897,7 @@ impl PalisadesApp {
                         }
                     }
                 });
-            ui.add_space(6.0);
-            field_label(ui, "Style");
+            ui.add_space(4.0);
             egui::ComboBox::from_id_salt("w_np_style")
                 .width(ui.available_width())
                 .selected_text(crate::i18n::tr(&app.style))
@@ -7904,21 +7911,22 @@ impl PalisadesApp {
                         }
                     }
                 });
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             arctic_switch(ui, &mut app.neutral_colors, "Neutral colors");
-            ui.add_space(6.0);
-            arctic_switch(ui, &mut app.show_seek_bar, "Show Seek Bar");
+            arctic_switch(ui, &mut app.dark_mode, "Dark mode");
+            arctic_switch(ui, &mut app.show_cover, "Show Album Cover");
             arctic_switch(ui, &mut app.show_controls, "Show Controls");
             arctic_switch(ui, &mut app.show_app_label, "Show App Label");
-            arctic_switch(ui, &mut app.show_cover, "Show Album Cover");
-            arctic_switch(ui, &mut app.dark_mode, "Dark mode");
+            arctic_switch(ui, &mut app.show_seek_bar, "Show Seek Bar");
+
             field_label(ui, "Accent color");
+            let cur_acc = app.accent_color.clone();
             egui::ComboBox::from_id_salt("w_np_accent")
                 .width(ui.available_width())
                 .selected_text(
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| app.accent_color.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| cur_acc.eq_ignore_ascii_case(h))
                         .map(|(l, _)| *l)
                         .unwrap_or("Ice Blue"),
                 )
@@ -7930,16 +7938,17 @@ impl PalisadesApp {
                     }
                 });
             field_label(ui, "Buttons color");
+            let cur_btn = app.buttons_color.clone();
             egui::ComboBox::from_id_salt("w_np_buttons")
                 .width(ui.available_width())
-                .selected_text(if app.buttons_color.eq_ignore_ascii_case("#A0FFFFFF") {
+                .selected_text(if cur_btn.eq_ignore_ascii_case("#A0FFFFFF") {
                     "Default".to_string()
                 } else {
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| app.buttons_color.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| cur_btn.eq_ignore_ascii_case(h))
                         .map(|(l, _)| l.to_string())
-                        .unwrap_or(app.buttons_color.clone())
+                        .unwrap_or(cur_btn.clone())
                 })
                 .show_ui(ui, |ui| {
                     if ui
@@ -7955,16 +7964,17 @@ impl PalisadesApp {
                     }
                 });
             field_label(ui, "Text color");
+            let cur_txt = app.text_color.clone();
             egui::ComboBox::from_id_salt("w_np_text")
                 .width(ui.available_width())
-                .selected_text(if app.text_color.eq_ignore_ascii_case("#FFF0F0F0") {
+                .selected_text(if cur_txt.eq_ignore_ascii_case("#FFF0F0F0") {
                     "Default".to_string()
                 } else {
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| app.text_color.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| cur_txt.eq_ignore_ascii_case(h))
                         .map(|(l, _)| l.to_string())
-                        .unwrap_or(app.text_color.clone())
+                        .unwrap_or(cur_txt.clone())
                 })
                 .show_ui(ui, |ui| {
                     if ui
@@ -7979,6 +7989,135 @@ impl PalisadesApp {
                         }
                     }
                 });
+
+            // ----- Surface : fond, opacité, bordure, coins -----
+            ui.add_space(8.0);
+            field_label(ui, "Surface");
+            let bg_was = app.bg_color.clone();
+            if hex_field(ui, "Background Color", &mut app.bg_color) && app.bg_color != bg_was {
+                if let Some(op) = widget_opacity.as_deref_mut() {
+                    if *op <= 0.0 {
+                        *op = 100.0;
+                    }
+                }
+            }
+            if let Some(op) = widget_opacity.as_deref_mut() {
+                arctic_slider(ui, op, 0.0, 100.0, "Bg Opacity");
+            }
+            let mut bc = Self::custom_str_val(custom, "border_color");
+            if hex_field(ui, "Border Color", &mut bc) {
+                set(custom, "border_color", serde_json::json!(bc));
+                changed = true;
+            }
+            let mut bw = custom.get("border_width").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+            if arctic_slider(ui, &mut bw, 0.0, 8.0, "Border Width") {
+                set(custom, "border_width", serde_json::json!(bw));
+                changed = true;
+            }
+            let mut rad = custom
+                .get("radius")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(10.0);
+            if arctic_slider(ui, &mut rad, 0.0, 60.0, "Corner Radius") {
+                set(custom, "radius", serde_json::json!(rad));
+                changed = true;
+            }
+
+            // ----- Couleurs adaptatives depuis la pochette -----
+            ui.add_space(8.0);
+            field_label(ui, "Album Colors (automatic)");
+            arctic_switch(ui, &mut app.adaptive.enabled, "Adapt colors to album cover");
+            if app.adaptive.enabled {
+                let cur_src = app.adaptive.source;
+                ui.label(crate::i18n::tr("Color source"));
+                egui::ComboBox::from_id_salt("w_np_adapt_src")
+                    .width(ui.available_width())
+                    .selected_text(crate::i18n::tr(cur_src.name()))
+                    .show_ui(ui, |ui| {
+                        for src in nowplaying::NpColorSource::ALL {
+                            if ui
+                                .selectable_label(app.adaptive.source == src, crate::i18n::tr(src.name()))
+                                .clicked()
+                            {
+                                app.adaptive.source = src;
+                            }
+                        }
+                    });
+                let mut strength = app.adaptive.strength * 100.0;
+                if arctic_slider(ui, &mut strength, 0.0, 100.0, "Color strength") {
+                    app.adaptive.strength = strength / 100.0;
+                }
+                let mut darken = app.adaptive.darken * 100.0;
+                if arctic_slider(ui, &mut darken, 0.0, 100.0, "Background darkening") {
+                    app.adaptive.darken = darken / 100.0;
+                }
+                ui.label(crate::i18n::tr("Apply album colors to:"));
+                ui.horizontal_wrapped(|ui| {
+                    arctic_switch(ui, &mut app.adaptive.bg, "Background");
+                    arctic_switch(ui, &mut app.adaptive.text, "Text");
+                    arctic_switch(ui, &mut app.adaptive.accent, "Accent");
+                    arctic_switch(ui, &mut app.adaptive.buttons, "Buttons");
+                    arctic_switch(ui, &mut app.adaptive.border, "Border");
+                    arctic_switch(ui, &mut app.adaptive.glow, "Cover glow");
+                });
+            }
+
+            // ----- Pochette personnalisable -----
+            ui.add_space(8.0);
+            field_label(ui, "Album Cover");
+            arctic_switch(ui, &mut app.cover_full, "Fill height (full square)");
+            arctic_slider(ui, &mut app.cover_scale, 0.4, 2.5, "Cover size");
+            arctic_slider(ui, &mut app.cover_aspect, 0.4, 2.5, "Cover aspect (W/H)");
+            let mut cr = if app.cover_radius < 0.0 { 14.0 } else { app.cover_radius };
+            if arctic_slider(ui, &mut cr, 0.0, 48.0, "Cover corner radius") {
+                app.cover_radius = cr;
+            }
+            arctic_slider(ui, &mut app.cover_glow, 0.0, 150.0, "Cover glow");
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("Cover glow color"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.cover_glow_color)
+                        .desired_width(110.0)
+                        .hint_text("Auto (accent)"),
+                );
+            });
+            arctic_slider(ui, &mut app.cover_border_width, 0.0, 6.0, "Cover border width");
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("Cover border color"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.cover_border_color)
+                        .desired_width(110.0)
+                        .hint_text("Auto"),
+                );
+            });
+            arctic_switch(ui, &mut app.cover_shadow, "Cover shadow");
+
+            // ----- Boutons / contrôles -----
+            ui.add_space(8.0);
+            field_label(ui, "Buttons");
+            let cur_bs = app.button_style.clone();
+            egui::ComboBox::from_id_salt("w_np_btnstyle")
+                .width(ui.available_width())
+                .selected_text(crate::i18n::tr(&cur_bs))
+                .show_ui(ui, |ui| {
+                    for bs in nowplaying::NpButtonStyle::ALL {
+                        if ui
+                            .selectable_label(app.button_style.eq_ignore_ascii_case(bs.name()), crate::i18n::tr(bs.name()))
+                            .clicked()
+                        {
+                            app.button_style = bs.name().to_string();
+                        }
+                    }
+                });
+            arctic_slider(ui, &mut app.button_scale, 0.6, 1.6, "Button size");
+
+            // ----- Texte et barre de progression -----
+            ui.add_space(8.0);
+            field_label(ui, "Text & Progress Bar");
+            arctic_slider(ui, &mut app.text_scale, 0.6, 1.8, "Text size");
+            arctic_slider(ui, &mut app.seek_scale, 0.5, 2.5, "Progress bar thickness");
+
             if app != before {
                 nowplaying::store_appearance(custom, &app);
                 changed = true;
@@ -8502,6 +8641,7 @@ impl PalisadesApp {
                     ui,
                     &kind,
                     &mut self.config.gadgets[gi].custom,
+                    None,
                     &mut self.config.settings,
                     &favs,
                 );
@@ -8521,6 +8661,7 @@ impl PalisadesApp {
                     ui,
                     &kind,
                     &mut entry,
+                    None,
                     &mut self.config.settings,
                     &favs,
                 );
@@ -8811,6 +8952,7 @@ impl PalisadesApp {
                         ui,
                         &kind,
                         &mut g.custom,
+                        Some(&mut g.opacity),
                         &mut self.config.settings,
                         &favs,
                     );
@@ -8824,6 +8966,11 @@ impl PalisadesApp {
                 let mut bg = custom_str(g, "bg_color");
                 if hex_field(ui, "", &mut bg) {
                     custom_set(g, "bg_color", serde_json::json!(bg));
+                    // Now Playing : une couleur de fond choisie avec une opacité
+                    // à 0 ne s'affichait jamais ; on remet l'opacité à 100 %.
+                    if g.kind == GadgetKind::NowPlaying && g.opacity <= 0.0 {
+                        g.opacity = 100.0;
+                    }
                     changed = true;
                 }
                 let mut op = g.opacity;
@@ -9888,18 +10035,16 @@ impl PalisadesApp {
                                             .and_then(|v| v.as_f64())
                                             .map(|v| v as f32)
                                             .unwrap_or(-1.0);
-                                        let np_opts = nowplaying::NpOptions {
-                                            show_seek_bar: np_app.show_seek_bar,
-                                            show_controls: np_app.show_controls,
-                                            show_app_label: np_app.show_app_label,
-                                            show_cover: np_app.show_cover,
+                                        let np_opts = np_app.apply_to_options(nowplaying::NpOptions {
                                             buttons: np_buttons_c,
                                             style: np_style,
                                             corner_radius: np_island_radius,
                                             opacity: 1.0,
                                             bg_override: None,
                                             border_override: None,
-                                        };
+                                            palette: media_clone.palette,
+                                            ..Default::default()
+                                        });
                                         nowplaying::draw_styled(
                                             ui,
                                             &media_clone,

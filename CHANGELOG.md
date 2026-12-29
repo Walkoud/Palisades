@@ -1,5 +1,14 @@
 # Changelog
 
+### Now Playing : personnalisation complète, couleurs de l'album, pochette et boutons (2026-12-29, 0.3.49)
+- **Couleurs adaptatives depuis la pochette** : active `Adapt colors to album cover` dans la personnalisation du widget Now Playing. Source au choix (Moyenne, Dominante, Vive, Douce, Sombre, Claire), intensité 0–100 %, assombrissement du fond 0–100 %, et application sélective au fond, texte, accent, boutons, bordure et halo de la pochette.
+- **Pochette personnalisable** : `Fill height (full square)` pour prendre toute la hauteur du widget, taille, format largeur/hauteur (non carré), arrondi des coins, halo (intensité 0–150 % + couleur auto/accent ou personnalisée), bordure (épaisseur 0–6 + couleur), ombre.
+- **Boutons** : 5 styles (Glass, Solid, Outline, Flat, Neon), taille des boutons, en plus de la couleur.
+- **Texte et progression** : taille du texte et épaisseur de la barre de progression réglables.
+- **Fond personnalisé réparé** : la couleur de fond choisie est maintenant appliquée telle quelle (alpha du hex × opacité) pour Glass, Mica et Transparent ; choisir une couleur de fond alors que l'opacité était à 0 % la remet automatiquement à 100 %.
+- Le panneau Now Playing regroupe tout : Apparence, Surface (fond, opacité, bordure, coins), Couleurs de l'album, Pochette, Boutons, Texte & progression. La barre des tâches garde ses propres réglages.
+- 175 tests verts (+ 2 ignorés ; 4 nouveaux tests), vérifié en captures (widget Glass adaptatif avec pochette 1.5:1 + boutons Neon ; widget fond bleu personnalisé + bordure verte + pochette carrée pleine hauteur + boutons Solid).
+
 ### Now Playing : widget du bureau et barre des tâches indépendants (2026-12-29, 0.3.48)
 - **Widget Now Playing du bureau** : sa personnalisation (Layout, Style, Neutral colors, Dark mode, Seek Bar, Controls, App Label, Album Cover, Accent/Buttons/Text colors) est stockée dans le widget lui-même (`custom`) et ne touche plus la barre des tâches. Le panneau « Modifier les propriétés » du widget indique clairement qu'il ne règle que le widget du bureau, et le menu clic droit du widget (`Media Settings...`) modifie aussi uniquement ce widget.
 - **Barre Now Playing de la barre des tâches** : garde ses propres réglages globaux ; son clic droit > « Réglages de la barre... » ouvre désormais la page Desk Settings > « Barre Now Playing (barre des tâches) », complétée avec toutes les options de la barre (layout, style, couleurs, options d'affichage, largeur, hauteur, échelle, coins, pleine largeur, poignée de resize, masquage plein écran, centrage/reset).
