@@ -4076,6 +4076,7 @@ impl PalisadesApp {
                     .position(|g| g.kind == GadgetKind::NowPlaying)
                     .or(self.selected_gadget);
                 self.selected_container = None;
+                self.island_selected_widget = None;
                 self.dash_page = DashPage::Dashboard;
                 self.dashboard_open = true;
                 self.dashboard_focus = 3;
@@ -4206,7 +4207,7 @@ impl PalisadesApp {
             })
             .collect();
         vec![
-            menu::Entry::sub("Design", self.np_layout_entries()),
+            menu::Entry::sub("Layout", self.np_layout_entries()),
             menu::Entry::sub("Style", self.np_style_entries()),
             menu::Entry::check("np_show_seek", "Show Seek Bar", s.nowplaying_show_seek_bar),
             menu::Entry::check("np_show_controls", "Show Controls", s.nowplaying_show_controls),
@@ -4273,13 +4274,14 @@ impl PalisadesApp {
                 )
             })
             .collect();
+        // Menu compact : le layout, le style, la visibilité et les couleurs
+        // sont regroupés dans « Design » (un seul niveau de menu principal)
+        // pour tenir sur tous les écrans sans doublon « Design ».
         let mut v = vec![
-            menu::Entry::sub("Design", self.np_layout_entries()),
+            menu::Entry::sub("Design", self.np_media_settings_entries()),
             menu::Entry::sub("Media Source", self.np_source_entries()),
             menu::Entry::sep(),
         ];
-        v.extend(self.np_media_settings_entries());
-        v.push(menu::Entry::sep());
         v.push(menu::Entry::sub("Bar width", width_menu));
         v.push(menu::Entry::sub("Bar height", height_menu));
         v.push(menu::Entry::sub("Bar scale", scale_menu));
@@ -7070,6 +7072,7 @@ impl PalisadesApp {
                         *clicked_cell.borrow_mut() = out;
                     },
                 );
+                dwm::enforce_tool_window("Palisades Island Menu");
                 let r = *rect_cell.borrow();
                 if r != Rect::NOTHING {
                     self.menu_rect = Some(r);
@@ -7231,6 +7234,7 @@ impl PalisadesApp {
                         *clicked_cell.borrow_mut() = out;
                     },
                 );
+                dwm::enforce_tool_window("Palisades Now Playing Menu");
                 let r = *rect_cell.borrow();
                 if r != Rect::NOTHING {
                     self.menu_rect = Some(r);
@@ -7259,6 +7263,8 @@ impl PalisadesApp {
             dwm::enforce_tool_window("Palisades Host");
             dwm::enforce_tool_window("Palisades Island");
             dwm::enforce_tool_window("Palisades Now Playing");
+            dwm::enforce_tool_window("Palisades Island Menu");
+            dwm::enforce_tool_window("Palisades Now Playing Menu");
             dwm::set_mouse_passthrough(self.passthrough);
             dwm::install_mouse_hook(ctx.clone());
             dwm::install_foreground_hook();
@@ -7273,6 +7279,8 @@ impl PalisadesApp {
             dwm::park_host("Palisades Host");
             dwm::enforce_tool_window("Palisades Island");
             dwm::enforce_tool_window("Palisades Now Playing");
+            dwm::enforce_tool_window("Palisades Island Menu");
+            dwm::enforce_tool_window("Palisades Now Playing Menu");
             // La taskbar peut repasser au-dessus de nos viewports flottants
             // (Show Desktop, clic sur la taskbar) : les reaffirmer au tick.
             dwm::raise_floating_windows();
@@ -9850,6 +9858,35 @@ impl PalisadesApp {
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32)
                 .unwrap_or(-1.0);
+            // Propriétés du widget (Dashboard > Personnalisation du Widget) :
+            // fond, opacité du fond et bordure doivent aussi piloter la carte
+            // Now Playing, pas seulement le wrapper générique masqué par elle.
+            let np_custom_bg = g
+                .custom
+                .get("bg_color")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|h| theme::parse_color(h, 1.0));
+            let np_border_set = g.custom.get("border_width").is_some()
+                || g
+                    .custom
+                    .get("border_color")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.is_empty());
+            let np_border_w = g
+                .custom
+                .get("border_width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(1.0);
+            let np_border_c = g
+                .custom
+                .get("border_color")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|h| theme::parse_color(h, 1.0))
+                .unwrap_or_else(|| Color32::from_white_alpha(90));
+            let np_minimal = np_style == nowplaying::NpStyle::Minimal;
             let np_opts = nowplaying::NpOptions {
                 show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
                 show_controls: self.config.settings.nowplaying_show_controls,
@@ -9858,6 +9895,13 @@ impl PalisadesApp {
                 buttons: np_buttons_c,
                 style: np_style,
                 corner_radius: np_radius,
+                opacity: (g.opacity.clamp(0.0, 100.0) / 100.0) * global_alpha.clamp(0.0, 1.0),
+                bg_override: if np_minimal { None } else { np_custom_bg },
+                border_override: if np_minimal || !np_border_set {
+                    None
+                } else {
+                    Some((np_border_c, np_border_w))
+                },
             };
             let fb_cfg = football_g::config_from_custom(
                 &g.custom,
@@ -9950,13 +9994,18 @@ impl PalisadesApp {
                         }
                     }
                     let p = ui.painter().clone();
-                    p.rect(
-                        rect,
-                        CornerRadius::same(radius_g),
-                        bg_fill,
-                        Stroke::new(border_w.max(0.0), border_c),
-                        egui::StrokeKind::Inside,
-                    );
+                    // Now Playing peint sa propre carte (fond, opacité, bordure,
+                    // rayon) pour les styles Glass/Mica/Transparent : ne pas
+                    // dessiner le wrapper générique carré derrière les coins.
+                    if !(g.kind == GadgetKind::NowPlaying && np_opts.style != nowplaying::NpStyle::Minimal) {
+                        p.rect(
+                            rect,
+                            CornerRadius::same(radius_g),
+                            bg_fill,
+                            Stroke::new(border_w.max(0.0), border_c),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     let mut header_h = 0.0f32;
                     if !hide_header {
                         header_h = 28.0;
@@ -12114,6 +12163,52 @@ mod tests {
             assert!(!out.shapes.is_empty(), "gadget {} sans formes", gi);
         }
     }
+    #[test]
+    fn nowplaying_bar_menu_is_compact_without_duplicate_design_and_edit_targets_widget() {
+        let ctx = test_ctx();
+        let mut cfg = rich_config();
+        cfg.settings.now_playing_bar = true;
+        let mut app = PalisadesApp::for_test(cfg);
+        let entries = app.np_bar_menu_entries();
+        let labels: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| match e {
+                menu::Entry::Item(it) => Some(it.label.as_str()),
+                menu::Entry::Separator => None,
+            })
+            .collect();
+        assert_eq!(labels.iter().filter(|l| **l == "Design").count(), 1, "menu: {labels:?}");
+        assert!(labels.contains(&"Media Source"));
+        assert!(!labels.contains(&"Style"));
+        let design = entries.iter().find_map(|e| match e {
+            menu::Entry::Item(it) if it.label == "Design" => Some(&it.children),
+            _ => None,
+        });
+        let design = design.expect("sous-menu Design");
+        let dlabels: Vec<&str> = design
+            .iter()
+            .filter_map(|e| match e {
+                menu::Entry::Item(it) => Some(it.label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(dlabels.contains(&"Layout") && dlabels.contains(&"Style"));
+        let (_, h) = menu::popup_size(&ctx, &entries, 230.0);
+        assert!(h <= 560.0, "menu barre trop haut ({h} px)");
+        // Le menu reste utilisable sur un écran 768 px de haut.
+        assert!(h + 40.0 <= 768.0);
+
+        app.island_selected_widget = Some("Clock".to_string());
+        app.selected_container = Some(0);
+        assert!(app.apply_np_global_menu("np_edit"));
+        assert!(app.dashboard_open);
+        assert!(app.island_selected_widget.is_none());
+        assert!(app.selected_container.is_none());
+        let gi = app.selected_gadget.expect("Now Playing sélectionné");
+        assert_eq!(app.config.gadgets[gi].kind, GadgetKind::NowPlaying);
+        assert!(matches!(app.dash_page, DashPage::Dashboard));
+    }
+
     #[test]
     fn plugin_defaults_disable_island_and_macro_and_macro_page_renders() {
         use crate::core::config::{MacroEntry, Settings, PLUGIN_ISLAND, PLUGIN_MACRO};

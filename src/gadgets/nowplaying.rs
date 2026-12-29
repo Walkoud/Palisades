@@ -139,6 +139,14 @@ pub struct NpOptions {
     pub style: NpStyle,
     /// Rayon des coins (0..=60) ; valeur négative = rayon auto de la surface.
     pub corner_radius: f32,
+    /// Opacité du fond de la carte (0..=1), pilotée par « Bg Opacity ».
+    /// Le texte et les contrôles restent lisibles même à 0.
+    pub opacity: f32,
+    /// Couleur de fond personnalisée du widget (surcharge le style).
+    pub bg_override: Option<egui::Color32>,
+    /// Bordure personnalisée du widget : `Some((couleur, épaisseur))` remplace
+    /// le liseré du style (épaisseur 0 = aucun liseré).
+    pub border_override: Option<(egui::Color32, f32)>,
 }
 
 impl Default for NpOptions {
@@ -151,6 +159,9 @@ impl Default for NpOptions {
             buttons: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
             style: NpStyle::Glass,
             corner_radius: -1.0,
+            opacity: 1.0,
+            bg_override: None,
+            border_override: None,
         }
     }
 }
@@ -443,34 +454,39 @@ fn draw_glass_shell(
     accent: Color32,
     fg: Color32,
     top_cap: bool,
+    opacity: f32,
+    custom_border: bool,
 ) {
     let rr = CornerRadius::same(radius);
-    p.rect_filled(card.translate(Vec2::new(0.0, 3.0)), rr, Color32::from_black_alpha(85));
-    p.rect_filled(card.expand(1.5), CornerRadius::same(radius.saturating_add(2)), with_alpha(accent, 0.10));
-    if bg.a() > 0 {
-        p.rect_filled(card, rr, with_alpha(bg, 0.84));
-        p.rect_filled(card, rr, with_alpha(accent, 0.035));
+    let op = opacity.clamp(0.0, 1.0);
+    p.rect_filled(card.translate(Vec2::new(0.0, 3.0)), rr, Color32::from_black_alpha((85.0 * op) as u8));
+    p.rect_filled(card.expand(1.5), CornerRadius::same(radius.saturating_add(2)), with_alpha(accent, 0.10 * op));
+    if bg.a() > 0 && op > 0.0 {
+        p.rect_filled(card, rr, with_alpha(bg, 0.84 * op));
+        p.rect_filled(card, rr, with_alpha(accent, 0.035 * op));
         let mut gloss = card;
         gloss.set_height((card.height() * 0.50).max(1.0));
         p.rect_filled(
             gloss,
             CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 },
-            Color32::from_white_alpha(10),
+            Color32::from_white_alpha((10.0 * op) as u8),
         );
     }
-    p.rect_stroke(card, rr, Stroke::new(1.0, with_alpha(accent, 0.42)), egui::StrokeKind::Inside);
-    if card.height() > 34.0 {
-        p.rect_stroke(
-            card.shrink(1.5),
-            CornerRadius::same(radius.saturating_sub(2)),
-            Stroke::new(1.0, with_alpha(fg, 0.07)),
-            egui::StrokeKind::Inside,
-        );
+    if !custom_border {
+        p.rect_stroke(card, rr, Stroke::new(1.0, with_alpha(accent, 0.42)), egui::StrokeKind::Inside);
+        if card.height() > 34.0 {
+            p.rect_stroke(
+                card.shrink(1.5),
+                CornerRadius::same(radius.saturating_sub(2)),
+                Stroke::new(1.0, with_alpha(fg, 0.07)),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
-    if top_cap {
+    if top_cap && op > 0.0 {
         let cw = (card.width() * 0.20).clamp(28.0, 96.0);
         let cap = Rect::from_center_size(Pos2::new(card.center().x, card.top() + 1.5), Vec2::new(cw, 2.0));
-        p.rect_filled(cap, CornerRadius::same(1), with_alpha(accent, 0.85));
+        p.rect_filled(cap, CornerRadius::same(1), with_alpha(accent, 0.85 * op));
     }
 }
 
@@ -488,27 +504,37 @@ fn effective_radius(style: NpStyle, card: Rect, override_r: f32) -> u8 {
 }
 
 /// Surface Mica : carte opaque et mate, grain fin, voiles doux.
-fn draw_mica_shell(p: &Painter, card: Rect, radius: u8, bg: Color32, fg: Color32, accent: Color32) {
+fn draw_mica_shell(
+    p: &Painter,
+    card: Rect,
+    radius: u8,
+    bg: Color32,
+    fg: Color32,
+    accent: Color32,
+    opacity: f32,
+    custom_border: bool,
+) {
     let rr = radius;
     let rad = CornerRadius::same(rr);
-    p.rect_filled(card.translate(Vec2::new(0.0, 4.0)), rad, Color32::from_black_alpha(105));
-    p.rect_filled(card.expand(1.0), CornerRadius::same(rr + 1), Color32::from_black_alpha(80));
+    let op = opacity.clamp(0.0, 1.0);
+    p.rect_filled(card.translate(Vec2::new(0.0, 4.0)), rad, Color32::from_black_alpha((105.0 * op) as u8));
+    p.rect_filled(card.expand(1.0), CornerRadius::same(rr + 1), Color32::from_black_alpha((80.0 * op) as u8));
     let base = mix(with_alpha(bg, 0.985), Color32::from_rgb(52, 56, 64), 0.38);
-    p.rect_filled(card, rad, base);
+    p.rect_filled(card, rad, with_alpha(base, op));
     let mut top = card;
     top.set_height((card.height() * 0.5).max(1.0));
     p.rect_filled(
         top,
         CornerRadius { nw: rr, ne: rr, sw: 0, se: 0 },
-        Color32::from_white_alpha(9),
+        Color32::from_white_alpha((9.0 * op) as u8),
     );
     let inner = card.shrink2(Vec2::new(10.0, 8.0));
-    if inner.width() > 20.0 && inner.height() > 16.0 {
+    if op > 0.01 && inner.width() > 20.0 && inner.height() > 16.0 {
         // Nuages Mica tres doux (paliers 1/255 pour un degrade lisse), avec marges sures.
         let cloud1 = Pos2::new(card.left() + 46.0, card.top() + 48.0);
         for i in 0..10 {
             let r = 42.0 - i as f32 * 3.3;
-            p.circle_filled(cloud1, r, Color32::from_white_alpha(1));
+            p.circle_filled(cloud1, r, with_alpha(Color32::from_white_alpha(1), op));
         }
         let cloud2 = Pos2::new(card.right() - 58.0, card.bottom() - 46.0);
         for i in 0..10 {
@@ -516,7 +542,7 @@ fn draw_mica_shell(p: &Painter, card: Rect, radius: u8, bg: Color32, fg: Color32
             p.circle_filled(
                 cloud2,
                 r,
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 1),
+                with_alpha(Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 1), op),
             );
         }
         // Grain Mica deterministe, confine au coeur de la carte (jamais hors coins).
@@ -532,17 +558,17 @@ fn draw_mica_shell(p: &Painter, card: Rect, radius: u8, bg: Color32, fg: Color32
             let pos = Pos2::new(inner.left() + fx * inner.width(), inner.top() + fy * inner.height());
             if i % 3 == 0 {
                 let a = 16 + (next() * 16.0) as u8;
-                p.circle_filled(pos, r, Color32::from_black_alpha(a));
+                p.circle_filled(pos, r, with_alpha(Color32::from_black_alpha(a), op));
             } else {
                 let a = 7 + (next() * 11.0) as u8;
-                p.circle_filled(pos, r, Color32::from_white_alpha(a));
+                p.circle_filled(pos, r, with_alpha(Color32::from_white_alpha(a), op));
             }
         }
         let veil = Rect::from_min_size(
             Pos2::new(inner.left(), inner.top()),
             Vec2::new(inner.width() * 0.55, inner.height() * 0.42),
         );
-        p.rect_filled(veil, CornerRadius::same(10), Color32::from_white_alpha(4));
+        p.rect_filled(veil, CornerRadius::same(10), Color32::from_white_alpha((4.0 * op) as u8));
     }
     // Fines aretes lumineuses (haut/gauche) pour l'effet materiau Windows 11.
     p.line_segment(
@@ -550,38 +576,64 @@ fn draw_mica_shell(p: &Painter, card: Rect, radius: u8, bg: Color32, fg: Color32
             Pos2::new(card.left() + rr as f32 + 4.0, card.top() + 1.0),
             Pos2::new(card.right() - rr as f32 - 4.0, card.top() + 1.0),
         ],
-        Stroke::new(1.0, Color32::from_white_alpha(34)),
+        Stroke::new(1.0, with_alpha(Color32::from_white_alpha(34), op)),
     );
-    p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
-    p.rect_stroke(
-        card.shrink(1.0),
-        CornerRadius::same(rr.saturating_sub(1)),
-        Stroke::new(1.0, Color32::from_black_alpha(90)),
-        egui::StrokeKind::Inside,
-    );
+    if !custom_border {
+        p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            card.shrink(1.0),
+            CornerRadius::same(rr.saturating_sub(1)),
+            Stroke::new(1.0, Color32::from_black_alpha(90)),
+            egui::StrokeKind::Inside,
+        );
+    }
     let _ = fg;
 }
 
+/// Voile de la surface Transparente : fond personnalisé du widget si fourni,
+/// sinon voile sombre d'origine ; l'opacité (0..=1) ne touche que le fond.
+fn transparent_veil(bg_override: Option<Color32>, opacity: f32) -> Color32 {
+    let op = opacity.clamp(0.0, 1.0);
+    match bg_override {
+        Some(c) => with_alpha(c, 0.34 * op),
+        None => Color32::from_rgba_unmultiplied(8, 10, 14, (34.0 * op) as u8),
+    }
+}
+
 /// Surface Transparente : simple voile sombre, liseré blanc, aucun fond opaque.
-fn draw_transparent_shell(p: &Painter, card: Rect, radius: u8, fg: Color32) {
+fn draw_transparent_shell(
+    p: &Painter,
+    card: Rect,
+    radius: u8,
+    bg_override: Option<Color32>,
+    fg: Color32,
+    opacity: f32,
+    custom_border: bool,
+) {
     let rr = radius;
     let rad = CornerRadius::same(rr);
-    p.rect_filled(card.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha(28));
-    p.rect_filled(card, rad, Color32::from_rgba_unmultiplied(8, 10, 14, 34));
+    let op = opacity.clamp(0.0, 1.0);
+    p.rect_filled(card.translate(Vec2::new(0.0, 2.0)), rad, Color32::from_black_alpha((28.0 * op) as u8));
+    let veil = transparent_veil(bg_override, op);
+    if veil.a() > 0 {
+        p.rect_filled(card, rad, veil);
+    }
     let mut gloss = card;
     gloss.set_height((card.height() * 0.42).max(1.0));
     p.rect_filled(
         gloss,
         CornerRadius { nw: rr, ne: rr, sw: 0, se: 0 },
-        Color32::from_white_alpha(4),
+        Color32::from_white_alpha((4.0 * op) as u8),
     );
-    p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(52)), egui::StrokeKind::Inside);
-    p.rect_stroke(
-        card.shrink(2.0),
-        CornerRadius::same(rr.saturating_sub(2)),
-        Stroke::new(1.0, with_alpha(fg, 0.05)),
-        egui::StrokeKind::Inside,
-    );
+    if !custom_border {
+        p.rect_stroke(card, rad, Stroke::new(1.0, Color32::from_white_alpha(52)), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            card.shrink(2.0),
+            CornerRadius::same(rr.saturating_sub(2)),
+            Stroke::new(1.0, with_alpha(fg, 0.05)),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 fn draw_shell_style(
@@ -593,13 +645,28 @@ fn draw_shell_style(
     fg: Color32,
     top_cap: bool,
     corner_override: f32,
+    opacity: f32,
+    bg_override: Option<Color32>,
+    border_override: Option<(Color32, f32)>,
 ) {
     let radius = effective_radius(style, card, corner_override);
+    let custom_border = border_override.is_some();
+    let op = opacity.clamp(0.0, 1.0);
     match style {
-        NpStyle::Glass => draw_glass_shell(p, card, radius, bg, accent, fg, top_cap),
-        NpStyle::Mica => draw_mica_shell(p, card, radius, bg, fg, accent),
-        NpStyle::Transparent => draw_transparent_shell(p, card, radius, fg),
-        NpStyle::Minimal => {}
+        NpStyle::Glass => draw_glass_shell(p, card, radius, bg, accent, fg, top_cap, op, custom_border),
+        NpStyle::Mica => draw_mica_shell(p, card, radius, bg, fg, accent, op, custom_border),
+        NpStyle::Transparent => draw_transparent_shell(p, card, radius, bg_override, fg, op, custom_border),
+        NpStyle::Minimal => return,
+    }
+    if let Some((bc, bw)) = border_override {
+        if bw > 0.0 && bc.a() > 0 {
+            p.rect_stroke(
+                card,
+                CornerRadius::same(radius),
+                Stroke::new(bw.min(8.0), bc),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
 }
 
@@ -975,6 +1042,7 @@ pub fn draw_styled(
     let p = ui.painter().clone();
     let card = rect.shrink(1.5);
     let style = opts.style;
+    let shell_bg = opts.bg_override.unwrap_or(bg);
     let shadow = matches!(style, NpStyle::Transparent | NpStyle::Minimal);
     let glow = match style {
         NpStyle::Glass => 1.0,
@@ -992,7 +1060,7 @@ pub fn draw_styled(
     };
     match layout_name {
         "Compact" => {
-            draw_shell_style(&p, card, style, bg, accent, fg, false, opts.corner_radius);
+            draw_shell_style(&p, card, style, shell_bg, accent, fg, false, opts.corner_radius, opts.opacity, opts.bg_override, opts.border_override);
             let left = card.left() + 10.0;
             let right = card.right() - 10.0;
             let cy = card.center().y;
@@ -1039,7 +1107,7 @@ pub fn draw_styled(
             }
         }
         "Fluent" => {
-            draw_shell_style(&p, card, style, bg, accent, fg, true, opts.corner_radius);
+            draw_shell_style(&p, card, style, shell_bg, accent, fg, true, opts.corner_radius, opts.opacity, opts.bg_override, opts.border_override);
             let pad = 14.0f32;
             let left = card.left() + pad;
             let right = card.right() - pad;
@@ -1108,7 +1176,7 @@ pub fn draw_styled(
         }
         "Taskbar" | "TaskbarSlim" => {
             let slim = layout_name == "TaskbarSlim";
-            draw_shell_style(&p, card, style, bg, accent, fg, false, opts.corner_radius);
+            draw_shell_style(&p, card, style, shell_bg, accent, fg, false, opts.corner_radius, opts.opacity, opts.bg_override, opts.border_override);
             let scale = if slim { 0.78 } else { 1.0 };
             let left = card.left() + 8.0;
             let right = card.right() - 8.0;
@@ -1167,7 +1235,7 @@ pub fn draw_styled(
         }
         _ => {
             // Classic : pochette a gauche, textes, transport, barre de progression.
-            draw_shell_style(&p, card, style, bg, accent, fg, true, opts.corner_radius);
+            draw_shell_style(&p, card, style, shell_bg, accent, fg, true, opts.corner_radius, opts.opacity, opts.bg_override, opts.border_override);
             let left = card.left() + 12.0;
             let right = card.right() - 12.0;
             let info_top = card.top() + 10.0;
@@ -1357,6 +1425,26 @@ mod tests {
             let k = bar_content_k(h.min(lh), 1.0);
             assert!(k >= 0.72 * 0.95 && k <= 2.4 * 1.05, "k={k} h={h} @{ppp}");
         }
+    }
+
+    #[test]
+    fn widget_bg_opacity_and_override_drive_transparent_veil() {
+        // Opacité 0 : fond totalement transparent (texte/contrôles restent dessinés).
+        assert_eq!(transparent_veil(None, 0.0).a(), 0);
+        let full = transparent_veil(None, 1.0);
+        assert_eq!(full, Color32::from_rgba_unmultiplied(8, 10, 14, 34));
+        // Couleur personnalisée du widget : teinte conservée, alpha proportionnel.
+        let custom = transparent_veil(Some(Color32::from_rgb(200, 100, 50)), 1.0);
+        assert_eq!(
+            custom,
+            Color32::from_rgba_unmultiplied(200, 100, 50, (255.0 * 0.34) as u8)
+        );
+        let half = transparent_veil(Some(Color32::from_rgb(200, 100, 50)), 0.5);
+        assert_eq!(
+            half,
+            Color32::from_rgba_unmultiplied(200, 100, 50, (255.0 * 0.34 * 0.5) as u8)
+        );
+        assert!(half.a() < custom.a() && half.a() > 0);
     }
 
     #[test]

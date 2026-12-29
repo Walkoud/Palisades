@@ -9884,6 +9884,9 @@ impl PalisadesApp {
                                             buttons: np_buttons_c,
                                             style: np_style,
                                             corner_radius: np_island_radius,
+                                            opacity: 1.0,
+                                            bg_override: None,
+                                            border_override: None,
                                         };
                                         nowplaying::draw_styled(
                                             ui,

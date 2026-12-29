@@ -40,10 +40,23 @@ pub enum Entry {
 
 /// Taille extérieure nécessaire pour afficher le menu et un éventuel sous-menu
 /// (utilisée par la fenêtre popup de l'Island, toujours au-dessus d'elle).
+fn submenu_depth(entries: &[Entry]) -> usize {
+    let mut depth = 0usize;
+    for e in entries {
+        if let Entry::Item(it) = e {
+            if !it.children.is_empty() {
+                depth = depth.max(1 + submenu_depth(&it.children));
+            }
+        }
+    }
+    depth
+}
+
 pub fn popup_size(ctx: &egui::Context, entries: &[Entry], min_content_w: f32) -> (f32, f32) {
     let (aw, h) = measure(ctx, entries);
     let content_w = aw.max(min_content_w);
-    (content_w + 12.0 + 230.0, h + 12.0 + 24.0)
+    let extra_levels = submenu_depth(entries).saturating_sub(1) as f32;
+    (content_w + 12.0 + 230.0 + 200.0 * extra_levels, h + 12.0 + 24.0)
 }
 
 impl Entry {

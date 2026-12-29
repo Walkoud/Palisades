@@ -254,17 +254,60 @@ pub fn enforce_tool_window(title: &str) {
     }
 }
 
-static TOOL_RGN_W: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
-static TOOL_RGN_H: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+static TOOL_RGN_W: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
+static TOOL_RGN_H: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
+
+#[repr(C)]
+struct RgnBox {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetWindowRgn(hwnd: isize, hrgn: isize) -> i32;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
+    fn GetRgnBox(hrgn: isize, rect: *mut RgnBox) -> i32;
+    fn DeleteObject(obj: isize) -> i32;
+}
+
+/// Vérifie que la région courante de la fenêtre est bien celle qui découpe la
+/// 1re rangée (0, 1, w, h). Windows peut perdre la région lors d'un
+/// ShowWindow/SetWindowPos (Win+D, restack topmost, retour plein écran) : la
+/// ligne blanche DWM réapparaissait alors malgré le mémo de taille.
+fn window_rgn_cuts_top(hwnd: isize, w: i32, h: i32) -> bool {
+    unsafe {
+        let rgn = CreateRectRgn(0, 0, 0, 0);
+        if rgn == 0 {
+            return false;
+        }
+        let kind = GetWindowRgn(hwnd, rgn);
+        let mut rc = RgnBox { left: 0, top: 0, right: 0, bottom: 0 };
+        let ok = kind != 0
+            && GetRgnBox(rgn, &mut rc) != 0
+            && rc.left == 0
+            && rc.top == 1
+            && rc.right == w
+            && rc.bottom == h;
+        let _ = DeleteObject(rgn);
+        ok
+    }
+}
 
 /// Découpe la 1re rangée de pixels du haut de la fenêtre (Island, barre Now
-/// Playing) pour supprimer la ligne blanche DWM. Mémoïse la dernière taille
-/// pour ne pas rappeler SetWindowRgn à chaque tick ; à rappeler quand la
-/// fenêtre change de taille (animation expand/collapse).
+/// Playing, menus popup) pour supprimer la ligne blanche DWM. Réapplique la
+/// région dès que Windows l'a perdue ou que la taille change.
 pub fn cut_top_line(title: &str) {
     let slot = match title {
         "Palisades Island" => 0,
         "Palisades Now Playing" => 1,
+        "Palisades Island Menu" => 2,
+        "Palisades Now Playing Menu" => 3,
         _ => return,
     };
     let Some(hwnd) = find_by_title(title) else {
@@ -282,6 +325,7 @@ pub fn cut_top_line(title: &str) {
         }
         if TOOL_RGN_W[slot].load(Ordering::Relaxed) == w
             && TOOL_RGN_H[slot].load(Ordering::Relaxed) == h
+            && window_rgn_cuts_top(hwnd.0 as isize, w, h)
         {
             return;
         }

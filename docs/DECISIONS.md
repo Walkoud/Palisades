@@ -692,3 +692,11 @@ Decision : le workflow `Release Rust` genere, apres le packaging et l'installeur
 Raison : demande utilisateur : suivre les etapes Rustyard pour lister Palisades (release avec binaires preconstruits + fichier de checksum SHA-256, manifeste, validation locale, pull request).
 
 Consequence : release 0.3.46 publiee avec les deux fichiers `.sha256` ; Rustyard peut marquer les telechargements comme verified (publisher checksum) ; 170 tests verts (+ 2 ignores).
+
+## ADR-095 - Now Playing : decoupe DWM robuste, menu compact et proprietes du widget appliquees a la carte (2026-12-29, accepte)
+
+Decision : `dwm::cut_top_line` verifie desormais la region reelle de la fenetre (`GetWindowRgn`/`GetRgnBox`) a chaque appel et reapplique `SetWindowRgn(0,1,w,h)` si Windows l'a perdue (Win+D, restack, plein ecran) ; il couvre aussi les menus popup Island et Now Playing, passes en fenetre outil sans bordure DWM. Le menu clic droit de la barre Now Playing regroupe tout dans `Design >` (Disposition, Style, visibilite, couleurs) puis `Source de lecture >` et les reglages de barre, sans doublon « Design » ; `menu::popup_size` tient compte de la profondeur des sous-menus imbriques. `NpOptions` gagne `opacity` (opacite du fond seulement, texte toujours lisible), `bg_override` et `border_override` : la personnalisation du widget (fond, opacite du fond, bordure, rayon) pilote la carte Now Playing elle-meme pour Glass/Mica/Transparent ; le wrapper generique n'est plus peint derriere ces styles ; Minimal garde le wrapper. `np_edit` efface aussi la selection Island pour ouvrir le widget Now Playing.
+
+Raison : retours utilisateur : ligne blanche intermittente au-dessus de la barre Now Playing, menu clic droit bizarre (doublon Design, trop haut), et « Parametres Avances » / personnalisation du widget Now Playing sans effet sur la carte (fond/opacite/bordure ignores).
+
+Consequence : aucun champ de config supprime ; 2 tests supplementaires (menu compact + cible d'edition, voile transparent/opacite) ; 172 tests verts (+ 2 ignores) ; version 0.3.47.

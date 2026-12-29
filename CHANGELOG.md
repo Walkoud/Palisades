@@ -1,5 +1,11 @@
 # Changelog
 
+### Now Playing : ligne blanche, menu clic droit et propriétés du widget (2026-12-29, 0.3.47)
+- **Ligne blanche au-dessus de la barre Now Playing** : la découpe de la 1re rangée de pixels est vérifiée à chaque frame (`GetWindowRgn`) et réappliquée dès que Windows la perd (Win+D, restack topmost, retour plein écran) ; même traitement pour les menus popup Island et Now Playing (fenêtre outil sans bordure DWM).
+- **Menu clic droit Now Playing** : menu compact et groupé (`Design >` avec Disposition, Style, visibilité et couleurs ; `Source de lecture >` ; largeur/hauteur/échelle/coins ; options), fin du doublon « Design », largeur du popup adaptée aux sous-menus imbriqués ; tient sur un écran 768 px de haut.
+- **Paramètres Avancés / personnalisation du widget Now Playing** : `Bg Opacity`, couleur de fond, couleur/épaisseur de bordure et rayon s'appliquent maintenant à la carte Now Playing (le texte reste lisible à opacité 0) ; largeur, hauteur, position X/Y, marges et paddings pilotent le widget ; « Modifier les propriétés... » sélectionne bien le widget Now Playing (et efface une sélection Island).
+- 172 tests verts (+ 2 ignorés ; 2 nouveaux tests).
+
 ### Docs : images du README réparées (2026-12-29, sans nouvelle version)
 - Les 12 médias `documentation/medias/*` référencés par les README EN/FR (curtains, conteneurs + gadgets, Android folder, Radio, Football, Now Playing, Discord, Dynamic Island) sont copiés dans `main` depuis la branche `dotnet` (ils étaient en 404 depuis la réécriture Rust).
 - Les liens d'images des README passent en chemins relatifs `documentation/medias/...` (plus de dépendance à `raw.githubusercontent.com/.../main/...`).
