@@ -1,5 +1,9 @@
 # Changelog
 
+### Docs : images du README réparées (2026-12-29, sans nouvelle version)
+- Les 12 médias `documentation/medias/*` référencés par les README EN/FR (curtains, conteneurs + gadgets, Android folder, Radio, Football, Now Playing, Discord, Dynamic Island) sont copiés dans `main` depuis la branche `dotnet` : les URL `raw.githubusercontent.com/.../main/documentation/medias/...` répondent de nouveau (elles étaient en 404 depuis la réécriture Rust).
+- `.gitattributes` : GIF marqués binaires.
+
 ### Release 0.3.46 : checksums SHA-256 pour Rustyard (2026-12-28, 0.3.46)
 - Workflow `Release Rust` : génère et publie `palisades-rust-portable.zip.sha256` et `Palisades_setup.exe.sha256` (format `<sha256>  <fichier>`) avec chaque release, pour que les installeurs (dont Rustyard) vérifient l'intégrité des téléchargements.
 - README EN/FR : commande de vérification SHA-256 des téléchargements.
