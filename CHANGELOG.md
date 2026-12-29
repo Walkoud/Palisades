@@ -1,5 +1,9 @@
 # Changelog
 
+### Now Playing : plus d'info-bulle Windows au retour du plein écran (2026-12-29, 0.3.52)
+- Au retour d'une application plein écran, la barre Now Playing pouvait afficher brièvement l'info-bulle Windows « Palisades Now Playing » (icône + titre) avant qu'elle ne disparaisse. Correction : la fenêtre est retirée de la barre des tâches (`ITaskbarList::DeleteTab`) à chaque réapplication du style fenêtre outil, et ce style est réaffirmé immédiatement après chaque rendu de la barre (au lieu d'attendre le housekeeping de 2 s).
+- `cargo check` OK ; build et tests non lancés (à valider par la CI de release).
+
 ### Now Playing : mêmes options avancées pour la barre des tâches (2026-12-29, 0.3.51)
 - **Barre Now Playing de la barre des tâches** : nouvelles options stockées dans `settings.nowplaying_bar_custom` et éditables dans Desk Settings > « Barre Now Playing (barre des tâches) » :
   - couleurs adaptatives depuis la pochette de l'album (source Moyenne/Dominante/Vive/Douce/Sombre/Claire, intensité, assombrissement, application fond/texte/accent/boutons/bordure/halo de la pochette) ;

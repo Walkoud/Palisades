@@ -210,6 +210,20 @@ pub fn enforce_desktop_window(title: &str) {
 
 /// Même chose pour une fenêtre secondaire (île, barre Now Playing) : style
 /// outil, donc absente de la barre des tâches et d'Alt+Tab.
+/// Retire la fenêtre de la barre des tâches (et donc son info-bulle de survol
+/// « Palisades ... »). Windows peut la réinscrire brièvement quand un viewport
+/// est réaffiché en sortant d'une appli plein écran.
+fn delete_taskbar_tab(hwnd: HWND) {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
+    unsafe {
+        if let Ok(tb) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+            let _ = tb.HrInit();
+            let _ = tb.DeleteTab(hwnd);
+        }
+    }
+}
+
 pub fn enforce_tool_window(title: &str) {
     const WS_EX_NOACTIVATE: isize = 0x0800_0000;
     const WS_EX_APPWINDOW: isize = 0x0004_0000;
@@ -233,6 +247,7 @@ pub fn enforce_tool_window(title: &str) {
             if new_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
             }
+            delete_taskbar_tab(hwnd);
             // Même artefact que l'overlay : Windows 11 dessine une ligne blanche
             // de 1 px en haut des fenêtres transparentes (bordure DWM/accent).
             let no_border: u32 = 0xFFFF_FFFE;

@@ -732,3 +732,11 @@ Decision : `Settings` gagne `nowplaying_bar_custom: serde_json::Value` (defaut n
 Raison : l'utilisateur veut les memes possibilites de personnalisation sur le Now Playing de la barre des taches que sur le widget du bureau.
 
 Consequence : pas de migration (null = comportement actuel) ; build et tests non lances localement a la demande de l'utilisateur ; version 0.3.51.
+
+## ADR-100 - Now Playing : suppression de l'info-bulle de titre au retour du plein ecran (2026-12-29, accepte)
+
+Decision : `dwm::enforce_tool_window` appelle `ITaskbarList::DeleteTab(hwnd)` (apres `HrInit`) pour retirer la fenetre de la barre des taches, et `app.rs` rappelle `enforce_tool_window("Palisades Now Playing")` juste apres le rendu de la barre (`cut_top_line`) au lieu de seulement toutes les 2 s (housekeeping). En sortant d'une appli plein ecran, Windows reinscrivait brievement le viewport de la barre dans la barre des taches, ce qui affichait son info-bulle de survol (icone + titre) avant sa disparition.
+
+Raison : capture utilisateur montrant l'info-bulle « Palisades Now Playing » au-dessus de la barre en revenant au bureau depuis un plein ecran.
+
+Consequence : aucune config modifiee ; `cargo check` OK ; build/tests non lances localement ; version 0.3.52.

@@ -7276,6 +7276,10 @@ impl PalisadesApp {
                 },
             );
             dwm::cut_top_line("Palisades Now Playing");
+            // Réaffirme immédiatement le style fenêtre outil + retire de la
+            // barre des tâches : au retour d'une appli plein écran, Windows
+            // réinscrit brièvement la barre et affiche son info-bulle de titre.
+            dwm::enforce_tool_window("Palisades Now Playing");
         }
         // Menu contextuel de la barre Now Playing : popup always-on-top dedie
         // (sinon il serait dessine dans l'overlay, sous la barre et la taskbar).
