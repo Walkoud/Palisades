@@ -35,12 +35,12 @@ Drag folders and files into groups. Rename, recolor, reorder, resize, hide, tune
 Curtain containers dock to any screen edge and slide open on hover:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-left.gif" width="400" alt="Curtain panel docked left"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-buttom.gif" width="400" alt="Curtain panel docked bottom"/>
+  <img src="documentation/medias/curtain-preview-left.gif" width="400" alt="Curtain panel docked left"/>
+  <img src="documentation/medias/curtain-preview-buttom.gif" width="400" alt="Curtain panel docked bottom"/>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview_containers_gadgets.png" width="850" alt="Containers and gadgets on the desktop"/>
+  <img src="documentation/medias/preview_containers_gadgets.png" width="850" alt="Containers and gadgets on the desktop"/>
 </p>
 
 ### Android folders & Folder Portals
@@ -48,7 +48,7 @@ Curtain containers dock to any screen edge and slide open on hover:
 Frosted Android-style tiles expand into a centered grid exactly where you click. Folder Portals turn any folder on disk into a live container, including inside Android folders.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview-android-folders.gif" width="420" alt="Android folder expanding"/>
+  <img src="documentation/medias/preview-android-folders.gif" width="420" alt="Android folder expanding"/>
 </p>
 
 ---
@@ -60,7 +60,7 @@ Frosted Android-style tiles expand into a centered grid exactly where you click.
 40,000+ free stations via Radio Browser, no API key. Search, pin favorites, volume, animated equalizer, auto-reconnect, optional Now Playing and Discord integration.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/radio_widget.png" width="450" alt="Radio widget"/>
+  <img src="documentation/medias/radio_widget.png" width="450" alt="Radio widget"/>
 </p>
 
 ### ⚽ Football
@@ -68,8 +68,8 @@ Frosted Android-style tiles expand into a centered grid exactly where you click.
 Live scores, fixtures and results with team crests, followed clubs, dark cards or classic rows, match details on click.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_darkcard.png" width="350" alt="Football widget dark cards"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_classic_preview.gif" width="350" alt="Football widget classic rows"/>
+  <img src="documentation/medias/football_widget_darkcard.png" width="350" alt="Football widget dark cards"/>
+  <img src="documentation/medias/football_widget_classic_preview.gif" width="350" alt="Football widget classic rows"/>
 </p>
 
 ### 🎵 Now Playing & Discord Rich Presence
@@ -77,16 +77,16 @@ Live scores, fixtures and results with team crests, followed clubs, dark cards o
 Follows whatever plays on your PC via Windows SMTC. Five layouts (Classic, Compact, Fluent, Taskbar, Taskbar Slim), album cover, accent colors, auto-hide in fullscreen, optional slim bar pinned in front of the taskbar.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/nowplaying_widget.png" width="450" alt="Now Playing widget"/>
+  <img src="documentation/medias/nowplaying_widget.png" width="450" alt="Now Playing widget"/>
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/taskbar_nowplaying.png" width="850" alt="Now Playing taskbar bar"/>
+  <img src="documentation/medias/taskbar_nowplaying.png" width="850" alt="Now Playing taskbar bar"/>
 </p>
 
 Discord Rich Presence broadcasts the track playing from any source — title, artist, app, elapsed timer, cover art, buttons and private mode:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/discord-presence-profile-screenshot.png" width="300" alt="Discord Rich Presence"/>
+  <img src="documentation/medias/discord-presence-profile-screenshot.png" width="300" alt="Discord Rich Presence"/>
 </p>
 
 Clock, System Monitor and rich Post-it notes complete the gadget set.
@@ -98,8 +98,8 @@ Clock, System Monitor and rich Post-it notes complete the gadget set.
 One pill hosting any gadget as a widget — clock, system monitor, radio, football, Now Playing, Post-it, even container portals. Scroll to switch widgets, click to expand, hover to open. Pin it in front of the taskbar or drag it anywhere.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_preview_multi_widgets.gif" width="420" alt="Dynamic Island switching widgets"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_themes_preview.gif" width="420" alt="Dynamic Island themes"/>
+  <img src="documentation/medias/dynisland_preview_multi_widgets.gif" width="420" alt="Dynamic Island switching widgets"/>
+  <img src="documentation/medias/dynisland_themes_preview.gif" width="420" alt="Dynamic Island themes"/>
 </p>
 
 ---

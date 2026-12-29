@@ -35,12 +35,12 @@ Glissez dossiers et fichiers dans des groupes. Renommez, recolorez, réordonnez,
 Les conteneurs curtain s'ancrent à n'importe quel bord de l'écran et s'ouvrent au survol :
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-left.gif" width="400" alt="Panneau curtain ancré à gauche"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/curtain-preview-buttom.gif" width="400" alt="Panneau curtain ancré en bas"/>
+  <img src="documentation/medias/curtain-preview-left.gif" width="400" alt="Panneau curtain ancré à gauche"/>
+  <img src="documentation/medias/curtain-preview-buttom.gif" width="400" alt="Panneau curtain ancré en bas"/>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview_containers_gadgets.png" width="850" alt="Conteneurs et gadgets sur le bureau"/>
+  <img src="documentation/medias/preview_containers_gadgets.png" width="850" alt="Conteneurs et gadgets sur le bureau"/>
 </p>
 
 ### Android folders et Folder Portals
@@ -48,7 +48,7 @@ Les conteneurs curtain s'ancrent à n'importe quel bord de l'écran et s'ouvrent
 Les tuiles givrées façon Android s'ouvrent en grille centrée exactement là où vous cliquez. Les Folder Portals transforment n'importe quel dossier du disque en conteneur vivant, y compris dans un Android folder.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/preview-android-folders.gif" width="420" alt="Android folder qui s'ouvre"/>
+  <img src="documentation/medias/preview-android-folders.gif" width="420" alt="Android folder qui s'ouvre"/>
 </p>
 
 ---
@@ -60,7 +60,7 @@ Les tuiles givrées façon Android s'ouvrent en grille centrée exactement là o
 Plus de 40 000 stations gratuites via Radio Browser, sans clé API. Recherche, favoris en pastilles, volume, égaliseur animé, reconnexion automatique, intégration Now Playing et Discord en option.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/radio_widget.png" width="450" alt="Widget Radio"/>
+  <img src="documentation/medias/radio_widget.png" width="450" alt="Widget Radio"/>
 </p>
 
 ### ⚽ Football
@@ -68,8 +68,8 @@ Plus de 40 000 stations gratuites via Radio Browser, sans clé API. Recherche, f
 Scores en direct, calendrier et résultats avec écussons, clubs suivis, cartes sombres ou lignes classiques, détails au clic.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_darkcard.png" width="350" alt="Widget Football cartes sombres"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/football_widget_classic_preview.gif" width="350" alt="Widget Football lignes classiques"/>
+  <img src="documentation/medias/football_widget_darkcard.png" width="350" alt="Widget Football cartes sombres"/>
+  <img src="documentation/medias/football_widget_classic_preview.gif" width="350" alt="Widget Football lignes classiques"/>
 </p>
 
 ### 🎵 Now Playing et Discord Rich Presence
@@ -77,16 +77,16 @@ Scores en direct, calendrier et résultats avec écussons, clubs suivis, cartes 
 Suit tout ce qui se lit sur votre PC via Windows SMTC. Cinq dispositions (Classic, Compact, Fluent, Taskbar, Taskbar Slim), pochette, couleurs d'accent, masquage auto en plein écran, barre fine épinglée devant la barre des tâches en option.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/nowplaying_widget.png" width="450" alt="Widget Now Playing"/>
+  <img src="documentation/medias/nowplaying_widget.png" width="450" alt="Widget Now Playing"/>
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/taskbar_nowplaying.png" width="850" alt="Barre Now Playing dans la barre des tâches"/>
+  <img src="documentation/medias/taskbar_nowplaying.png" width="850" alt="Barre Now Playing dans la barre des tâches"/>
 </p>
 
 Discord Rich Presence diffuse le morceau en cours depuis n'importe quelle source — titre, artiste, appli, minuteur, pochette, boutons et mode privé :
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/discord-presence-profile-screenshot.png" width="300" alt="Discord Rich Presence"/>
+  <img src="documentation/medias/discord-presence-profile-screenshot.png" width="300" alt="Discord Rich Presence"/>
 </p>
 
 Horloge, moniteur système et Post-it riches complètent la gamme.
@@ -98,8 +98,8 @@ Horloge, moniteur système et Post-it riches complètent la gamme.
 Une pilule qui héberge n'importe quel gadget en widget — horloge, moniteur système, radio, football, Now Playing, Post-it, et même les portails de conteneurs. Molette pour changer de widget, clic pour déplier, survol pour ouvrir. Épinglable devant la barre des tâches ou déplaçable librement.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_preview_multi_widgets.gif" width="420" alt="Dynamic Island qui change de widget"/>
-  <img src="https://raw.githubusercontent.com/Walkoud/Palisades/main/documentation/medias/dynisland_themes_preview.gif" width="420" alt="Thèmes de la Dynamic Island"/>
+  <img src="documentation/medias/dynisland_preview_multi_widgets.gif" width="420" alt="Dynamic Island qui change de widget"/>
+  <img src="documentation/medias/dynisland_themes_preview.gif" width="420" alt="Thèmes de la Dynamic Island"/>
 </p>
 
 ---

@@ -1,7 +1,8 @@
 # Changelog
 
 ### Docs : images du README réparées (2026-12-29, sans nouvelle version)
-- Les 12 médias `documentation/medias/*` référencés par les README EN/FR (curtains, conteneurs + gadgets, Android folder, Radio, Football, Now Playing, Discord, Dynamic Island) sont copiés dans `main` depuis la branche `dotnet` : les URL `raw.githubusercontent.com/.../main/documentation/medias/...` répondent de nouveau (elles étaient en 404 depuis la réécriture Rust).
+- Les 12 médias `documentation/medias/*` référencés par les README EN/FR (curtains, conteneurs + gadgets, Android folder, Radio, Football, Now Playing, Discord, Dynamic Island) sont copiés dans `main` depuis la branche `dotnet` (ils étaient en 404 depuis la réécriture Rust).
+- Les liens d'images des README passent en chemins relatifs `documentation/medias/...` (plus de dépendance à `raw.githubusercontent.com/.../main/...`).
 - `.gitattributes` : GIF marqués binaires.
 
 ### Release 0.3.46 : checksums SHA-256 pour Rustyard (2026-12-28, 0.3.46)
