@@ -1,5 +1,15 @@
 # Changelog
 
+### Now Playing : mêmes options avancées pour la barre des tâches (2026-12-29, 0.3.51)
+- **Barre Now Playing de la barre des tâches** : nouvelles options stockées dans `settings.nowplaying_bar_custom` et éditables dans Desk Settings > « Barre Now Playing (barre des tâches) » :
+  - couleurs adaptatives depuis la pochette de l'album (source Moyenne/Dominante/Vive/Douce/Sombre/Claire, intensité, assombrissement, application fond/texte/accent/boutons/bordure/halo de la pochette) ;
+  - pochette personnalisable (prendre toute la hauteur / carré plein, taille, format largeur/hauteur non carré, arrondi, halo + couleur, bordure + couleur, ombre) ;
+  - 5 styles de boutons (Glass, Solid, Outline, Flat, Neon) + taille des boutons ;
+  - taille du texte et épaisseur de la barre de progression ;
+  - opacité du fond (0–100 %) et bordure personnalisée (couleur + épaisseur), appliquées aux surfaces Glass/Mica/Transparent/Minimal.
+- Le reste (layout, style, couleurs de base, largeur/hauteur/échelle/coins) continue de passer par les réglages globaux de la barre ; le widget du bureau garde ses propres réglages séparés.
+- Build et tests non lancés localement à la demande de l'utilisateur (à vérifier via la CI de release).
+
 ### Now Playing : activer les couleurs de l'album remet l'opacité à 100 % si elle était à 0 (2026-12-29, 0.3.50)
 - Sur le widget Now Playing, activer `Adapt colors to album cover` alors que l'opacité du fond était à 0 % la remet automatiquement à 100 % pour que le fond adaptatif soit visible immédiatement (même comportement que le choix d'une couleur de fond).
 - 175 tests verts (+ 2 ignorés).

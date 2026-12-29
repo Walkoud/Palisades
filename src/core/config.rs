@@ -384,6 +384,10 @@ pub struct Settings {
     pub nowplaying_bar_scale: f32,
     #[serde(default = "dtrue2")]
     pub nowplaying_bar_hide_fullscreen: bool,
+    /// Personnalisation complète de la barre Now Playing (mêmes clés que le
+    /// `custom` du widget bureau) ; vide = réglages globaux nowplaying_*.
+    #[serde(default)]
+    pub nowplaying_bar_custom: serde_json::Value,
     // ---- Radio (menu contextuel .NET) ----
     #[serde(default = "dtrue2")]
     pub radio_show_in_nowplaying: bool,
@@ -775,6 +779,7 @@ impl Default for Settings {
             nowplaying_bar_corner_radius: d_np_bar_radius(),
             nowplaying_bar_scale: d_np_bar_scale(),
             nowplaying_bar_hide_fullscreen: true,
+            nowplaying_bar_custom: serde_json::Value::Null,
             radio_show_in_nowplaying: true,
             radio_show_on_discord: true,
             radio_artwork_source: d_radio_art(),

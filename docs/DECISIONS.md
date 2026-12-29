@@ -724,3 +724,11 @@ Decision : activer « Adapt colors to album cover » dans la personnalisation du
 Raison : la config utilisateur du widget Now Playing avait une opacite a 0 % ; sans ce garde-fou le fond adaptatif et la couleur de fond restaient invisibles, ce qui donnait l'impression que le reglage ne servait a rien.
 
 Consequence : aucun changement de format ; 175 tests verts (+ 2 ignores) ; version 0.3.50.
+
+## ADR-099 - Now Playing : options avancees aussi pour la barre des taches (2026-12-29, accepte)
+
+Decision : `Settings` gagne `nowplaying_bar_custom: serde_json::Value` (defaut null). La barre des taches resout son apparence via `NpAppearance::resolve(&settings.nowplaying_bar_custom, settings)` : layout, style, couleurs de base et options d'affichage continuent de venir des champs globaux `nowplaying_*`, tandis que les nouvelles options (adaptatif pochette, pochette, boutons, texte, progression, `bg_opacity`, `border_color`/`border_width`) sont stockees dans `nowplaying_bar_custom` via `store_bar_extras`. Le rendu de la barre reutilise `adapt_colors`, `CoverOpts::from_appearance` et `draw_cover_opts` ; les controles internes de la barre implementent les 5 styles de boutons ; les surfaces Glass/Mica/Transparent respeitent l'opacite du fond, la couleur de fond adaptative/personnalisee et la bordure personnalisee. Le panneau Desk Settings > « Barre Now Playing (barre des taches) » expose ces reglages.
+
+Raison : l'utilisateur veut les memes possibilites de personnalisation sur le Now Playing de la barre des taches que sur le widget du bureau.
+
+Consequence : pas de migration (null = comportement actuel) ; build et tests non lances localement a la demande de l'utilisateur ; version 0.3.51.

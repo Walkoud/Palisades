@@ -619,6 +619,40 @@ pub fn store_appearance(custom: &mut serde_json::Value, a: &NpAppearance) {
     }
 }
 
+/// Enregistre uniquement les options avancées de la barre des tâches
+/// (adaptatif, pochette, boutons, texte, progression) sans figer layout,
+/// style et couleurs, qui restent pilotés par les réglages globaux.
+pub fn store_bar_extras(custom: &mut serde_json::Value, a: &NpAppearance) {
+    if !custom.is_object() {
+        *custom = serde_json::json!({});
+    }
+    if let Some(obj) = custom.as_object_mut() {
+        obj.insert("adaptive".into(), serde_json::json!(a.adaptive.enabled));
+        obj.insert("adaptive_source".into(), serde_json::json!(a.adaptive.source.name()));
+        obj.insert("adaptive_strength".into(), serde_json::json!((a.adaptive.strength * 100.0).round()));
+        obj.insert("adaptive_darken".into(), serde_json::json!((a.adaptive.darken * 100.0).round()));
+        obj.insert("adaptive_bg".into(), serde_json::json!(a.adaptive.bg));
+        obj.insert("adaptive_text".into(), serde_json::json!(a.adaptive.text));
+        obj.insert("adaptive_accent".into(), serde_json::json!(a.adaptive.accent));
+        obj.insert("adaptive_buttons".into(), serde_json::json!(a.adaptive.buttons));
+        obj.insert("adaptive_border".into(), serde_json::json!(a.adaptive.border));
+        obj.insert("adaptive_glow".into(), serde_json::json!(a.adaptive.glow));
+        obj.insert("cover_full".into(), serde_json::json!(a.cover_full));
+        obj.insert("cover_scale".into(), serde_json::json!(a.cover_scale));
+        obj.insert("cover_aspect".into(), serde_json::json!(a.cover_aspect));
+        obj.insert("cover_radius".into(), serde_json::json!(a.cover_radius));
+        obj.insert("cover_glow".into(), serde_json::json!(a.cover_glow));
+        obj.insert("cover_glow_color".into(), serde_json::json!(a.cover_glow_color));
+        obj.insert("cover_border_width".into(), serde_json::json!(a.cover_border_width));
+        obj.insert("cover_border_color".into(), serde_json::json!(a.cover_border_color));
+        obj.insert("cover_shadow".into(), serde_json::json!(a.cover_shadow));
+        obj.insert("button_style".into(), serde_json::json!(a.button_style));
+        obj.insert("button_scale".into(), serde_json::json!(a.button_scale));
+        obj.insert("text_scale".into(), serde_json::json!(a.text_scale));
+        obj.insert("seek_scale".into(), serde_json::json!(a.seek_scale));
+    }
+}
+
 /// Applique une action de menu `wnp_*` (réglages du widget bureau uniquement)
 /// à son `custom`. Renvoie false si l'action n'est pas reconnue.
 pub fn apply_custom_menu_action(
@@ -944,15 +978,15 @@ fn draw_ghost_art(p: &Painter, rect: Rect, accent: Color32, fg: Color32) {
 }
 
 #[derive(Clone, Copy)]
-struct CoverOpts {
+pub(crate) struct CoverOpts {
     /// Rayon des coins ; négatif = rayon auto.
-    radius: f32,
+    pub(crate) radius: f32,
     /// Intensité du halo autour de la pochette en pourcentage (100 = normal).
-    glow: f32,
-    glow_color: Color32,
-    border_width: f32,
-    border_color: Option<Color32>,
-    shadow: bool,
+    pub(crate) glow: f32,
+    pub(crate) glow_color: Color32,
+    pub(crate) border_width: f32,
+    pub(crate) border_color: Option<Color32>,
+    pub(crate) shadow: bool,
 }
 
 impl CoverOpts {
@@ -966,6 +1000,105 @@ impl CoverOpts {
             shadow: true,
         }
     }
+    pub(crate) fn from_appearance(a: &NpAppearance, glow_color: Color32) -> Self {
+        Self {
+            radius: a.cover_radius,
+            glow: a.cover_glow,
+            glow_color: opt_hex(&a.cover_glow_color).unwrap_or(glow_color),
+            border_width: a.cover_border_width,
+            border_color: opt_hex(&a.cover_border_color),
+            shadow: a.cover_shadow,
+        }
+    }
+}
+
+/// Couleurs finales après adaptation éventuelle à la palette de la pochette.
+pub(crate) struct NpAdapted {
+    pub bg: Color32,
+    pub fg: Color32,
+    pub accent: Color32,
+    pub buttons: Color32,
+    pub custom_bg: bool,
+    pub border_override: Option<(Color32, f32)>,
+    pub glow_color: Color32,
+}
+
+pub(crate) fn adapt_colors(
+    base_shell_bg: Color32,
+    fg: Color32,
+    accent: Color32,
+    buttons: Color32,
+    border_override: Option<(Color32, f32)>,
+    glow_color: Color32,
+    opts: &NpOptions,
+    minimal: bool,
+) -> NpAdapted {
+    let mut out = NpAdapted {
+        bg: base_shell_bg,
+        fg,
+        accent,
+        buttons,
+        custom_bg: opts.bg_override.is_some(),
+        border_override,
+        glow_color,
+    };
+    if opts.adaptive.enabled {
+        if let Some(pal) = opts.palette {
+            let picked = pal.pick(opts.adaptive.source);
+            let s = opts.adaptive.strength.clamp(0.0, 1.0);
+            let ad_bg = darken_color(picked, opts.adaptive.darken);
+            if opts.adaptive.bg {
+                out.bg = mix_rgb_keep_alpha(base_shell_bg, ad_bg, s);
+                out.custom_bg = true;
+            }
+            let ref_bg = if out.custom_bg {
+                out.bg
+            } else if minimal {
+                Color32::from_rgb(16, 18, 24)
+            } else {
+                base_shell_bg
+            };
+            let ink = ink_on(Color32::from_rgb(ref_bg.r(), ref_bg.g(), ref_bg.b()));
+            if opts.adaptive.text {
+                out.fg = mix_rgb_keep_alpha(out.fg, ink, s);
+            }
+            if opts.adaptive.accent {
+                let acc_target = if minimal {
+                    picked
+                } else {
+                    brighten_color(picked, 1.25)
+                };
+                out.accent = mix_rgb_keep_alpha(out.accent, acc_target, s);
+            }
+            if opts.adaptive.buttons {
+                out.buttons = mix_rgb_keep_alpha(out.buttons, ink, s);
+            }
+            let acc_now = out.accent;
+            if opts.adaptive.border {
+                out.border_override = out
+                    .border_override
+                    .map(|(bc, bw)| (mix_rgb_keep_alpha(bc, acc_now, s), bw));
+            }
+            if opts.adaptive.glow {
+                out.glow_color = mix_rgb_keep_alpha(out.glow_color, acc_now, s);
+            }
+        }
+    }
+    out
+}
+
+/// Pochette avec les options de style (halo, coins, bordure, ombre).
+pub(crate) fn draw_cover_opts(
+    ui: &mut Ui,
+    state: &MediaState,
+    thumb: Option<&egui::TextureHandle>,
+    rect: Rect,
+    accent: Color32,
+    fg: Color32,
+    glow_style: f32,
+    cover: &CoverOpts,
+) {
+    draw_art(ui, state, thumb, rect, accent, fg, glow_style, cover);
 }
 
 fn draw_art(
@@ -1813,58 +1946,30 @@ pub fn draw_styled(
     };
 
     // ----- Couleurs adaptatives tirées de la pochette -----
-    let mut fg = fg;
-    let mut accent = accent;
-    let mut buttons = opts.buttons;
-    let mut shell_bg = base_shell_bg;
-    let mut border_override = opts.border_override;
-    let mut cover_opts = CoverOpts {
+    let adapted = adapt_colors(
+        base_shell_bg,
+        fg,
+        accent,
+        opts.buttons,
+        opts.border_override,
+        opts.cover_glow_color.unwrap_or(accent),
+        opts,
+        style == NpStyle::Minimal,
+    );
+    let fg = adapted.fg;
+    let accent = adapted.accent;
+    let buttons = adapted.buttons;
+    let shell_bg = adapted.bg;
+    let custom_bg = adapted.custom_bg;
+    let border_override = adapted.border_override;
+    let cover_opts = CoverOpts {
         radius: opts.cover_radius,
         glow: opts.cover_glow,
-        glow_color: opts.cover_glow_color.unwrap_or(accent),
+        glow_color: adapted.glow_color,
         border_width: opts.cover_border_width,
         border_color: opts.cover_border_color,
         shadow: opts.cover_shadow,
     };
-    if opts.adaptive.enabled {
-        if let Some(pal) = opts.palette {
-            let picked = pal.pick(opts.adaptive.source);
-            let s = opts.adaptive.strength.clamp(0.0, 1.0);
-            let ad_bg = darken_color(picked, opts.adaptive.darken);
-            if opts.adaptive.bg {
-                shell_bg = mix_rgb_keep_alpha(base_shell_bg, ad_bg, s);
-                custom_bg = true;
-            }
-            let ref_bg = if custom_bg {
-                shell_bg
-            } else if style == NpStyle::Minimal {
-                Color32::from_rgb(16, 18, 24)
-            } else {
-                base_shell_bg
-            };
-            let ink = ink_on(Color32::from_rgb(ref_bg.r(), ref_bg.g(), ref_bg.b()));
-            if opts.adaptive.text {
-                fg = mix_rgb_keep_alpha(fg, ink, s);
-            }
-            if opts.adaptive.accent {
-                let acc_target = if style == NpStyle::Minimal {
-                    picked
-                } else {
-                    brighten_color(picked, 1.25)
-                };
-                accent = mix_rgb_keep_alpha(accent, acc_target, s);
-            }
-            if opts.adaptive.buttons {
-                buttons = mix_rgb_keep_alpha(buttons, ink, s);
-            }
-            if opts.adaptive.border {
-                border_override = border_override.map(|(bc, bw)| (mix_rgb_keep_alpha(bc, accent, s), bw));
-            }
-            if opts.adaptive.glow {
-                cover_opts.glow_color = mix_rgb_keep_alpha(cover_opts.glow_color, accent, s);
-            }
-        }
-    }
 
     let txt = opts.text_scale.clamp(0.6, 1.8);
     let btn = opts.button_scale.clamp(0.6, 1.6);
