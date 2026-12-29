@@ -5,7 +5,7 @@
 ; et importees automatiquement au premier lancement Rust.
 
 #define MyAppName "Palisades"
-#define MyAppVersion "0.3.49"
+#define MyAppVersion "0.3.50"
 #define MyAppPublisher "Walkoud"
 #define MyAppURL "https://github.com/Walkoud/Palisades"
 #define MyAppExeName "Palisades.exe"

@@ -1,5 +1,9 @@
 # Changelog
 
+### Now Playing : activer les couleurs de l'album remet l'opacité à 100 % si elle était à 0 (2026-12-29, 0.3.50)
+- Sur le widget Now Playing, activer `Adapt colors to album cover` alors que l'opacité du fond était à 0 % la remet automatiquement à 100 % pour que le fond adaptatif soit visible immédiatement (même comportement que le choix d'une couleur de fond).
+- 175 tests verts (+ 2 ignorés).
+
 ### Now Playing : personnalisation complète, couleurs de l'album, pochette et boutons (2026-12-29, 0.3.49)
 - **Couleurs adaptatives depuis la pochette** : active `Adapt colors to album cover` dans la personnalisation du widget Now Playing. Source au choix (Moyenne, Dominante, Vive, Douce, Sombre, Claire), intensité 0–100 %, assombrissement du fond 0–100 %, et application sélective au fond, texte, accent, boutons, bordure et halo de la pochette.
 - **Pochette personnalisable** : `Fill height (full square)` pour prendre toute la hauteur du widget, taille, format largeur/hauteur (non carré), arrondi des coins, halo (intensité 0–150 % + couleur auto/accent ou personnalisée), bordure (épaisseur 0–6 + couleur), ombre.

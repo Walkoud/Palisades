@@ -8027,7 +8027,17 @@ impl PalisadesApp {
             // ----- Couleurs adaptatives depuis la pochette -----
             ui.add_space(8.0);
             field_label(ui, "Album Colors (automatic)");
-            arctic_switch(ui, &mut app.adaptive.enabled, "Adapt colors to album cover");
+            if arctic_switch(ui, &mut app.adaptive.enabled, "Adapt colors to album cover")
+                && app.adaptive.enabled
+            {
+                // Sans opacité, le fond adaptatif serait invisible : on remet
+                // l'opacité du widget à 100 % si elle était à 0.
+                if let Some(op) = widget_opacity.as_deref_mut() {
+                    if *op <= 0.0 {
+                        *op = 100.0;
+                    }
+                }
+            }
             if app.adaptive.enabled {
                 let cur_src = app.adaptive.source;
                 ui.label(crate::i18n::tr("Color source"));

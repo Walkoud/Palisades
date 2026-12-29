@@ -716,3 +716,11 @@ Decision : `NpPalette::from_rgba` (nowplaying.rs) echantillonne la pochette (~64
 Raison : demande utilisateur de personnalisation totale du Now Playing (couleurs qui s'adaptent a la pochette, choix de la source, pochette non carree / pleine hauteur, halo et coins, styles de boutons, couleur de fond inoperante, panneau pas clair).
 
 Consequence : aucun champ existant supprime ; nouveaux reglages stockes dans le custom du widget Now Playing (aucune migration, defauts compatibles) ; 175 tests verts (+ 2 ignores) ; version 0.3.49.
+
+## ADR-098 - Now Playing : fond adaptatif visible meme si l'opacite etait a 0 (2026-12-29, accepte)
+
+Decision : activer « Adapt colors to album cover » dans la personnalisation du widget Now Playing remet son opacite de fond a 100 % si elle etait a 0 %, comme le fait deja le choix d'une couleur de fond.
+
+Raison : la config utilisateur du widget Now Playing avait une opacite a 0 % ; sans ce garde-fou le fond adaptatif et la couleur de fond restaient invisibles, ce qui donnait l'impression que le reglage ne servait a rien.
+
+Consequence : aucun changement de format ; 175 tests verts (+ 2 ignores) ; version 0.3.50.
