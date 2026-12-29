@@ -1,4 +1,12 @@
 {
+  "Now Playing Bar (taskbar)": "Barre Now Playing (barre des tâches)",
+  "Desktop widget only. The taskbar bar has its own settings (right-click the bar > Design, or Desk Settings).": "Widget du bureau uniquement. La barre des tâches a ses propres réglages (clic droit sur la barre > Design, ou Réglages du bureau).",
+  "These settings apply to the taskbar bar only. The desktop widget has its own settings (right-click the widget > Edit Properties).": "Ces réglages ne s'appliquent qu'à la barre des tâches. Le widget du bureau a ses propres réglages (clic droit sur le widget > Modifier les propriétés).",
+  "Edit Bar Settings...": "Réglages de la barre...",
+  "Show resize handle": "Afficher la poignée de redimensionnement",
+  "Hide in fullscreen": "Masquer en plein écran",
+  "Buttons": "Boutons",
+  "Media Settings...": "Réglages du média...",
   "+ Add": "+ Ajouter",
   "+ Capture Snapshot": "+ Capturer un snapshot",
   "0% = no dimming, 100% = fully dark backdrop.": "0 % = aucun assombrissement, 100 % = fond entièrement sombre.",

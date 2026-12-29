@@ -5053,7 +5053,15 @@ impl PalisadesApp {
             });
             ui.label(crate::i18n::tr("Detailed island settings are on the Dynamic Island page."));
         });
-        arctic_card_if(ui, "Now Playing", |ui| {
+        arctic_card_if(ui, "Now Playing Bar (taskbar)", |ui| {
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "These settings apply to the taskbar bar only. The desktop widget has its own settings (right-click the widget > Edit Properties).",
+                ))
+                .size(10.0)
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tr("Layout"));
                 let cur_l = self.config.settings.nowplaying_layout.clone();
@@ -5087,9 +5095,55 @@ impl PalisadesApp {
                     });
             });
             changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_neutral_colors, "Neutral colors");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_dark_mode, "Dark mode");
             changed |= hex_field(ui, "Background", &mut self.config.settings.nowplaying_bg_color);
             changed |= hex_field(ui, "Text", &mut self.config.settings.nowplaying_text_color);
             changed |= hex_field(ui, "Accent", &mut self.config.settings.nowplaying_accent_color);
+            changed |= hex_field(ui, "Buttons", &mut self.config.settings.nowplaying_buttons_color);
+            ui.add_space(4.0);
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_show_seek_bar, "Show Seek Bar");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_show_controls, "Show Controls");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_show_app_label, "Show App Label");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_show_cover, "Show Album Cover");
+            ui.add_space(6.0);
+            field_label(ui, "Taskbar bar");
+            if ui
+                .add(egui::Slider::new(&mut self.config.settings.nowplaying_bar_width, 240.0..=2000.0).text("Width"))
+                .changed()
+            {
+                self.config.settings.nowplaying_bar_full_width = false;
+                changed = true;
+            }
+            changed |= ui
+                .add(egui::Slider::new(&mut self.config.settings.nowplaying_bar_height, 0.0..=240.0).text("Height (0 = taskbar)"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut self.config.settings.nowplaying_bar_scale, 0.7..=1.5).text("Content scale"))
+                .changed();
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut self.config.settings.nowplaying_bar_corner_radius, 0.0..=60.0)
+                        .text("Corner radius"),
+                )
+                .changed();
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_bar_full_width, "Full width");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_bar_show_resize_handle, "Show resize handle");
+            changed |= arctic_switch(ui, &mut self.config.settings.nowplaying_bar_hide_fullscreen, "Hide in fullscreen");
+            ui.horizontal(|ui| {
+                if ui.button("Center on taskbar").clicked() {
+                    self.config.settings.nowplaying_bar_pos_x = None;
+                    changed = true;
+                }
+                if ui.button("Reset bar size").clicked() {
+                    self.config.settings.nowplaying_bar_width = 580.0;
+                    self.config.settings.nowplaying_bar_height = 0.0;
+                    self.config.settings.nowplaying_bar_scale = 1.0;
+                    self.config.settings.nowplaying_bar_corner_radius = 20.0;
+                    self.config.settings.nowplaying_bar_full_width = false;
+                    self.config.settings.nowplaying_bar_pos_x = None;
+                    changed = true;
+                }
+            });
             let pinned = self.config.settings.nowplaying_pinned_source.clone();
             ui.label(egui::RichText::new(crate::i18n::tr_fmt(
                 "Pinned source: {}",
@@ -7808,71 +7862,30 @@ impl PalisadesApp {
     ) -> bool {
         let mut changed = false;
         if *kind == GadgetKind::NowPlaying {
+            // Personnalisation du widget Now Playing du bureau : stockée dans
+            // son `custom`, indépendante des réglages de la barre de tâches.
+            let mut app = nowplaying::NpAppearance::resolve(custom, settings);
+            let before = app.clone();
             ui.add_space(8.0);
-            let mut pin = settings.now_playing_bar;
-            if arctic_switch(ui, &mut pin, "Pin to taskbar") {
-                settings.now_playing_bar = pin;
-                changed = true;
-            }
-            ui.add_space(6.0);
-            field_label(ui, "Taskbar bar");
-            if ui
-                .add(egui::Slider::new(&mut settings.nowplaying_bar_width, 240.0..=2000.0).text("Width"))
-                .changed()
-            {
-                settings.nowplaying_bar_full_width = false;
-                changed = true;
-            }
-            if ui
-                .add(egui::Slider::new(&mut settings.nowplaying_bar_height, 0.0..=240.0).text("Height (0 = taskbar)"))
-                .changed()
-            {
-                changed = true;
-            }
-            if ui
-                .add(egui::Slider::new(&mut settings.nowplaying_bar_scale, 0.7..=1.5).text("Content scale"))
-                .changed()
-            {
-                changed = true;
-            }
-            if ui
-                .add(
-                    egui::Slider::new(&mut settings.nowplaying_bar_corner_radius, 0.0..=60.0)
-                        .text("Corner radius"),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-            changed |= arctic_switch(ui, &mut settings.nowplaying_bar_full_width, "Full width");
-            ui.horizontal(|ui| {
-                if ui.button("Center on taskbar").clicked() {
-                    settings.nowplaying_bar_pos_x = None;
-                    changed = true;
-                }
-                if ui.button("Reset bar size").clicked() {
-                    settings.nowplaying_bar_width = 580.0;
-                    settings.nowplaying_bar_height = 0.0;
-                    settings.nowplaying_bar_scale = 1.0;
-                    settings.nowplaying_bar_corner_radius = 20.0;
-                    settings.nowplaying_bar_full_width = false;
-                    settings.nowplaying_bar_pos_x = None;
-                    changed = true;
-                }
-            });
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "Desktop widget only. The taskbar bar has its own settings (right-click the bar > Design, or Desk Settings).",
+                ))
+                .size(10.0)
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
             ui.add_space(6.0);
             field_label(ui, "Layout");
             egui::ComboBox::from_id_salt("w_np_layout")
                 .width(ui.available_width())
-                .selected_text(settings.nowplaying_layout.clone())
+                .selected_text(app.layout.clone())
                 .show_ui(ui, |ui| {
-                    for l in ["Classic", "Compact", "Fluent", "Taskbar", "TaskbarSlim"] {
+                    for l in nowplaying::LAYOUTS {
                         if ui
-                            .selectable_label(settings.nowplaying_layout.eq_ignore_ascii_case(l), l)
+                            .selectable_label(app.layout.eq_ignore_ascii_case(l), l)
                             .clicked()
                         {
-                            settings.nowplaying_layout = l.to_string();
-                            changed = true;
+                            app.layout = l.to_string();
                         }
                     }
                 });
@@ -7880,101 +7893,96 @@ impl PalisadesApp {
             field_label(ui, "Style");
             egui::ComboBox::from_id_salt("w_np_style")
                 .width(ui.available_width())
-                .selected_text(crate::i18n::tr(&settings.nowplaying_style))
+                .selected_text(crate::i18n::tr(&app.style))
                 .show_ui(ui, |ui| {
                     for s in nowplaying::STYLES {
                         if ui
-                            .selectable_label(settings.nowplaying_style.eq_ignore_ascii_case(s), crate::i18n::tr(s))
+                            .selectable_label(app.style.eq_ignore_ascii_case(s), crate::i18n::tr(s))
                             .clicked()
                         {
-                            settings.nowplaying_style = s.to_string();
-                            changed = true;
+                            app.style = s.to_string();
                         }
                     }
                 });
             ui.add_space(6.0);
-            changed |= arctic_switch(ui, &mut settings.nowplaying_neutral_colors, "Neutral colors");
+            arctic_switch(ui, &mut app.neutral_colors, "Neutral colors");
             ui.add_space(6.0);
-            changed |= arctic_switch(ui, &mut settings.nowplaying_show_seek_bar, "Show Seek Bar");
-            changed |= arctic_switch(ui, &mut settings.nowplaying_show_controls, "Show Controls");
-            changed |= arctic_switch(ui, &mut settings.nowplaying_show_app_label, "Show App Label");
-            changed |= arctic_switch(ui, &mut settings.nowplaying_show_cover, "Show Album Cover");
-            changed |= arctic_switch(ui, &mut settings.nowplaying_dark_mode, "Dark mode");
+            arctic_switch(ui, &mut app.show_seek_bar, "Show Seek Bar");
+            arctic_switch(ui, &mut app.show_controls, "Show Controls");
+            arctic_switch(ui, &mut app.show_app_label, "Show App Label");
+            arctic_switch(ui, &mut app.show_cover, "Show Album Cover");
+            arctic_switch(ui, &mut app.dark_mode, "Dark mode");
             field_label(ui, "Accent color");
-            let cur_acc = settings.nowplaying_accent_color.clone();
             egui::ComboBox::from_id_salt("w_np_accent")
                 .width(ui.available_width())
                 .selected_text(
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| cur_acc.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| app.accent_color.eq_ignore_ascii_case(h))
                         .map(|(l, _)| *l)
                         .unwrap_or("Ice Blue"),
                 )
                 .show_ui(ui, |ui| {
                     for (label, hex) in NP_COLORS.iter() {
-                        if ui.selectable_label(cur_acc.eq_ignore_ascii_case(hex), *label).clicked() {
-                            settings.nowplaying_accent_color = hex.to_string();
-                            changed = true;
+                        if ui.selectable_label(app.accent_color.eq_ignore_ascii_case(hex), *label).clicked() {
+                            app.accent_color = hex.to_string();
                         }
                     }
                 });
             field_label(ui, "Buttons color");
-            let cur_btn = settings.nowplaying_buttons_color.clone();
             egui::ComboBox::from_id_salt("w_np_buttons")
                 .width(ui.available_width())
-                .selected_text(if cur_btn.eq_ignore_ascii_case("#A0FFFFFF") {
+                .selected_text(if app.buttons_color.eq_ignore_ascii_case("#A0FFFFFF") {
                     "Default".to_string()
                 } else {
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| cur_btn.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| app.buttons_color.eq_ignore_ascii_case(h))
                         .map(|(l, _)| l.to_string())
-                        .unwrap_or(cur_btn.clone())
+                        .unwrap_or(app.buttons_color.clone())
                 })
                 .show_ui(ui, |ui| {
                     if ui
-                        .selectable_label(cur_btn.eq_ignore_ascii_case("#A0FFFFFF"), crate::i18n::tr("Default"))
+                        .selectable_label(app.buttons_color.eq_ignore_ascii_case("#A0FFFFFF"), crate::i18n::tr("Default"))
                         .clicked()
                     {
-                        settings.nowplaying_buttons_color = "#A0FFFFFF".to_string();
-                        changed = true;
+                        app.buttons_color = "#A0FFFFFF".to_string();
                     }
                     for (label, hex) in NP_COLORS.iter() {
-                        if ui.selectable_label(cur_btn.eq_ignore_ascii_case(hex), *label).clicked() {
-                            settings.nowplaying_buttons_color = hex.to_string();
-                            changed = true;
+                        if ui.selectable_label(app.buttons_color.eq_ignore_ascii_case(hex), *label).clicked() {
+                            app.buttons_color = hex.to_string();
                         }
                     }
                 });
             field_label(ui, "Text color");
-            let cur_txt = settings.nowplaying_text_color.clone();
             egui::ComboBox::from_id_salt("w_np_text")
                 .width(ui.available_width())
-                .selected_text(if cur_txt.eq_ignore_ascii_case("#FFF0F0F0") {
+                .selected_text(if app.text_color.eq_ignore_ascii_case("#FFF0F0F0") {
                     "Default".to_string()
                 } else {
                     NP_COLORS
                         .iter()
-                        .find(|(_, h)| cur_txt.eq_ignore_ascii_case(h))
+                        .find(|(_, h)| app.text_color.eq_ignore_ascii_case(h))
                         .map(|(l, _)| l.to_string())
-                        .unwrap_or(cur_txt.clone())
+                        .unwrap_or(app.text_color.clone())
                 })
                 .show_ui(ui, |ui| {
                     if ui
-                        .selectable_label(cur_txt.eq_ignore_ascii_case("#FFF0F0F0"), crate::i18n::tr("Default"))
+                        .selectable_label(app.text_color.eq_ignore_ascii_case("#FFF0F0F0"), crate::i18n::tr("Default"))
                         .clicked()
                     {
-                        settings.nowplaying_text_color = "#FFF0F0F0".to_string();
-                        changed = true;
+                        app.text_color = "#FFF0F0F0".to_string();
                     }
                     for (label, hex) in NP_COLORS.iter() {
-                        if ui.selectable_label(cur_txt.eq_ignore_ascii_case(hex), *label).clicked() {
-                            settings.nowplaying_text_color = hex.to_string();
-                            changed = true;
+                        if ui.selectable_label(app.text_color.eq_ignore_ascii_case(hex), *label).clicked() {
+                            app.text_color = hex.to_string();
                         }
                     }
                 });
+            if app != before {
+                nowplaying::store_appearance(custom, &app);
+                changed = true;
+            }
         }
         if *kind == GadgetKind::Clock {
                     ui.add_space(8.0);
@@ -9860,15 +9868,19 @@ impl PalisadesApp {
                                         let thumb = self.media_tex.clone();
                                         let mut bar = self.config.settings.now_playing_bar;
                                         let media_clone = self.media.clone();
-                                        let np_layout = self.config.settings.nowplaying_layout.clone();
+                                        let np_app = nowplaying::NpAppearance::resolve(
+                                            &active_custom,
+                                            &self.config.settings,
+                                        );
+                                        let np_layout = np_app.layout.clone();
                                         let (np_style, np_bg_c, np_fg_c, np_accent_c, np_buttons_c) = nowplaying::resolve_style(
-                                            &self.config.settings.nowplaying_style,
-                                            self.config.settings.nowplaying_neutral_colors,
-                                            self.config.settings.nowplaying_dark_mode,
-                                            &self.config.settings.nowplaying_bg_color,
-                                            &self.config.settings.nowplaying_text_color,
-                                            &self.config.settings.nowplaying_accent_color,
-                                            &self.config.settings.nowplaying_buttons_color,
+                                            &np_app.style,
+                                            np_app.neutral_colors,
+                                            np_app.dark_mode,
+                                            &np_app.bg_color,
+                                            &np_app.text_color,
+                                            &np_app.accent_color,
+                                            &np_app.buttons_color,
                                         );
                                         let np_island_radius = active_custom
                                             .get("radius")
@@ -9877,10 +9889,10 @@ impl PalisadesApp {
                                             .map(|v| v as f32)
                                             .unwrap_or(-1.0);
                                         let np_opts = nowplaying::NpOptions {
-                                            show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
-                                            show_controls: self.config.settings.nowplaying_show_controls,
-                                            show_app_label: self.config.settings.nowplaying_show_app_label,
-                                            show_cover: self.config.settings.nowplaying_show_cover,
+                                            show_seek_bar: np_app.show_seek_bar,
+                                            show_controls: np_app.show_controls,
+                                            show_app_label: np_app.show_app_label,
+                                            show_cover: np_app.show_cover,
                                             buttons: np_buttons_c,
                                             style: np_style,
                                             corner_radius: np_island_radius,

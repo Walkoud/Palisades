@@ -700,3 +700,11 @@ Decision : `dwm::cut_top_line` verifie desormais la region reelle de la fenetre 
 Raison : retours utilisateur : ligne blanche intermittente au-dessus de la barre Now Playing, menu clic droit bizarre (doublon Design, trop haut), et « Parametres Avances » / personnalisation du widget Now Playing sans effet sur la carte (fond/opacite/bordure ignores).
 
 Consequence : aucun champ de config supprime ; 2 tests supplementaires (menu compact + cible d'edition, voile transparent/opacite) ; 172 tests verts (+ 2 ignores) ; version 0.3.47.
+
+## ADR-096 - Now Playing : apparence du widget bureau independante de la barre des taches (2026-12-29, accepte)
+
+Decision : `NpAppearance` (nowplaying.rs) resout l'apparence d'un widget Now Playing a partir de son `custom` (cles `layout`, `style`, `neutral_colors`, `dark_mode`, `show_seek_bar`, `show_controls`, `show_app_label`, `show_cover`, `bg_color`, `text_color`, `accent_color`, `buttons_color`) avec repli sur `settings.nowplaying_*`. Le widget du bureau et l'apercu Island utilisent `NpAppearance::resolve(custom, settings)` ; la barre des taches continue d'utiliser directement `settings.nowplaying_*`. Les actions de menu propres au widget sont prefixees `wnp_` et n'ecrivent que dans son `custom` (`apply_custom_menu_action`, y compris pour un widget Island seul). Le panneau de personnalisation du widget Now Playing n'edite plus que le widget (plus de controles de barre) ; la barre s'edite via son clic droit > « Edit Bar Settings... » (ouvre Desk Settings) ou la carte complete « Now Playing Bar (taskbar) » de Desk Settings.
+
+Raison : l'utilisateur ne veut pas que le Now Playing de l'overlay et celui de la barre des taches soient le meme ; « Edit Properties » doit modifier chaque instance individuellement.
+
+Consequence : pas de migration necessaire (un widget sans cles propres herite de l'apparence de la barre comme avant) ; 1 test supplementaire ; 173 tests verts (+ 2 ignores) ; version 0.3.48.

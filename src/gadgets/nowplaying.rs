@@ -128,6 +128,153 @@ pub fn resolve_style(
     (style, bg, fg, accent, buttons)
 }
 
+/// Apparence d'un widget Now Playing du bureau, avec surcharges stockées dans
+/// son `custom` (propres au widget) et repli sur les réglages de la barre de
+/// tâches tant qu'une option n'a pas été modifiée individuellement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NpAppearance {
+    pub layout: String,
+    pub style: String,
+    pub neutral_colors: bool,
+    pub dark_mode: bool,
+    pub show_seek_bar: bool,
+    pub show_controls: bool,
+    pub show_app_label: bool,
+    pub show_cover: bool,
+    pub bg_color: String,
+    pub text_color: String,
+    pub accent_color: String,
+    pub buttons_color: String,
+}
+
+impl NpAppearance {
+    pub fn from_settings(s: &crate::core::config::Settings) -> Self {
+        Self {
+            layout: s.nowplaying_layout.clone(),
+            style: s.nowplaying_style.clone(),
+            neutral_colors: s.nowplaying_neutral_colors,
+            dark_mode: s.nowplaying_dark_mode,
+            show_seek_bar: s.nowplaying_show_seek_bar,
+            show_controls: s.nowplaying_show_controls,
+            show_app_label: s.nowplaying_show_app_label,
+            show_cover: s.nowplaying_show_cover,
+            bg_color: s.nowplaying_bg_color.clone(),
+            text_color: s.nowplaying_text_color.clone(),
+            accent_color: s.nowplaying_accent_color.clone(),
+            buttons_color: s.nowplaying_buttons_color.clone(),
+        }
+    }
+
+    /// Apparence effective d'un widget : `custom` prime, sinon réglages globaux
+    /// (utilisés par la barre de tâches et servant de valeurs par défaut).
+    pub fn resolve(custom: &serde_json::Value, s: &crate::core::config::Settings) -> Self {
+        let mut a = Self::from_settings(s);
+        let str_of = |k: &str| custom.get(k).and_then(|v| v.as_str());
+        let bool_of = |k: &str| custom.get(k).and_then(|v| v.as_bool());
+        if let Some(v) = str_of("layout") {
+            a.layout = v.to_string();
+        }
+        if let Some(v) = str_of("style") {
+            a.style = v.to_string();
+        }
+        if let Some(v) = bool_of("neutral_colors") {
+            a.neutral_colors = v;
+        }
+        if let Some(v) = bool_of("dark_mode") {
+            a.dark_mode = v;
+        }
+        if let Some(v) = bool_of("show_seek_bar") {
+            a.show_seek_bar = v;
+        }
+        if let Some(v) = bool_of("show_controls") {
+            a.show_controls = v;
+        }
+        if let Some(v) = bool_of("show_app_label") {
+            a.show_app_label = v;
+        }
+        if let Some(v) = bool_of("show_cover") {
+            a.show_cover = v;
+        }
+        if let Some(v) = str_of("bg_color").filter(|v| !v.is_empty()) {
+            a.bg_color = v.to_string();
+        }
+        if let Some(v) = str_of("text_color").filter(|v| !v.is_empty()) {
+            a.text_color = v.to_string();
+        }
+        if let Some(v) = str_of("accent_color").filter(|v| !v.is_empty()) {
+            a.accent_color = v.to_string();
+        }
+        if let Some(v) = str_of("buttons_color").filter(|v| !v.is_empty()) {
+            a.buttons_color = v.to_string();
+        }
+        a
+    }
+}
+
+/// Enregistre l'apparence dans le `custom` du widget (toutes les clés, pour
+/// que le widget soit indépendant des réglages de la barre de tâches).
+pub fn store_appearance(custom: &mut serde_json::Value, a: &NpAppearance) {
+    if !custom.is_object() {
+        *custom = serde_json::json!({});
+    }
+    if let Some(obj) = custom.as_object_mut() {
+        obj.insert("layout".into(), serde_json::json!(a.layout));
+        obj.insert("style".into(), serde_json::json!(a.style));
+        obj.insert("neutral_colors".into(), serde_json::json!(a.neutral_colors));
+        obj.insert("dark_mode".into(), serde_json::json!(a.dark_mode));
+        obj.insert("show_seek_bar".into(), serde_json::json!(a.show_seek_bar));
+        obj.insert("show_controls".into(), serde_json::json!(a.show_controls));
+        obj.insert("show_app_label".into(), serde_json::json!(a.show_app_label));
+        obj.insert("show_cover".into(), serde_json::json!(a.show_cover));
+        obj.insert("bg_color".into(), serde_json::json!(a.bg_color));
+        obj.insert("text_color".into(), serde_json::json!(a.text_color));
+        obj.insert("accent_color".into(), serde_json::json!(a.accent_color));
+        obj.insert("buttons_color".into(), serde_json::json!(a.buttons_color));
+    }
+}
+
+/// Applique une action de menu `wnp_*` (réglages du widget bureau uniquement)
+/// à son `custom`. Renvoie false si l'action n'est pas reconnue.
+pub fn apply_custom_menu_action(
+    custom: &mut serde_json::Value,
+    id: &str,
+    s: &crate::core::config::Settings,
+) -> bool {
+    let cur = NpAppearance::resolve(custom, s);
+    let mut a = cur.clone();
+    let handled = if let Some(v) = id.strip_prefix("wnp_layout:") {
+        a.layout = v.to_string();
+        true
+    } else if let Some(v) = id.strip_prefix("wnp_style:") {
+        a.style = v.to_string();
+        true
+    } else if let Some(hex) = id.strip_prefix("wnp_accent:") {
+        a.accent_color = hex.to_string();
+        true
+    } else if let Some(hex) = id.strip_prefix("wnp_buttons:") {
+        a.buttons_color = hex.to_string();
+        true
+    } else if let Some(hex) = id.strip_prefix("wnp_text:") {
+        a.text_color = hex.to_string();
+        true
+    } else {
+        match id {
+            "wnp_show_seek" => a.show_seek_bar = !cur.show_seek_bar,
+            "wnp_show_controls" => a.show_controls = !cur.show_controls,
+            "wnp_show_app" => a.show_app_label = !cur.show_app_label,
+            "wnp_show_cover" => a.show_cover = !cur.show_cover,
+            "wnp_neutral" => a.neutral_colors = !cur.neutral_colors,
+            "wnp_dark" => a.dark_mode = !cur.dark_mode,
+            _ => return false,
+        }
+        true
+    };
+    if handled {
+        store_appearance(custom, &a);
+    }
+    handled
+}
+
 /// Options d'affichage pilotées par le menu contextuel (Widget_Ctx_Np*).
 #[derive(Clone, Copy)]
 pub struct NpOptions {

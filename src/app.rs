@@ -4036,6 +4036,12 @@ impl PalisadesApp {
                     let g = &mut self.config.gadgets[gi];
                     set_custom(g, "text_color", serde_json::json!(hex));
                     self.mark_dirty();
+                } else if other.starts_with("wnp_") {
+                    let settings = self.config.settings.clone();
+                    let g = &mut self.config.gadgets[gi];
+                    if nowplaying::apply_custom_menu_action(&mut g.custom, other, &settings) {
+                        self.mark_dirty();
+                    }
                 } else {
                     self.apply_np_global_menu(other);
                 }
@@ -4069,15 +4075,11 @@ impl PalisadesApp {
             "radio_np" => s.radio_show_in_nowplaying = !s.radio_show_in_nowplaying,
             "radio_discord" => s.radio_show_on_discord = !s.radio_show_on_discord,
             "np_edit" => {
-                self.selected_gadget = self
-                    .config
-                    .gadgets
-                    .iter()
-                    .position(|g| g.kind == GadgetKind::NowPlaying)
-                    .or(self.selected_gadget);
+                // Edit Properties de la barre : édite la barre de tâches
+                // (Desk Settings onglet Now Playing), pas le widget du bureau.
                 self.selected_container = None;
                 self.island_selected_widget = None;
-                self.dash_page = DashPage::Dashboard;
+                self.dash_page = DashPage::DeskSettings;
                 self.dashboard_open = true;
                 self.dashboard_focus = 3;
             }
@@ -4220,6 +4222,81 @@ impl PalisadesApp {
             menu::Entry::sub("Text color", text_menu),
         ]
     }
+    /// Réglages du widget Now Playing du bureau : mêmes options que la barre
+    /// mais stockées dans le `custom` du widget (`wnp_*`) pour ne pas toucher
+    /// la barre de tâches.
+    fn np_widget_media_settings_entries(&self, custom: &serde_json::Value) -> Vec<menu::Entry> {
+        let a = nowplaying::NpAppearance::resolve(custom, &self.config.settings);
+        let layout_menu: Vec<menu::Entry> = [
+            ("Classic", "Classic"),
+            ("Compact", "Compact"),
+            ("Fluent", "Fluent"),
+            ("Taskbar", "Taskbar"),
+            ("TaskbarSlim", "Taskbar Slim"),
+        ]
+        .into_iter()
+        .map(|(val, label)| {
+            menu::Entry::check(
+                &format!("wnp_layout:{}", val),
+                label,
+                a.layout.eq_ignore_ascii_case(val),
+            )
+        })
+        .collect();
+        let style_menu: Vec<menu::Entry> = ["Glass", "Mica", "Transparent", "Minimal"]
+            .into_iter()
+            .map(|s| {
+                menu::Entry::check(
+                    &format!("wnp_style:{}", s),
+                    s,
+                    a.style.eq_ignore_ascii_case(s),
+                )
+            })
+            .collect();
+        let accent_menu: Vec<menu::Entry> = NP_COLORS
+            .iter()
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("wnp_accent:{}", hex),
+                    label,
+                    a.accent_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        let buttons_menu: Vec<menu::Entry> = std::iter::once(("Default", "#A0FFFFFF"))
+            .chain(NP_COLORS.iter().copied())
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("wnp_buttons:{}", hex),
+                    label,
+                    a.buttons_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        let text_menu: Vec<menu::Entry> = std::iter::once(("Default", "#FFF0F0F0"))
+            .chain(NP_COLORS.iter().copied())
+            .map(|(label, hex)| {
+                menu::Entry::check(
+                    &format!("wnp_text:{}", hex),
+                    label,
+                    a.text_color.eq_ignore_ascii_case(hex),
+                )
+            })
+            .collect();
+        vec![
+            menu::Entry::sub("Layout", layout_menu),
+            menu::Entry::sub("Style", style_menu),
+            menu::Entry::check("wnp_show_seek", "Show Seek Bar", a.show_seek_bar),
+            menu::Entry::check("wnp_show_controls", "Show Controls", a.show_controls),
+            menu::Entry::check("wnp_show_app", "Show App Label", a.show_app_label),
+            menu::Entry::check("wnp_show_cover", "Show Album Cover", a.show_cover),
+            menu::Entry::check("wnp_neutral", "Neutral colors", a.neutral_colors),
+            menu::Entry::check("wnp_dark", "Dark mode", a.dark_mode),
+            menu::Entry::sub("Accent color", accent_menu),
+            menu::Entry::sub("Buttons color", buttons_menu),
+            menu::Entry::sub("Text color", text_menu),
+        ]
+    }
     fn np_bar_menu_entries(&self) -> Vec<menu::Entry> {
         let s = &self.config.settings;
         let width_cur = s.nowplaying_bar_width;
@@ -4305,7 +4382,7 @@ impl PalisadesApp {
             s.nowplaying_bar_hide_fullscreen,
         ));
         v.push(menu::Entry::item("np_unpin", "Unpin from taskbar"));
-        v.push(menu::Entry::item("np_edit", "Edit Properties..."));
+        v.push(menu::Entry::item("np_edit", "Edit Bar Settings..."));
         v
     }
     fn radio_settings_entries(&self) -> Vec<menu::Entry> {
@@ -4377,7 +4454,7 @@ impl PalisadesApp {
                 v.push(menu::Entry::sub("Media Source", self.np_source_entries()));
                 v.push(menu::Entry::sub(
                     "Media Settings...",
-                    self.np_media_settings_entries(),
+                    self.np_widget_media_settings_entries(custom),
                 ));
             }
             GadgetKind::Radio => {
@@ -4752,7 +4829,16 @@ impl PalisadesApp {
             _ => {}
         }
         let mut handled_custom = false;
-        if id.starts_with("clock_") || id.starts_with("sys_") || id.starts_with("postit_") {
+        if id.starts_with("wnp_") {
+            let settings = self.config.settings.clone();
+            let entry = self
+                .config
+                .settings
+                .island_widget_custom
+                .entry(island_custom_key(key))
+                .or_insert_with(|| serde_json::json!({}));
+            handled_custom = nowplaying::apply_custom_menu_action(entry, id, &settings);
+        } else if id.starts_with("clock_") || id.starts_with("sys_") || id.starts_with("postit_") {
             let entry = self
                 .config
                 .settings
@@ -9841,15 +9927,20 @@ impl PalisadesApp {
             let media_clone = self.media.clone();
             let media_cmd = self.media_cmd.clone();
             let thumb_clone = self.media_tex.clone();
-            let np_layout = self.config.settings.nowplaying_layout.clone();
+            // Apparence propre au widget bureau (custom) ; la barre de tâches
+            // garde ses propres réglages (settings.nowplaying_*). Tant qu'une
+            // option n'est pas modifiée sur le widget, elle reprend celle de
+            // la barre (comportement existant conservé).
+            let np_app = nowplaying::NpAppearance::resolve(&g.custom, &self.config.settings);
+            let np_layout = np_app.layout.clone();
             let (np_style, np_bg_c, np_fg_c, np_accent_c, np_buttons_c) = nowplaying::resolve_style(
-                &self.config.settings.nowplaying_style,
-                self.config.settings.nowplaying_neutral_colors,
-                self.config.settings.nowplaying_dark_mode,
-                &self.config.settings.nowplaying_bg_color,
-                &self.config.settings.nowplaying_text_color,
-                &self.config.settings.nowplaying_accent_color,
-                &self.config.settings.nowplaying_buttons_color,
+                &np_app.style,
+                np_app.neutral_colors,
+                np_app.dark_mode,
+                &np_app.bg_color,
+                &np_app.text_color,
+                &np_app.accent_color,
+                &np_app.buttons_color,
             );
             let np_radius = g
                 .custom
@@ -9888,10 +9979,10 @@ impl PalisadesApp {
                 .unwrap_or_else(|| Color32::from_white_alpha(90));
             let np_minimal = np_style == nowplaying::NpStyle::Minimal;
             let np_opts = nowplaying::NpOptions {
-                show_seek_bar: self.config.settings.nowplaying_show_seek_bar,
-                show_controls: self.config.settings.nowplaying_show_controls,
-                show_app_label: self.config.settings.nowplaying_show_app_label,
-                show_cover: self.config.settings.nowplaying_show_cover,
+                show_seek_bar: np_app.show_seek_bar,
+                show_controls: np_app.show_controls,
+                show_app_label: np_app.show_app_label,
+                show_cover: np_app.show_cover,
                 buttons: np_buttons_c,
                 style: np_style,
                 corner_radius: np_radius,
@@ -12204,9 +12295,41 @@ mod tests {
         assert!(app.dashboard_open);
         assert!(app.island_selected_widget.is_none());
         assert!(app.selected_container.is_none());
-        let gi = app.selected_gadget.expect("Now Playing sélectionné");
-        assert_eq!(app.config.gadgets[gi].kind, GadgetKind::NowPlaying);
-        assert!(matches!(app.dash_page, DashPage::Dashboard));
+        assert!(matches!(app.dash_page, DashPage::DeskSettings));
+    }
+
+    #[test]
+    fn nowplaying_widget_appearance_is_independent_from_taskbar_bar() {
+        let s = crate::core::config::Settings::default();
+        // Sans surcharge, le widget reprend l'apparence de la barre.
+        let empty = serde_json::json!({});
+        assert_eq!(
+            nowplaying::NpAppearance::resolve(&empty, &s),
+            nowplaying::NpAppearance::from_settings(&s)
+        );
+        // Modifier le widget (menu wnp_*) n'écrit que dans son custom.
+        let mut custom = serde_json::json!({});
+        let s_before = s.clone();
+        assert!(nowplaying::apply_custom_menu_action(&mut custom, "wnp_style:Mica", &s));
+        assert!(nowplaying::apply_custom_menu_action(&mut custom, "wnp_show_cover", &s));
+        assert!(nowplaying::apply_custom_menu_action(&mut custom, "wnp_accent:#FF0000", &s));
+        assert!(!nowplaying::apply_custom_menu_action(&mut custom, "np_style:Glass", &s));
+        assert_eq!(s.nowplaying_style, s_before.nowplaying_style);
+        assert_eq!(s.nowplaying_show_cover, s_before.nowplaying_show_cover);
+        assert_eq!(s.nowplaying_accent_color, s_before.nowplaying_accent_color);
+        let w = nowplaying::NpAppearance::resolve(&custom, &s);
+        assert_eq!(w.style, "Mica");
+        assert_eq!(w.show_cover, !s_before.nowplaying_show_cover);
+        assert_eq!(w.accent_color, "#FF0000");
+        // La barre de tâches garde l'apparence des réglages globaux.
+        let bar = nowplaying::NpAppearance::from_settings(&s);
+        assert_eq!(bar.style, s_before.nowplaying_style);
+        assert_eq!(bar.show_cover, s_before.nowplaying_show_cover);
+        // Les autres clés du custom (fond, rayon, en-tête) sont préservées.
+        custom["radius"] = serde_json::json!(22.9);
+        assert!(nowplaying::apply_custom_menu_action(&mut custom, "wnp_layout:Classic", &s));
+        assert_eq!(custom["radius"], serde_json::json!(22.9));
+        assert_eq!(custom["layout"], serde_json::json!("Classic"));
     }
 
     #[test]

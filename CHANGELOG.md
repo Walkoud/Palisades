@@ -1,5 +1,11 @@
 # Changelog
 
+### Now Playing : widget du bureau et barre des tâches indépendants (2026-12-29, 0.3.48)
+- **Widget Now Playing du bureau** : sa personnalisation (Layout, Style, Neutral colors, Dark mode, Seek Bar, Controls, App Label, Album Cover, Accent/Buttons/Text colors) est stockée dans le widget lui-même (`custom`) et ne touche plus la barre des tâches. Le panneau « Modifier les propriétés » du widget indique clairement qu'il ne règle que le widget du bureau, et le menu clic droit du widget (`Media Settings...`) modifie aussi uniquement ce widget.
+- **Barre Now Playing de la barre des tâches** : garde ses propres réglages globaux ; son clic droit > « Réglages de la barre... » ouvre désormais la page Desk Settings > « Barre Now Playing (barre des tâches) », complétée avec toutes les options de la barre (layout, style, couleurs, options d'affichage, largeur, hauteur, échelle, coins, pleine largeur, poignée de resize, masquage plein écran, centrage/reset).
+- Un widget sans réglage individuel reprend l'apparence de la barre (compatibilité avec les configs existantes).
+- 173 tests verts (+ 2 ignorés ; 1 nouveau test), vérifié en capture : widget Transparent/TaskbarSlim/vert à côté d'une barre Glass/Classic/orange.
+
 ### Now Playing : ligne blanche, menu clic droit et propriétés du widget (2026-12-29, 0.3.47)
 - **Ligne blanche au-dessus de la barre Now Playing** : la découpe de la 1re rangée de pixels est vérifiée à chaque frame (`GetWindowRgn`) et réappliquée dès que Windows la perd (Win+D, restack topmost, retour plein écran) ; même traitement pour les menus popup Island et Now Playing (fenêtre outil sans bordure DWM).
 - **Menu clic droit Now Playing** : menu compact et groupé (`Design >` avec Disposition, Style, visibilité et couleurs ; `Source de lecture >` ; largeur/hauteur/échelle/coins ; options), fin du doublon « Design », largeur du popup adaptée aux sous-menus imbriqués ; tient sur un écran 768 px de haut.
