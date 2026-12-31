@@ -7809,6 +7809,9 @@ impl PalisadesApp {
             self.menu_outside_since = None;
         }
         let primary_down = ctx.input(|i| i.pointer.primary_down());
+        if !primary_down {
+            self.resize_origin = None;
+        }
         let hide_items = self.config.settings.desktop_overlay_hidden;
         let curtain_ids: Vec<(usize, String)> = if hide_items {
             Vec::new()
@@ -9206,7 +9209,6 @@ impl PalisadesApp {
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 10.0), Pos2::new(corner.right() - 10.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                         p.line_segment([Pos2::new(corner.right() - 3.0, corner.bottom() - 16.0), Pos2::new(corner.right() - 16.0, corner.bottom() - 3.0)], Stroke::new(1.5, labels_c));
                                     }
-                                    let edge_accent = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 220);
                                     let mut edge_origin = |resp: &egui::Response, edge: ResizeEdge, cursor: egui::CursorIcon| {
                                         if resp.hovered() || resp.dragged() {
                                             ui.ctx().set_cursor_icon(cursor);
@@ -9221,24 +9223,12 @@ impl PalisadesApp {
                                     };
                                     let rl = ui.interact(left_edge, Id::new(("resize_l", idx)), Sense::drag());
                                     edge_origin(&rl, ResizeEdge::Left, egui::CursorIcon::ResizeHorizontal);
-                                    if rl.hovered() || rl.dragged() {
-                                        ui.painter().line_segment([Pos2::new(fx + 1.5, fy + 2.0), Pos2::new(fx + 1.5, fy + fh - 2.0)], Stroke::new(2.5, edge_accent));
-                                    }
                                     let rr = ui.interact(right_edge, Id::new(("resize_r", idx)), Sense::drag());
                                     edge_origin(&rr, ResizeEdge::Right, egui::CursorIcon::ResizeHorizontal);
-                                    if rr.hovered() || rr.dragged() {
-                                        ui.painter().line_segment([Pos2::new(fx + fw - 1.5, fy + 2.0), Pos2::new(fx + fw - 1.5, fy + fh - 2.0)], Stroke::new(2.5, edge_accent));
-                                    }
                                     let rt = ui.interact(top_edge, Id::new(("resize_t", idx)), Sense::drag());
                                     edge_origin(&rt, ResizeEdge::Top, egui::CursorIcon::ResizeVertical);
-                                    if rt.hovered() || rt.dragged() {
-                                        ui.painter().line_segment([Pos2::new(fx + 2.0, fy + 1.5), Pos2::new(fx + fw - 2.0, fy + 1.5)], Stroke::new(2.5, edge_accent));
-                                    }
                                     let rb = ui.interact(bottom_edge, Id::new(("resize_b", idx)), Sense::drag());
                                     edge_origin(&rb, ResizeEdge::Bottom, egui::CursorIcon::ResizeVertical);
-                                    if rb.hovered() || rb.dragged() {
-                                        ui.painter().line_segment([Pos2::new(fx + 2.0, fy + fh - 1.5), Pos2::new(fx + fw - 2.0, fy + fh - 1.5)], Stroke::new(2.5, edge_accent));
-                                    }
                                     let r = ui.interact(corner, Id::new(("resize", idx)), Sense::drag());
                                     edge_origin(&r, ResizeEdge::Corner, egui::CursorIcon::ResizeNwSe);
                                     let dragged_resp = [&rl, &rr, &rt, &rb, &r].into_iter().find(|x| x.dragged());

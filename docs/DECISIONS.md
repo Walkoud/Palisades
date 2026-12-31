@@ -764,3 +764,11 @@ Decision : dans `desktop_pointer`, un appui dans la zone d'un conteneur visible 
 Raison : bug rapporte : etirer un conteneur par le bas dessinait le rectangle de selection sur le bureau.
 
 Consequence : aucun changement de config ; version 0.3.55.
+
+## ADR-104 - Suppression de la surbrillance bleue des bords de conteneur (2026-12-31, accepte)
+
+Decision : retrait des traits bleus dessines au survol/drag des bords gauche/droit/haut/bas de conteneur ; seul le curseur de resize reste. `resize_origin` est remis a None des que le bouton primaire est relache.
+
+Raison : l'utilisateur voyait la barre bleue de surbrillance quand il etirait un conteneur par le bas et ne veut aucun trait dessine.
+
+Consequence : aucun changement de config ; version 0.3.56.

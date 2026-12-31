@@ -1,5 +1,10 @@
 # Changelog
 
+### Plus de barre bleue en étirant un conteneur (2026-12-31, 0.3.56)
+- Les traits bleus de surbrillance sur les bords gauche/droite/haut/bas des conteneurs (et pendant l'étirement) sont supprimés : étirer un conteneur ne dessine plus rien. Le curseur de redimensionnement reste affiché.
+- Le rectangle de sélection bureau ne se déclenche toujours pas sur les bords d'un conteneur ; l'état de resize est remis à zéro au relâchement de la souris.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Étirer un conteneur par le bas ne dessine plus de rectangle bureau (2026-12-31, 0.3.55)
 - Redimensionner un conteneur (bord bas ou coin) ne déclenche plus le rectangle de sélection sur le bureau. Les zones de bordure des conteneurs et les drags en cours (conteneur ou raccourci) bloquent le tracé bureau.
 - Vérifié : 176 tests verts, build release OK.
