@@ -1,5 +1,9 @@
 # Changelog
 
+### Corriger le conteneur source qui suit la souris pendant un drag de raccourci (2026-12-31, 0.3.54)
+- Pendant un glisser-déposer de raccourci, le conteneur source (ou la tuile Android) ne peut plus être déplacé par la même pression souris. Le raccourci se dépose proprement dans l'autre conteneur sans embarquer le conteneur d'origine.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Conteneurs et dossier Android : réorganiser les raccourcis librement (2026-12-31, 0.3.53)
 - **Glisser-déposer dans un conteneur ou le panneau Android ouvert** : on peut déposer un ou plusieurs raccourcis entre deux autres, au tout début ou à la fin. Un marqueur lumineux (ligne verticale en grille, ligne horizontale en liste/details) montre exactement où le raccourci sera inséré.
 - **Entre conteneurs** : déposer un raccourci dans un autre conteneur l'insère à la position visée (avant/après l'élément survolé) au lieu de toujours le coller à la fin.

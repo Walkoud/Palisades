@@ -8366,7 +8366,7 @@ impl PalisadesApp {
                             );
                         }
                     });
-                if drag_moved != Vec2::ZERO {
+                if drag_moved != Vec2::ZERO && self.shortcut_drag.is_none() {
                     let cc = &mut self.config.containers[idx];
                     cc.x = (cc.x + drag_moved.x).clamp(0.0, (sw - tile_w).max(0.0));
                     cc.y = (cc.y + drag_moved.y).clamp(0.0, (sh - tile_h).max(0.0));
@@ -9298,7 +9298,10 @@ impl PalisadesApp {
             // décalait le container du curseur à chaque reprise).
             let pointer_down = ctx.input(|i| i.pointer.primary_down());
             let continuing_drag = self.drag_origin.is_some() && pointer_down && was_dragging == Some(idx);
-            if (pos_delta != Vec2::ZERO || continuing_drag || (c.is_curtain_mode && drag_active)) && !c.is_locked {
+            if (pos_delta != Vec2::ZERO || continuing_drag || (c.is_curtain_mode && drag_active))
+                && !c.is_locked
+                && self.shortcut_drag.is_none()
+            {
                 if c.is_curtain_mode {
                     // Drag libre comme le .NET : on déplace la bande sur les deux axes,
                     // puis au relâchement (post-boucle) on ré-ancre au bord le plus proche.

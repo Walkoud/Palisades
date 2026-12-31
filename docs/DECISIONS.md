@@ -748,3 +748,11 @@ Decision : `shortcut_insertion_target` (app.rs) calcule, a partir de `container_
 Raison : demande utilisateur : pouvoir placer/deplacer les raccourcis des conteneurs et dossiers Android librement (entre deux, en premier, a la fin).
 
 Consequence : aucun changement de config ni de format ; 1 test supplementaire ; version 0.3.53.
+
+## ADR-102 - Bloquer le drag du conteneur pendant un drag de raccourci (2026-12-31, accepte)
+
+Decision : les raccourcis sont peints dans le meme widget egui que le conteneur, donc `drag_resp.dragged()` du conteneur reste vrai pendant un drag de raccourci. Le deplacement du conteneur (section classique et tuile Android) est desormais ignore tant que `shortcut_drag.is_some()`.
+
+Raison : bug rapporte : en glissant un raccourci d'un conteneur vers un autre, le conteneur source finissait par suivre la souris.
+
+Consequence : aucun changement de config ; version 0.3.54.
