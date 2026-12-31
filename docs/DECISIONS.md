@@ -772,3 +772,11 @@ Decision : retrait des traits bleus dessines au survol/drag des bords gauche/dro
 Raison : l'utilisateur voyait la barre bleue de surbrillance quand il etirait un conteneur par le bas et ne veut aucun trait dessine.
 
 Consequence : aucun changement de config ; version 0.3.56.
+
+## ADR-105 - Pas de rectangle de selection raccourcis sur les bords de resize (2026-12-31, accepte)
+
+Decision : dans `shortcut_pointer`, l'appui dans la zone de contenu d'un conteneur ne demarre `container_rect_sel` que si le pointeur n'est pas dans une bande de bord d'un conteneur redimensionnable non verrouille (14 px sur les cotes, 28 px dans le coin bas-droit), et `resize_origin` en cours annule `container_rect_sel`.
+
+Raison : le rectangle de selection des raccourcis (peint sur l'overlay) se declenchait en tirant le bord bas d'un conteneur et debordait sous celui-ci ; le correctif precedent visait le mauvais rectangle.
+
+Consequence : aucun changement de config ; version 0.3.57.

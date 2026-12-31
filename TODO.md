@@ -7,6 +7,7 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
 
 ### Fait
+- [x] Partie 142 - 0.3.57 : étirer un conteneur ne démarre plus le rectangle de sélection des raccourcis sur les bandes de redimensionnement (plus rien n'est dessiné sur l'overlay) ; 176 tests verts + build release OK
 - [x] Partie 141 - 0.3.56 : suppression des traits bleus de surbrillance des bords de conteneur (resize) et reset de resize_origin au relâchement ; 176 tests verts + build release OK
 - [x] Partie 140 - 0.3.55 : étirer un conteneur par le bas ne déclenche plus le rectangle de sélection du bureau (zone conteneur + drag/resize en cours bloquent le tracé) ; 176 tests verts + build release OK
 - [x] Partie 139 - 0.3.54 : un drag de raccourci ne déplace plus le conteneur source (ou la tuile Android) avec la souris ; 176 tests verts + build release OK

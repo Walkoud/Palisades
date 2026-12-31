@@ -2228,14 +2228,50 @@ impl PalisadesApp {
                     });
                 }
             } else if let Some(ci) = self.shortcut_content_zone_at(pos) {
-                self.container_rect_sel = Some((ci, pos, pos));
-                self.container_selected.remove(&ci);
-                self.selected_item = None;
-                self.desktop_selected.clear();
-                self.overlay_sel_container = None;
+                // Ne pas démarrer le rectangle de sélection de raccourcis sur
+                // les bandes de redimensionnement d'un conteneur (sinon étirer
+                // le bord bas dessine un rectangle sur l'overlay).
+                let on_resize_edge = self
+                    .config
+                    .containers
+                    .get(ci)
+                    .map(|c| {
+                        if c.is_android_folder || c.is_locked {
+                            return false;
+                        }
+                        let r = if c.is_curtain_mode {
+                            let (x, y, w, h) =
+                                overlay::container_rect(c, true, sw, sh, overlay_work_bottom(sh));
+                            Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+                        } else {
+                            let h = if c.is_expanded {
+                                c.height
+                            } else {
+                                c.collapsed_height.max(36.0)
+                            };
+                            Rect::from_min_size(Pos2::new(c.x, c.y), Vec2::new(c.width, h))
+                        };
+                        let near_left = pos.x <= r.left() + 14.0;
+                        let near_top = pos.y <= r.top() + 14.0;
+                        let near_bottom = pos.y >= r.bottom() - 14.0;
+                        let near_right = pos.x >= r.right() - 14.0;
+                        let near_corner = pos.x >= r.right() - 28.0 && pos.y >= r.bottom() - 28.0;
+                        near_left || near_top || near_bottom || near_right || near_corner
+                    })
+                    .unwrap_or(false);
+                if !on_resize_edge && self.resize_origin.is_none() {
+                    self.container_rect_sel = Some((ci, pos, pos));
+                    self.container_selected.remove(&ci);
+                    self.selected_item = None;
+                    self.desktop_selected.clear();
+                    self.overlay_sel_container = None;
+                }
             }
         }
         if down {
+            if self.resize_origin.is_some() {
+                self.container_rect_sel = None;
+            }
             if let Some((ci, start, _end)) = self.container_rect_sel {
                 self.container_rect_sel = Some((ci, start, pos));
                 let r = Rect::from_two_pos(start, pos);
@@ -14233,7 +14269,7 @@ mod tests {
         let r0 = rects[0].1;
         let r1 = rects[1].1;
         // Rectangle tracé depuis le bas vide du conteneur vers les 2 premiers items.
-        let start = Pos2::new(r0.left() + 2.0, zone.bottom() - 4.0);
+        let start = Pos2::new(r0.center().x, zone.bottom() - 10.0);
         let end = Pos2::new(r1.right() - 2.0, r0.top() + 2.0);
         let _ = test_frame_events(&ctx, size, vec![ev_move(start)], |ui| app.overlay_frame(ui.ctx()));
         let _ = test_frame_events(&ctx, size, vec![ev_move(start), ev_btn(start, true)], |ui| {

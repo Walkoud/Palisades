@@ -1,5 +1,9 @@
 # Changelog
 
+### Étirer un conteneur ne déclenche plus le rectangle de sélection des raccourcis (2026-12-31, 0.3.57)
+- Le vrai coupable du tracé sur l'overlay était le rectangle de sélection des raccourcis : sur les bandes de redimensionnement (surtout le bas), l'appui démarrait aussi ce rectangle, qui débordait sous le conteneur. Les zones de bord (16 px) d'un conteneur redimensionnable ne démarrent plus ce rectangle, et un resize en cours l'annule.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Plus de barre bleue en étirant un conteneur (2026-12-31, 0.3.56)
 - Les traits bleus de surbrillance sur les bords gauche/droite/haut/bas des conteneurs (et pendant l'étirement) sont supprimés : étirer un conteneur ne dessine plus rien. Le curseur de redimensionnement reste affiché.
 - Le rectangle de sélection bureau ne se déclenche toujours pas sur les bords d'un conteneur ; l'état de resize est remis à zéro au relâchement de la souris.
