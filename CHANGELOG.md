@@ -1,5 +1,9 @@
 # Changelog
 
+### Étirer un conteneur par le bas ne dessine plus de rectangle bureau (2026-12-31, 0.3.55)
+- Redimensionner un conteneur (bord bas ou coin) ne déclenche plus le rectangle de sélection sur le bureau. Les zones de bordure des conteneurs et les drags en cours (conteneur ou raccourci) bloquent le tracé bureau.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Corriger le conteneur source qui suit la souris pendant un drag de raccourci (2026-12-31, 0.3.54)
 - Pendant un glisser-déposer de raccourci, le conteneur source (ou la tuile Android) ne peut plus être déplacé par la même pression souris. Le raccourci se dépose proprement dans l'autre conteneur sans embarquer le conteneur d'origine.
 - Vérifié : 176 tests verts, build release OK.

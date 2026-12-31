@@ -5432,6 +5432,24 @@ impl PalisadesApp {
                 i.pointer.secondary_pressed(),
             )
         });
+        // Un conteneur est en cours de drag/resize ou un raccourci est glissé :
+        // ne jamais dessiner de rectangle de sélection bureau par-dessus.
+        let wb_hit = overlay_work_bottom(sh);
+        let container_zone = !self.suspended
+            && self.config.containers.iter().filter(|c| c.is_visible).any(|c| {
+                let open = self.open_curtains.contains(&c.id);
+                let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb_hit);
+                Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh))
+                    .expand(10.0)
+                    .contains(pos)
+            });
+        let container_busy = self.resize_origin.is_some()
+            || self.shortcut_drag.is_some()
+            || self.dragging;
+        let on_overlay_ui = on_overlay_ui || container_zone || container_busy;
+        if container_busy {
+            self.draw_rect = None;
+        }
         // Double-clic (bouton configurable dans Desk Settings) sur le bureau
         // vide : masque/affiche conteneurs et raccourcis de l'overlay.
         let toggle_key = crate::core::config::desktop_toggle_button_key(

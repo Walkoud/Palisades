@@ -756,3 +756,11 @@ Decision : les raccourcis sont peints dans le meme widget egui que le conteneur,
 Raison : bug rapporte : en glissant un raccourci d'un conteneur vers un autre, le conteneur source finissait par suivre la souris.
 
 Consequence : aucun changement de config ; version 0.3.54.
+
+## ADR-103 - Pas de rectangle de selection bureau pendant le resize d'un conteneur (2026-12-31, accepte)
+
+Decision : dans `desktop_pointer`, un appui dans la zone d'un conteneur visible (bords compris, marge 10 px) ou pendant un drag/resize de conteneur, un drag de raccourci ou un drag de conteneur actif est traite comme UI overlay : aucun rectangle de selection bureau n'est demarre et un rectangle en cours est annule.
+
+Raison : bug rapporte : etirer un conteneur par le bas dessinait le rectangle de selection sur le bureau.
+
+Consequence : aucun changement de config ; version 0.3.55.
