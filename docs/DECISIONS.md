@@ -740,3 +740,11 @@ Decision : `dwm::enforce_tool_window` appelle `ITaskbarList::DeleteTab(hwnd)` (a
 Raison : capture utilisateur montrant l'info-bulle « Palisades Now Playing » au-dessus de la barre en revenant au bureau depuis un plein ecran.
 
 Consequence : aucune config modifiee ; `cargo check` OK ; build/tests non lances localement ; version 0.3.52.
+
+## ADR-101 - Reorganisation des raccourcis dans les conteneurs et le dossier Android (2026-12-31, accepte)
+
+Decision : `shortcut_insertion_target` (app.rs) calcule, a partir de `container_content_rects` et `container_item_rects` (ordre d'affichage = ordre de `shortcuts`), le conteneur cible et l'index d'insertion avant retrait des elements deplaces, plus un marqueur ecran (ligne verticale en grille, horizontale en liste). `shortcut_pointer` met a jour `shortcut_insert` chaque frame pour afficher le marqueur ; `finish_shortcut_drag` retire les elements deplaces, ajuste l'index (nombre d'elements retires avant l'index) et insere a la position visee, y compris entre deux conteneurs ou depuis un portail vers un conteneur. Les portails disque ne sont pas reordonnes. Le menu clic droit d'un raccourci ajoute Deplacer au debut / Monter / Descendre / Deplacer a la fin.
+
+Raison : demande utilisateur : pouvoir placer/deplacer les raccourcis des conteneurs et dossiers Android librement (entre deux, en premier, a la fin).
+
+Consequence : aucun changement de config ni de format ; 1 test supplementaire ; version 0.3.53.

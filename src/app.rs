@@ -700,6 +700,9 @@ struct PalisadesApp {
     shortcut_drag: Option<ShortcutDrag>,
     /// Conteneur survolé comme cible de dépôt pendant un drag de raccourcis.
     shortcut_drop_target: Option<usize>,
+    /// Point d'insertion entre deux raccourcis pendant un drag :
+    /// (conteneur, index d'insertion avant retrait, marqueur écran).
+    shortcut_insert: Option<(usize, usize, Rect)>,
     /// Rectangles écran des raccourcis dessinés cette frame (idx -> [(orig, rect)]).
     container_item_rects: HashMap<usize, Vec<(usize, Rect)>>,
     /// Zone de contenu (marquee) de chaque conteneur / panneau Android.
@@ -1453,6 +1456,116 @@ impl PalisadesApp {
         }
         None
     }
+    /// Position d'insertion d'un drag de raccourcis dans un conteneur (ou le
+    /// panneau Android ouvert) : (conteneur, index avant retrait des éléments
+    /// déplacés, marqueur écran). `None` hors zone de contenu ou portail.
+    fn shortcut_insertion_target(
+        &self,
+        pos: Pos2,
+        drag: &ShortcutDrag,
+    ) -> Option<(usize, usize, Rect)> {
+        let mut target: Option<usize> = None;
+        if let Some((ci, pr)) = self.android_panel_rect {
+            if pr.contains(pos)
+                && self.container_content_rects.get(&ci).is_some_and(|z| z.contains(pos))
+            {
+                target = Some(ci);
+            }
+        }
+        if target.is_none() {
+            for ci in (0..self.config.containers.len()).rev() {
+                if let Some(z) = self.container_content_rects.get(&ci) {
+                    if z.contains(pos) {
+                        target = Some(ci);
+                        break;
+                    }
+                }
+            }
+        }
+        let ti = target?;
+        let c = self.config.containers.get(ti)?;
+        if !c.folder_portal_path.trim().is_empty() {
+            return None;
+        }
+        let zone = *self.container_content_rects.get(&ti)?;
+        let drag_set: HashSet<usize> = drag.indices.iter().copied().collect();
+        let rects: Vec<(usize, Rect)> = self
+            .container_item_rects
+            .get(&ti)
+            .map(|v| {
+                v.iter()
+                    .filter(|(orig, _)| !(ti == drag.source && drag_set.contains(orig)))
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if rects.is_empty() {
+            if ti == drag.source && c.shortcuts.len() <= drag.indices.len() {
+                return None;
+            }
+            // Conteneur vide : insertion au début, marqueur en haut à gauche.
+            let marker = Rect::from_min_max(
+                Pos2::new(zone.left() + 4.0, zone.top() + 3.0),
+                Pos2::new(
+                    (zone.left() + 120.0).min(zone.right() - 4.0),
+                    zone.top() + 7.0,
+                ),
+            );
+            return Some((ti, 0, marker));
+        }
+        // Élément le plus proche : insertion avant ou après selon la position.
+        let mut best_i = 0usize;
+        let mut best_d = f32::MAX;
+        let mut before = true;
+        for (i, (_orig, r)) in rects.iter().enumerate() {
+            if r.contains(pos) {
+                best_i = i;
+                before = pos.x < r.center().x;
+                break;
+            }
+            let d = (pos - r.center()).length_sq();
+            if d < best_d {
+                best_d = d;
+                best_i = i;
+                before = pos.y < r.top() || (pos.y <= r.bottom() && pos.x < r.center().x);
+            }
+        }
+        let disp_pos = if before { best_i } else { best_i + 1 };
+        let insert_idx = if disp_pos < rects.len() {
+            rects[disp_pos].0
+        } else {
+            rects.last().map(|(o, _)| *o + 1).unwrap_or(0)
+        }
+        .min(c.shortcuts.len());
+        let anchor_i = if disp_pos < rects.len() {
+            disp_pos
+        } else {
+            rects.len() - 1
+        };
+        let anchor = rects[anchor_i].1;
+        let marker = if anchor.width() > anchor.height() * 1.6 {
+            let y = if before {
+                anchor.top() - 2.0
+            } else {
+                anchor.bottom() + 2.0
+            };
+            Rect::from_min_max(
+                Pos2::new(anchor.left(), y - 2.0),
+                Pos2::new(anchor.right(), y + 2.0),
+            )
+        } else {
+            let x = if before {
+                anchor.left() - 4.0
+            } else {
+                anchor.right() + 4.0
+            };
+            Rect::from_min_max(
+                Pos2::new(x - 2.0, anchor.top()),
+                Pos2::new(x + 2.0, anchor.bottom()),
+            )
+        };
+        Some((ti, insert_idx, marker))
+    }
     fn container_frame_rect(&self, ci: usize, sw: f32, sh: f32) -> Option<Rect> {
         let c = self.config.containers.get(ci)?;
         if c.is_android_folder {
@@ -1858,17 +1971,53 @@ impl PalisadesApp {
                 .map(|&i| self.config.containers[src].shortcuts[i].clone())
                 .collect()
         };
+        let insert_hint = self.shortcut_insertion_target(pos, drag);
         let container_target = self.shortcut_drop_target_at(pos, sw, sh);
         let target = if let Some(ti) = container_target {
-            if ti == src || ti >= self.config.containers.len() {
+            if ti >= self.config.containers.len() {
                 return;
             }
-            if !self.config.containers[ti].folder_portal_path.trim().is_empty() {
+            if ti == src {
+                // Dépôt dans son propre conteneur : réordonnancement si le
+                // pointeur est dans la zone de contenu (entre deux raccourcis).
+                if !src_portal && insert_hint.as_ref().is_some_and(|(h, _, _)| *h == ti) {
+                    DropTarget::Container(ti)
+                } else {
+                    return;
+                }
+            } else if !self.config.containers[ti].folder_portal_path.trim().is_empty() {
                 DropTarget::Portal(ti)
             } else {
                 DropTarget::Container(ti)
             }
         } else {
+            if !src_portal && insert_hint.as_ref().is_some_and(|(h, _, _)| *h == src) {
+                // Panneau Android ouvert : le pointeur est dans le panneau,
+                // hors de la tuile, donc pas dans shortcut_drop_target_at.
+                let ti = src;
+                let hint_idx = insert_hint.map(|(_, i, _)| i);
+                let mut moved = Vec::new();
+                for &orig in idxs.iter().rev() {
+                    if orig < self.config.containers[src].shortcuts.len() {
+                        moved.push(self.config.containers[src].shortcuts.remove(orig));
+                    }
+                }
+                moved.reverse();
+                let at0 = hint_idx
+                    .map(|idx| {
+                        let removed_before = idxs.iter().filter(|&&o| o < idx).count();
+                        idx.saturating_sub(removed_before)
+                    })
+                    .unwrap_or(self.config.containers[ti].shortcuts.len());
+                for (k, it) in moved.into_iter().enumerate() {
+                    let at = (at0 + k).min(self.config.containers[ti].shortcuts.len());
+                    self.config.containers[ti].shortcuts.insert(at, it);
+                }
+                self.container_selected.remove(&src);
+                self.selected_item = None;
+                self.mark_dirty();
+                return;
+            }
             match self.desktop_icon_drop_target_at(pos, &HashSet::new()) {
                 Some(t) => t,
                 None => {
@@ -1902,17 +2051,47 @@ impl PalisadesApp {
         };
         match target {
             DropTarget::Container(ti) => {
+                let hint_idx = insert_hint
+                    .as_ref()
+                    .filter(|(h, _, _)| *h == ti)
+                    .map(|(_, i, _)| *i);
                 if src_portal {
-                    self.config.containers[ti].shortcuts.extend(items);
+                    if let Some(idx) = hint_idx {
+                        let at0 = idx.min(self.config.containers[ti].shortcuts.len());
+                        for (k, it) in items.into_iter().enumerate() {
+                            let at = (at0 + k).min(self.config.containers[ti].shortcuts.len());
+                            self.config.containers[ti].shortcuts.insert(at, it);
+                        }
+                    } else {
+                        self.config.containers[ti].shortcuts.extend(items);
+                    }
                 } else {
                     let mut moved = Vec::new();
                     for &orig in idxs.iter().rev() {
-                        moved.push(self.config.containers[src].shortcuts.remove(orig));
+                        if orig < self.config.containers[src].shortcuts.len() {
+                            moved.push(self.config.containers[src].shortcuts.remove(orig));
+                        }
                     }
                     moved.reverse();
-                    self.config.containers[ti].shortcuts.extend(moved);
+                    if let Some(idx) = hint_idx {
+                        let at0 = if ti == src {
+                            let removed_before = idxs.iter().filter(|&&o| o < idx).count();
+                            idx.saturating_sub(removed_before)
+                        } else {
+                            idx
+                        };
+                        for (k, it) in moved.into_iter().enumerate() {
+                            let at = (at0 + k).min(self.config.containers[ti].shortcuts.len());
+                            self.config.containers[ti].shortcuts.insert(at, it);
+                        }
+                    } else {
+                        self.config.containers[ti].shortcuts.extend(moved);
+                    }
                 }
                 self.container_selected.remove(&src);
+                if ti != src {
+                    self.container_selected.remove(&ti);
+                }
                 self.selected_item = None;
                 self.mark_dirty();
             }
@@ -2087,6 +2266,12 @@ impl PalisadesApp {
         } else {
             None
         };
+        let insert_now = if let Some(d) = self.shortcut_drag.as_ref().filter(|d| d.moved) {
+            self.shortcut_insertion_target(pos, d)
+        } else {
+            None
+        };
+        self.shortcut_insert = insert_now;
         if released {
             if let Some((ci, start, end)) = self.container_rect_sel.take() {
                 let r = Rect::from_two_pos(start, end);
@@ -2117,6 +2302,7 @@ impl PalisadesApp {
                 }
             }
             self.shortcut_drop_target = None;
+            self.shortcut_insert = None;
         }
     }
     fn paint_shortcut_interactions(&self, ctx: &egui::Context, sw: f32, sh: f32) {
@@ -2153,6 +2339,18 @@ impl PalisadesApp {
                             egui::StrokeKind::Inside,
                         );
                     }
+                }
+                if let Some((_ti, _idx, marker)) = self.shortcut_insert {
+                    let p = ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        Id::new("shortcut_insert_marker"),
+                    ));
+                    p.rect_filled(
+                        marker.expand(1.5),
+                        CornerRadius::same(4),
+                        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 80),
+                    );
+                    p.rect_filled(marker, CornerRadius::same(2), Color32::WHITE);
                 }
                 let p = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -3490,6 +3688,7 @@ impl PalisadesApp {
             container_rect_sel: None,
             shortcut_drag: None,
             shortcut_drop_target: None,
+            shortcut_insert: None,
             container_item_rects: HashMap::new(),
             container_content_rects: HashMap::new(),
             android_panel_rect: None,
@@ -3912,6 +4111,28 @@ impl PalisadesApp {
                             self.undo_delete = Some((im.container, removed, orig));
                             self.selected_item = None;
                             self.mark_dirty();
+                        }
+                    }
+                }
+            }
+            "move_first" | "move_last" | "move_prev" | "move_next" => {
+                if let Some(orig) = im.orig {
+                    if let Some(c) = self.config.containers.get_mut(im.container) {
+                        let n = c.shortcuts.len();
+                        if orig < n && n > 1 {
+                            let to = match id {
+                                "move_first" => 0,
+                                "move_last" => n - 1,
+                                "move_prev" => orig.saturating_sub(1),
+                                _ => (orig + 1).min(n - 1),
+                            };
+                            if to != orig {
+                                let it = c.shortcuts.remove(orig);
+                                c.shortcuts.insert(to, it);
+                                self.selected_item = Some((im.container, to));
+                                self.container_selected.remove(&im.container);
+                                self.mark_dirty();
+                            }
                         }
                     }
                 }
@@ -10473,6 +10694,21 @@ impl PalisadesApp {
                 entries.push(menu::Entry::item("copypath", "Copy path"));
                 entries.push(menu::Entry::item("copy", "Copy"));
             }
+            if let Some(orig) = im.orig {
+                if let Some(c) = self.config.containers.get(im.container) {
+                    if c.folder_portal_path.trim().is_empty() && c.shortcuts.len() > 1 {
+                        entries.push(menu::Entry::sep());
+                        if orig > 0 {
+                            entries.push(menu::Entry::item("move_first", "Move to beginning"));
+                            entries.push(menu::Entry::item("move_prev", "Move up"));
+                        }
+                        if orig + 1 < c.shortcuts.len() {
+                            entries.push(menu::Entry::item("move_next", "Move down"));
+                            entries.push(menu::Entry::item("move_last", "Move to end"));
+                        }
+                    }
+                }
+            }
             entries.push(menu::Entry::item("delete", "Delete"));
             if !path.is_empty() {
                 entries.push(menu::Entry::sep());
@@ -14304,6 +14540,141 @@ mod tests {
         assert!(portal_dst.join("movie.txt").is_file());
         assert!(!portal_src.join("movie.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shortcut_drag_reorders_and_inserts_between_items() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c0 = Container::default();
+        c0.id = "drag-reorder-c0".into();
+        c0.name = "C0".into();
+        c0.x = 10.0;
+        c0.y = 10.0;
+        c0.width = 400.0;
+        c0.height = 200.0;
+        c0.is_expanded = true;
+        c0.is_visible = true;
+        for n in ["A", "B", "C"] {
+            c0.shortcuts.push(Item {
+                name: n.into(),
+                target_path: format!("{}.exe", n),
+                ..Default::default()
+            });
+        }
+        cfg.containers.push(c0);
+        let mut c1 = Container::default();
+        c1.id = "drag-reorder-c1".into();
+        c1.name = "C1".into();
+        c1.x = 500.0;
+        c1.y = 10.0;
+        c1.width = 400.0;
+        c1.height = 200.0;
+        c1.is_expanded = true;
+        c1.is_visible = true;
+        for n in ["X", "Y"] {
+            c1.shortcuts.push(Item {
+                name: n.into(),
+                target_path: format!("{}.exe", n),
+                ..Default::default()
+            });
+        }
+        cfg.containers.push(c1);
+        let mut app = PalisadesApp::for_test(cfg);
+        let names = |app: &PalisadesApp, ci: usize| -> Vec<String> {
+            app.config.containers[ci]
+                .shortcuts
+                .iter()
+                .map(|i| i.name.clone())
+                .collect()
+        };
+        // Simule le rendu : zones de contenu + rectangles des items (grille).
+        app.container_content_rects.insert(
+            0,
+            Rect::from_min_max(Pos2::new(10.0, 40.0), Pos2::new(410.0, 210.0)),
+        );
+        app.container_content_rects.insert(
+            1,
+            Rect::from_min_max(Pos2::new(500.0, 40.0), Pos2::new(900.0, 210.0)),
+        );
+        app.container_item_rects.insert(
+            0,
+            vec![
+                (0, Rect::from_min_max(Pos2::new(20.0, 50.0), Pos2::new(100.0, 130.0))),
+                (1, Rect::from_min_max(Pos2::new(110.0, 50.0), Pos2::new(190.0, 130.0))),
+                (2, Rect::from_min_max(Pos2::new(200.0, 50.0), Pos2::new(280.0, 130.0))),
+            ],
+        );
+        app.container_item_rects.insert(
+            1,
+            vec![
+                (0, Rect::from_min_max(Pos2::new(510.0, 50.0), Pos2::new(590.0, 130.0))),
+                (1, Rect::from_min_max(Pos2::new(600.0, 50.0), Pos2::new(680.0, 130.0))),
+            ],
+        );
+        // A déposé entre B et C dans son propre conteneur -> B A C.
+        let pos_between_bc = Pos2::new(195.0, 90.0);
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(60.0, 90.0),
+                pos: pos_between_bc,
+                moved: true,
+            },
+            pos_between_bc,
+            1280.0,
+            720.0,
+        );
+        assert_eq!(names(&app, 0), vec!["B", "A", "C"]);
+        // B déposé à la fin (après C) -> A C B.
+        let pos_end = Pos2::new(330.0, 90.0);
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(60.0, 90.0),
+                pos: pos_end,
+                moved: true,
+            },
+            pos_end,
+            1280.0,
+            720.0,
+        );
+        assert_eq!(names(&app, 0), vec!["A", "C", "B"]);
+        // A déposé en premier (avant C ? non : avant A lui-même ne change rien ;
+        // on déplace C avant A) -> C A B.
+        let pos_first = Pos2::new(25.0, 90.0);
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![1],
+                start: Pos2::new(60.0, 90.0),
+                pos: pos_first,
+                moved: true,
+            },
+            pos_first,
+            1280.0,
+            720.0,
+        );
+        assert_eq!(names(&app, 0), vec!["C", "A", "B"]);
+        // C déposé dans l'autre conteneur, avant Y -> X C Y ; retiré de C0.
+        let pos_other = Pos2::new(604.0, 90.0);
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(60.0, 90.0),
+                pos: pos_other,
+                moved: true,
+            },
+            pos_other,
+            1280.0,
+            720.0,
+        );
+        assert_eq!(names(&app, 0), vec!["A", "B"]);
+        assert_eq!(names(&app, 1), vec!["X", "C", "Y"]);
     }
 
     #[test]

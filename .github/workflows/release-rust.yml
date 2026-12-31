@@ -62,7 +62,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.52
+          name: Palisades Rust 0.3.53
           body: |
             Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
 
@@ -73,6 +73,7 @@ jobs:
             - Now Playing personnalisable à fond : couleurs adaptatives depuis la pochette de l'album (moyenne/dominante/vive/douce/sombre/claire, intensité, assombrissement du fond, application au fond/texte/accent/boutons/bordure/halo), pochette libre (hauteur pleine, taille, format largeur/hauteur non carré, arrondi, halo et couleur, bordure et couleur, ombre), 5 styles de boutons (Glass, Solid, Outline, Flat, Neon) + taille des boutons, taille du texte, épaisseur de la barre de progression ; fond personnalisé désormais réellement appliqué (couleur + opacité, remise à 100 % automatique si opacité 0)
             - Barre Now Playing de la barre des tâches : mêmes options avancées (couleurs adaptatives de l'album, pochette pleine hauteur/non carrée/halo/bordure/ombre, 5 styles de boutons + taille, taille du texte et de la progression, opacité du fond, bordure personnalisée) dans Desk Settings > Now Playing Bar (taskbar)
             - Retour d'une appli plein écran : plus d'info-bulle Windows « Palisades Now Playing » au-dessus de la barre (fenêtre retirée de la barre des tâches via ITaskbarList::DeleteTab et style fenêtre outil réaffirmé immédiatement)
+            - Conteneurs et dossier Android : réorganisation des raccourcis par glisser-déposer (entre deux raccourcis, au début ou à la fin, avec marqueur d'insertion), dépôt entre deux raccourcis d'un autre conteneur, et menu clic droit « Déplacer au début / Monter / Descendre / Déplacer à la fin »
 
             - Now Playing : barre et widgets adaptés à toutes les résolutions/DPI, styles minimalistes (Minimal, TaskbarSlim, Compact) avec largeur/hauteur/coins arrondis et échelle de contenu, déplacement/étirement sur la barre des tâches, retour fiable après Win+D
             - Barre Now Playing épinglée : ancrée SUR la barre des tâches (même hauteur, collée au bas de l'écran) au lieu de flotter au-dessus

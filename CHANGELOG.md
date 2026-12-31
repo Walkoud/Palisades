@@ -1,5 +1,12 @@
 # Changelog
 
+### Conteneurs et dossier Android : réorganiser les raccourcis librement (2026-12-31, 0.3.53)
+- **Glisser-déposer dans un conteneur ou le panneau Android ouvert** : on peut déposer un ou plusieurs raccourcis entre deux autres, au tout début ou à la fin. Un marqueur lumineux (ligne verticale en grille, ligne horizontale en liste/details) montre exactement où le raccourci sera inséré.
+- **Entre conteneurs** : déposer un raccourci dans un autre conteneur l'insère à la position visée (avant/après l'élément survolé) au lieu de toujours le coller à la fin.
+- **Menu clic droit d'un raccourci** (conteneurs normaux et Android) : `Déplacer au début`, `Monter`, `Descendre`, `Déplacer à la fin`.
+- Les conteneurs portails (dossier lié au disque) gardent l'ordre du dossier ; le glisser-déposer vers un portail ou le bureau ne change pas.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Now Playing : plus d'info-bulle Windows au retour du plein écran (2026-12-29, 0.3.52)
 - Au retour d'une application plein écran, la barre Now Playing pouvait afficher brièvement l'info-bulle Windows « Palisades Now Playing » (icône + titre) avant qu'elle ne disparaisse. Correction : la fenêtre est retirée de la barre des tâches (`ITaskbarList::DeleteTab`) à chaque réapplication du style fenêtre outil, et ce style est réaffirmé immédiatement après chaque rendu de la barre (au lieu d'attendre le housekeeping de 2 s).
 - `cargo check` OK ; build et tests non lancés (à valider par la CI de release).
