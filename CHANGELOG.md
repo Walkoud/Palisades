@@ -1,5 +1,9 @@
 # Changelog
 
+### Barre Now Playing de nouveau au-dessus de la barre des tâches après Démarrer (2027-01-01, 0.3.60)
+- Le menu Démarrer / la recherche ne change pas toujours la fenêtre au premier plan et active la bande de z-order de la taskbar : la barre Now Playing passait dessous. Elle est désormais propriétaire liée à Shell_TrayWnd (même bande que la barre des tâches), donc elle reste visible au-dessus pendant et après le menu Démarrer ; hook WinEvent show/hide shell en renfort pour réaffirmer la position.
+- 176 tests verts + build release OK.
+
 ### Choisir les boutons de transport affichés dans Now Playing (2027-01-01, 0.3.59)
 - Now Playing widget bureau et barre des tâches : trois switches indépendants `Afficher le bouton Reculer`, `Afficher le bouton Lecture/Pause`, `Afficher le bouton Avancer`. On peut donc retirer un seul bouton, garder seulement Reculer, les deux Reculer+Avancer, etc. Les boutons restants se replacent automatiquement et le texte reprend la place libérée.
 - 176 tests verts + build release OK.

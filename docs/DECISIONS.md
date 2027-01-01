@@ -804,3 +804,11 @@ Decision : ajout de `show_prev`, `show_play`, `show_next` (defaut true) dans `Np
 Raison : demande utilisateur de pouvoir retirer ou garder individuellement Reculer / Lecture / Avancer.
 
 Consequence : aucun changement de config casse ; version 0.3.59.
+
+## ADR-109 - Rehaussement de la barre Now Playing sur evenements show/hide du shell (2027-01-01, accepte)
+
+Decision : `install_foreground_hook` (dwm.rs) installe aussi un hook WinEvent `EVENT_OBJECT_SHOW..EVENT_OBJECT_HIDE` ; `shell_zorder_proc` lève `SHELL_ZORDER_EVENT` quand une fenêtre de classe shell (Windows.UI.Core.CoreWindow, XamlExplorerHostIslandWindow, Shell_TrayWnd, Shell_SecondaryTrayWnd, MultitaskingViewFrame) s'affiche/se masque. La boucle UI traite cet événement comme un changement de premier plan : `raise_floating_windows()` immédiat puis 4 réaffirmations (180/440/700/960 ms). Surtout, `adopt_taskbar_owner("Palisades Now Playing")` (appelé chaque frame quand la barre est visible) met Shell_TrayWnd comme propriétaire (`GWLP_HWNDPARENT`) de la barre : elle passe dans la même bande de z-order que la taskbar et reste au-dessus quand Start/Search active cette bande (HWND_TOPMOST seul ne suffit pas).
+
+Raison : l'ouverture/fermeture du menu Démarrer via le bouton de la barre des tâches ne change pas toujours la fenêtre au premier plan, donc le hook foreground ne se déclenchait pas et la barre restait sous la barre des tâches jusqu'au clic sur une autre fenêtre.
+
+Consequence : aucun changement de config ; version 0.3.60.

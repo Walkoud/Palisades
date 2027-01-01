@@ -74,6 +74,39 @@ fn find_by_title(title: &str) -> Option<windows::Win32::Foundation::HWND> {
     Some(hwnd)
 }
 
+/// Donne la barre des taches (Shell_TrayWnd) comme proprietaire a une fenetre
+/// flottante : Windows place ainsi la fenetre dans la meme bande de z-order que
+/// la taskbar et elle reste visible quand le menu Demarrer / la recherche
+/// active la taskbar (un simple HWND_TOPMOST ne suffit pas face a cette bande).
+pub fn adopt_taskbar_owner(title: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, HWND_TOPMOST};
+    let Some(h) = find_by_title(title) else {
+        return;
+    };
+    let cls: Vec<u16> = "Shell_TrayWnd".encode_utf16().chain(std::iter::once(0)).collect();
+    let Ok(tray) = (unsafe { FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) }) else {
+        return;
+    };
+    if tray.0.is_null() {
+        return;
+    }
+    unsafe {
+        let cur = GetWindowLongPtrW(h, GWLP_HWNDPARENT);
+        if cur != tray.0 as isize {
+            let _ = SetWindowLongPtrW(h, GWLP_HWNDPARENT, tray.0 as isize);
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
 pub fn log_line(msg: &str) {
     embed_log(msg);
 }
@@ -1044,9 +1077,52 @@ pub fn take_minimize_event() -> bool {
 /// au-dessus du bureau tout de suite, pas au prochain tick de 2 s).
 static FOREGROUND_EVENT: AtomicBool = AtomicBool::new(false);
 static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
+/// Le shell (menu Demarrer, recherche, barre des taches) a affiche/masque une
+/// fenetre : il a pu repasser au-dessus de nos viewports topmost.
+static SHELL_ZORDER_EVENT: AtomicBool = AtomicBool::new(false);
+static SHELL_ZORDER_HOOK: AtomicIsize = AtomicIsize::new(0);
 
 pub fn take_foreground_event() -> bool {
     FOREGROUND_EVENT.swap(false, Ordering::Relaxed)
+}
+
+pub fn take_shell_zorder_event() -> bool {
+    SHELL_ZORDER_EVENT.swap(false, Ordering::Relaxed)
+}
+
+unsafe extern "system" fn shell_zorder_proc(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW};
+    if event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_HIDE {
+        return;
+    }
+    if id_object != 0 || id_child != 0 || hwnd.0.is_null() {
+        return;
+    }
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut cls);
+    if n <= 0 {
+        return;
+    }
+    let name = String::from_utf16_lossy(&cls[..n as usize]);
+    if matches!(
+        name.as_str(),
+        "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "MultitaskingViewFrame"
+    ) {
+        SHELL_ZORDER_EVENT.store(true, Ordering::Relaxed);
+        wake_ui();
+    }
 }
 
 unsafe extern "system" fn foreground_event_proc(
@@ -1068,22 +1144,37 @@ unsafe extern "system" fn foreground_event_proc(
 /// Installe l'ecoute des changements de fenetre au premier plan (idempotent).
 pub fn install_foreground_hook() {
     use windows::Win32::UI::Accessibility::SetWinEventHook;
-    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT};
-    if FOREGROUND_HOOK.load(Ordering::Relaxed) != 0 {
-        return;
-    }
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
+    };
     unsafe {
-        let hook = SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            None,
-            Some(foreground_event_proc),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        );
-        if !hook.0.is_null() {
-            FOREGROUND_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+        if FOREGROUND_HOOK.load(Ordering::Relaxed) == 0 {
+            let hook = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(foreground_event_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            if !hook.0.is_null() {
+                FOREGROUND_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+            }
+        }
+        if SHELL_ZORDER_HOOK.load(Ordering::Relaxed) == 0 {
+            let hook = SetWinEventHook(
+                EVENT_OBJECT_SHOW,
+                EVENT_OBJECT_HIDE,
+                None,
+                Some(shell_zorder_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            if !hook.0.is_null() {
+                SHELL_ZORDER_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+            }
         }
     }
 }

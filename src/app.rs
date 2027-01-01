@@ -7555,6 +7555,9 @@ impl PalisadesApp {
             // barre des tâches : au retour d'une appli plein écran, Windows
             // réinscrit brièvement la barre et affiche son info-bulle de titre.
             dwm::enforce_tool_window("Palisades Now Playing");
+            // Reste au-dessus de la barre des taches meme quand le menu
+            // Demarrer active la bande shell.
+            dwm::adopt_taskbar_owner("Palisades Now Playing");
         }
         // Menu contextuel de la barre Now Playing : popup always-on-top dedie
         // (sinon il serait dessine dans l'overlay, sous la barre et la taskbar).
@@ -11542,13 +11545,14 @@ impl eframe::App for PalisadesApp {
         dwm::install_foreground_hook();
         let minimize_event = dwm::take_minimize_event();
         let foreground_event = dwm::take_foreground_event();
-        if minimize_event || foreground_event {
+        let shell_zorder_event = dwm::take_shell_zorder_event();
+        if minimize_event || foreground_event || shell_zorder_event {
             dwm::stack_overlay_above_desktop();
             dwm::raise_floating_windows();
             // Win+D remonte le bureau apres coup (l'evenement de premier plan
             // arrive parfois pendant la transition) : reaffirmer le placement
-            // a ~180 ms, ~440 ms et ~700 ms sans polling.
-            self.overlay_restack_left = 3;
+            // a ~180 ms, ~440 ms, ~700 ms et ~960 ms sans polling.
+            self.overlay_restack_left = 4;
             self.overlay_restack_deadline = Some(Instant::now() + Duration::from_millis(180));
             ctx.request_repaint_after(Duration::from_millis(180));
             ctx.request_repaint();
