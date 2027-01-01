@@ -7,6 +7,7 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
 
 ### Fait
+- [x] Partie 145 - 0.3.59 : switches indépendants Afficher Reculer / Lecture-Pause / Avancer dans le widget Now Playing et la barre des tâches (reposition auto des boutons restants) ; 176 tests verts + build release OK
 - [x] Partie 144 - 0.3.58 : barre Now Playing visible menu Démarrer ouvert (fenêtres shell Start/Search/ShellExperience exclues de la détection plein écran) ; 176 tests verts + build release OK
 - [x] Partie 143 - 0.3.58 : Now Playing widget + barre : switch lecture entre précédent/suivant, color pickers halo et bordure de pochette ; 176 tests verts + build release OK
 - [x] Partie 142 - 0.3.57 : étirer un conteneur ne démarre plus le rectangle de sélection des raccourcis sur les bandes de redimensionnement (plus rien n'est dessiné sur l'overlay) ; 176 tests verts + build release OK

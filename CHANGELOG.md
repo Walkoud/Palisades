@@ -1,5 +1,9 @@
 # Changelog
 
+### Choisir les boutons de transport affichés dans Now Playing (2027-01-01, 0.3.59)
+- Now Playing widget bureau et barre des tâches : trois switches indépendants `Afficher le bouton Reculer`, `Afficher le bouton Lecture/Pause`, `Afficher le bouton Avancer`. On peut donc retirer un seul bouton, garder seulement Reculer, les deux Reculer+Avancer, etc. Les boutons restants se replacent automatiquement et le texte reprend la place libérée.
+- 176 tests verts + build release OK.
+
 ### Barre Now Playing visible quand le menu Démarrer est ouvert (2027-01-01, 0.3.58)
 - Le menu Démarrer (StartMenuExperienceHost), la recherche et le centre de notifications ne sont plus pris pour une appli plein écran : la barre Now Playing de la barre des tâches reste affichée quand le menu Démarrer est ouvert.
 - Now Playing (widget bureau et barre des tâches) : switch `Bouton lecture entre Reculer et Avancer` pour placer lecture/pause entre précédent et suivant (ou à droite comme avant).

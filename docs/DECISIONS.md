@@ -796,3 +796,11 @@ Decision : `foreground_is_fullscreen` (dwm.rs) ignore les fenetres dont le proce
 Raison : le menu Demarrer est une fenetre shell plein ecran ; il masquait la barre Now Playing tant qu'il etait ouvert.
 
 Consequence : aucun changement de config ; version 0.3.58.
+
+## ADR-108 - Visibilite individuelle des boutons de transport (2027-01-01, accepte)
+
+Decision : ajout de `show_prev`, `show_play`, `show_next` (defaut true) dans `NpAppearance` / `NpOptions`, persistes dans le custom du widget et `nowplaying_bar_custom`, avec 3 switches dans les sections Boutons. Le rendu des layouts widget et de la barre des taches construit la liste des boutons visibles dans l'ordre choisi (`play_between` ou non), calcule la largeur totale et positionne les controles restants ; le texte s'arrete a gauche des controles visibles. Sur barre etroite (<360 px), les cotes restent masques si le bouton lecture est affiche.
+
+Raison : demande utilisateur de pouvoir retirer ou garder individuellement Reculer / Lecture / Avancer.
+
+Consequence : aucun changement de config casse ; version 0.3.59.

@@ -5310,6 +5310,9 @@ impl PalisadesApp {
                     });
                 arctic_slider(ui, &mut bapp.button_scale, 0.6, 1.6, "Button size");
                 arctic_switch(ui, &mut bapp.play_between, "Play button between Previous and Next");
+                arctic_switch(ui, &mut bapp.show_prev, "Show Previous button");
+                arctic_switch(ui, &mut bapp.show_play, "Show Play/Pause button");
+                arctic_switch(ui, &mut bapp.show_next, "Show Next button");
                 field_label(ui, "Text & Progress Bar");
                 arctic_slider(ui, &mut bapp.text_scale, 0.6, 1.8, "Text size");
                 arctic_slider(ui, &mut bapp.seek_scale, 0.5, 2.5, "Progress bar thickness");
@@ -8284,6 +8287,9 @@ impl PalisadesApp {
                 });
             arctic_slider(ui, &mut app.button_scale, 0.6, 1.6, "Button size");
             arctic_switch(ui, &mut app.play_between, "Play button between Previous and Next");
+            arctic_switch(ui, &mut app.show_prev, "Show Previous button");
+            arctic_switch(ui, &mut app.show_play, "Show Play/Pause button");
+            arctic_switch(ui, &mut app.show_next, "Show Next button");
 
             // ----- Texte et barre de progression -----
             ui.add_space(8.0);
@@ -10649,6 +10655,9 @@ impl PalisadesApp {
         let bar_btn_style = bar_opts.button_style;
         let bar_btn_scale = bar_opts.button_scale;
         let bar_play_between = bar_opts.play_between;
+        let bar_show_prev = bar_opts.show_prev;
+        let bar_show_play = bar_opts.show_play;
+        let bar_show_next = bar_opts.show_next;
         let bar_cover_full = bar_opts.cover_full;
         let bar_cover_scale = bar_opts.cover_scale;
         let bar_cover_aspect = bar_opts.cover_aspect;
@@ -10938,22 +10947,40 @@ impl PalisadesApp {
                     // Barre étroite : ne garder que le bouton lecture pour
                     // laisser le titre respirer ; la largeur complète rend
                     // précédent/suivant.
-                    let show_side = area.width() >= 360.0;
-                    let (prev_c, play_c, next_c) = if bar_play_between {
-                        let next_c = Pos2::new(right_limit - side_r, cy);
-                        let play_c = Pos2::new(next_c.x - side_r - gap - play_r, cy);
-                        let prev_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
-                        (prev_c, play_c, next_c)
+                    let show_side = area.width() >= 360.0 || !bar_show_play;
+                    let order: [(u8, f32, bool); 3] = if bar_play_between {
+                        [
+                            (0u8, side_r, bar_show_prev && show_side),
+                            (1u8, play_r, bar_show_play),
+                            (2u8, side_r, bar_show_next && show_side),
+                        ]
                     } else {
-                        let play_c = Pos2::new(right_limit - play_r, cy);
-                        let next_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
-                        let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, cy);
-                        (prev_c, play_c, next_c)
+                        [
+                            (0u8, side_r, bar_show_prev && show_side),
+                            (2u8, side_r, bar_show_next && show_side),
+                            (1u8, play_r, bar_show_play),
+                        ]
                     };
-                    let mut btns: Vec<(u8, Pos2, f32)> = vec![(1u8, play_c, play_r + 1.0)];
-                    if show_side {
-                        btns.push((0u8, prev_c, side_r));
-                        btns.push((2u8, next_c, side_r));
+                    let visible = order.iter().filter(|(_, _, s)| *s).count();
+                    let mut btns: Vec<(u8, Pos2, f32)> = Vec::new();
+                    if visible > 0 {
+                        let total_w: f32 = order
+                            .iter()
+                            .filter(|(_, _, s)| *s)
+                            .map(|(_, r, _)| *r * 2.0)
+                            .sum::<f32>()
+                            + gap * (visible.saturating_sub(1)) as f32;
+                        let mut bx = right_limit - total_w;
+                        for (kind, radius, show) in order {
+                            if !show {
+                                continue;
+                            }
+                            let cx = bx + radius;
+                            btns.push((kind, Pos2::new(cx, cy), if kind == 1 { radius + 1.0 } else { radius }));
+                            bx = cx + radius + gap;
+                        }
+                        controls_left =
+                            (right_limit - total_w - 8.0 * ck.min(1.3)).max(area.left());
                     }
                     for (kind, center, radius) in btns {
                         let r = Rect::from_center_size(center, Vec2::new(radius * 2.0, radius * 2.0));
@@ -11113,11 +11140,6 @@ impl PalisadesApp {
                             };
                         }
                     }
-                    controls_left = if show_side {
-                        prev_c.x - side_r - 8.0 * ck.min(1.3)
-                    } else {
-                        play_c.x - play_r - 8.0 * ck.min(1.3)
-                    };
                 }
                 let info_right = controls_left.max(text_left + 16.0);
                 let info_w = (info_right - text_left).max(16.0);

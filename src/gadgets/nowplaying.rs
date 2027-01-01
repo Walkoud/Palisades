@@ -408,6 +408,9 @@ pub struct NpAppearance {
     pub show_seek_bar: bool,
     pub show_controls: bool,
     pub play_between: bool,
+    pub show_prev: bool,
+    pub show_play: bool,
+    pub show_next: bool,
     pub show_app_label: bool,
     pub show_cover: bool,
     pub bg_color: String,
@@ -443,6 +446,9 @@ impl NpAppearance {
             show_seek_bar: s.nowplaying_show_seek_bar,
             show_controls: s.nowplaying_show_controls,
             play_between: true,
+            show_prev: true,
+            show_play: true,
+            show_next: true,
             show_app_label: s.nowplaying_show_app_label,
             show_cover: s.nowplaying_show_cover,
             bg_color: s.nowplaying_bg_color.clone(),
@@ -493,6 +499,15 @@ impl NpAppearance {
         }
         if let Some(v) = bool_of("play_between") {
             a.play_between = v;
+        }
+        if let Some(v) = bool_of("show_prev") {
+            a.show_prev = v;
+        }
+        if let Some(v) = bool_of("show_play") {
+            a.show_play = v;
+        }
+        if let Some(v) = bool_of("show_next") {
+            a.show_next = v;
         }
         if let Some(v) = bool_of("show_app_label") {
             a.show_app_label = v;
@@ -593,6 +608,9 @@ pub fn store_appearance(custom: &mut serde_json::Value, a: &NpAppearance) {
         obj.insert("show_seek_bar".into(), serde_json::json!(a.show_seek_bar));
         obj.insert("show_controls".into(), serde_json::json!(a.show_controls));
         obj.insert("play_between".into(), serde_json::json!(a.play_between));
+        obj.insert("show_prev".into(), serde_json::json!(a.show_prev));
+        obj.insert("show_play".into(), serde_json::json!(a.show_play));
+        obj.insert("show_next".into(), serde_json::json!(a.show_next));
         obj.insert("show_app_label".into(), serde_json::json!(a.show_app_label));
         obj.insert("show_cover".into(), serde_json::json!(a.show_cover));
         obj.insert("bg_color".into(), serde_json::json!(a.bg_color));
@@ -655,6 +673,9 @@ pub fn store_bar_extras(custom: &mut serde_json::Value, a: &NpAppearance) {
         obj.insert("button_style".into(), serde_json::json!(a.button_style));
         obj.insert("button_scale".into(), serde_json::json!(a.button_scale));
         obj.insert("play_between".into(), serde_json::json!(a.play_between));
+        obj.insert("show_prev".into(), serde_json::json!(a.show_prev));
+        obj.insert("show_play".into(), serde_json::json!(a.show_play));
+        obj.insert("show_next".into(), serde_json::json!(a.show_next));
         obj.insert("text_scale".into(), serde_json::json!(a.text_scale));
         obj.insert("seek_scale".into(), serde_json::json!(a.seek_scale));
     }
@@ -722,6 +743,9 @@ impl NpAppearance {
         opts.show_seek_bar = self.show_seek_bar;
         opts.show_controls = self.show_controls;
         opts.play_between = self.play_between;
+        opts.show_prev = self.show_prev;
+        opts.show_play = self.show_play;
+        opts.show_next = self.show_next;
         opts.show_app_label = self.show_app_label;
         opts.show_cover = self.show_cover;
         opts.adaptive = self.adaptive;
@@ -748,6 +772,9 @@ pub struct NpOptions {
     pub show_seek_bar: bool,
     pub show_controls: bool,
     pub play_between: bool,
+    pub show_prev: bool,
+    pub show_play: bool,
+    pub show_next: bool,
     pub show_app_label: bool,
     pub show_cover: bool,
     pub buttons: egui::Color32,
@@ -788,6 +815,9 @@ impl Default for NpOptions {
             show_seek_bar: true,
             show_controls: true,
             play_between: true,
+            show_prev: true,
+            show_play: true,
+            show_next: true,
             show_app_label: true,
             show_cover: true,
             buttons: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
@@ -1989,6 +2019,9 @@ pub fn draw_styled(
     let cover_full = opts.cover_full;
     let bi = opts.button_style;
     let play_between = opts.play_between;
+    let show_prev = opts.show_prev;
+    let show_play = opts.show_play;
+    let show_next = opts.show_next;
     // Taille de pochette en pleine hauteur : hauteur utile × ratio largeur.
     let fit_cover = |max_h: f32, max_w: f32| -> (f32, f32) {
         let h = max_h.max(8.0);
@@ -2024,21 +2057,38 @@ pub fn draw_styled(
                 let play_r = 15.5 * btn;
                 let side_r = 12.0 * btn;
                 let gap = 4.0 * btn;
-                let (prev_x, play_x, next_x) = if play_between {
-                    let next_x = right - side_r;
-                    let play_x = next_x - side_r - gap - play_r;
-                    let prev_x = play_x - play_r - gap - side_r;
-                    (prev_x, play_x, next_x)
+                let order: [(BtnKind, f32, bool); 3] = if play_between {
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Play, play_r, show_play),
+                        (BtnKind::Next, side_r, show_next),
+                    ]
                 } else {
-                    let play_x = right - play_r;
-                    let next_x = play_x - play_r - gap - side_r;
-                    let prev_x = next_x - side_r - gap - side_r;
-                    (prev_x, play_x, next_x)
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Next, side_r, show_next),
+                        (BtnKind::Play, play_r, show_play),
+                    ]
                 };
-                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, buttons, "compact", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, buttons, "compact", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, buttons, "compact", style, bi);
-                text_right = prev_x - side_r - 8.0;
+                let visible = order.iter().filter(|(_, _, s)| *s).count();
+                if visible > 0 {
+                    let total_w: f32 = order
+                        .iter()
+                        .filter(|(_, _, s)| *s)
+                        .map(|(_, r, _)| *r * 2.0)
+                        .sum::<f32>()
+                        + gap * (visible.saturating_sub(1)) as f32;
+                    let mut x = right - total_w;
+                    for (kind, radius, show) in order {
+                        if !show {
+                            continue;
+                        }
+                        let cx = x + radius;
+                        draw_ctrl(ui, state, cmd, kind, Pos2::new(cx, cy), radius, accent, fg, buttons, "compact", style, bi);
+                        x = cx + radius + gap;
+                    }
+                    text_right = (right - total_w - 8.0).max(text_left);
+                }
             }
             let max_w = (text_right - text_left).max(24.0);
             if state.is_empty() {
@@ -2121,20 +2171,28 @@ pub fn draw_styled(
                 let side_r = (ah * 0.135).clamp(10.0, 13.2) * btn;
                 let gap = 5.0 * btn;
                 let cy = ((artist_y + 9.0) + (seek_y - 12.0)) * 0.5;
-                let (prev_x, play_x, next_x) = if play_between {
-                    let prev_x = info_left + side_r + 1.0;
-                    let play_x = prev_x + side_r + gap + play_r;
-                    let next_x = play_x + play_r + gap + side_r;
-                    (prev_x, play_x, next_x)
+                let order: [(BtnKind, f32, bool); 3] = if play_between {
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Play, play_r, show_play),
+                        (BtnKind::Next, side_r, show_next),
+                    ]
                 } else {
-                    let prev_x = info_left + side_r + 1.0;
-                    let next_x = prev_x + side_r + gap + side_r;
-                    let play_x = next_x + side_r + gap + play_r;
-                    (prev_x, play_x, next_x)
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Next, side_r, show_next),
+                        (BtnKind::Play, play_r, show_play),
+                    ]
                 };
-                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, buttons, "fluent", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, buttons, "fluent", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, buttons, "fluent", style, bi);
+                let mut x = info_left + 1.0;
+                for (kind, radius, show) in order {
+                    if !show {
+                        continue;
+                    }
+                    let cx = x + radius;
+                    draw_ctrl(ui, state, cmd, kind, Pos2::new(cx, cy), radius, accent, fg, buttons, "fluent", style, bi);
+                    x = cx + radius + gap;
+                }
             }
             if opts.show_seek_bar {
                 let bar_h = (if style == NpStyle::Minimal { 3.0 } else { 4.5 }) * seek_mul;
@@ -2169,21 +2227,38 @@ pub fn draw_styled(
                 let play_r = 15.0 * scale * btn;
                 let side_r = 11.5 * scale * btn;
                 let gap = 4.0 * scale * btn;
-                let (prev_x, play_x, next_x) = if play_between {
-                    let next_x = right - side_r;
-                    let play_x = next_x - side_r - gap - play_r;
-                    let prev_x = play_x - play_r - gap - side_r;
-                    (prev_x, play_x, next_x)
+                let order: [(BtnKind, f32, bool); 3] = if play_between {
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Play, play_r, show_play),
+                        (BtnKind::Next, side_r, show_next),
+                    ]
                 } else {
-                    let play_x = right - play_r;
-                    let next_x = play_x - play_r - gap - side_r;
-                    let prev_x = next_x - side_r - gap - side_r;
-                    (prev_x, play_x, next_x)
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Next, side_r, show_next),
+                        (BtnKind::Play, play_r, show_play),
+                    ]
                 };
-                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, buttons, "taskbar", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, buttons, "taskbar", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, buttons, "taskbar", style, bi);
-                text_right = prev_x - side_r - 8.0;
+                let visible = order.iter().filter(|(_, _, s)| *s).count();
+                if visible > 0 {
+                    let total_w: f32 = order
+                        .iter()
+                        .filter(|(_, _, s)| *s)
+                        .map(|(_, r, _)| *r * 2.0)
+                        .sum::<f32>()
+                        + gap * (visible.saturating_sub(1)) as f32;
+                    let mut x = right - total_w;
+                    for (kind, radius, show) in order {
+                        if !show {
+                            continue;
+                        }
+                        let cx = x + radius;
+                        draw_ctrl(ui, state, cmd, kind, Pos2::new(cx, cy), radius, accent, fg, buttons, "taskbar", style, bi);
+                        x = cx + radius + gap;
+                    }
+                    text_right = (right - total_w - 8.0).max(text_left);
+                }
             }
             let max_w = (text_right - text_left).max(24.0);
             if state.is_empty() {
@@ -2275,20 +2350,28 @@ pub fn draw_styled(
                 let side_r = (ah * 0.135).clamp(9.5, 12.0) * btn;
                 let gap = 5.0 * btn;
                 let cy = ((artist_y + 9.0) + (seek_y - 12.0)) * 0.5;
-                let (prev_x, play_x, next_x) = if play_between {
-                    let prev_x = info_left + side_r + 1.0;
-                    let play_x = prev_x + side_r + gap + play_r;
-                    let next_x = play_x + play_r + gap + side_r;
-                    (prev_x, play_x, next_x)
+                let order: [(BtnKind, f32, bool); 3] = if play_between {
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Play, play_r, show_play),
+                        (BtnKind::Next, side_r, show_next),
+                    ]
                 } else {
-                    let prev_x = info_left + side_r + 1.0;
-                    let next_x = prev_x + side_r + gap + side_r;
-                    let play_x = next_x + side_r + gap + play_r;
-                    (prev_x, play_x, next_x)
+                    [
+                        (BtnKind::Prev, side_r, show_prev),
+                        (BtnKind::Next, side_r, show_next),
+                        (BtnKind::Play, play_r, show_play),
+                    ]
                 };
-                draw_ctrl(ui, state, cmd, BtnKind::Prev, Pos2::new(prev_x, cy), side_r, accent, fg, buttons, "classic", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Play, Pos2::new(play_x, cy), play_r, accent, fg, buttons, "classic", style, bi);
-                draw_ctrl(ui, state, cmd, BtnKind::Next, Pos2::new(next_x, cy), side_r, accent, fg, buttons, "classic", style, bi);
+                let mut x = info_left + 1.0;
+                for (kind, radius, show) in order {
+                    if !show {
+                        continue;
+                    }
+                    let cx = x + radius;
+                    draw_ctrl(ui, state, cmd, kind, Pos2::new(cx, cy), radius, accent, fg, buttons, "classic", style, bi);
+                    x = cx + radius + gap;
+                }
             }
             if opts.show_seek_bar {
                 let bar_h = (if style == NpStyle::Minimal { 3.0 } else { 4.5 }) * seek_mul;
