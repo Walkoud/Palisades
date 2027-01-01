@@ -688,6 +688,42 @@ pub fn screen_size() -> (i32, i32) {
 /// Vrai si l'application au premier plan est en plein écran (couvre l'écran
 /// principal) et n'est ni le bureau ni une de nos fenêtres. Sert à masquer la
 /// barre Now Playing en jeu/vidéo plein écran.
+/// Nom de l'exécutable (minuscule, sans chemin) propriétaire d'une fenêtre.
+fn window_process_exe(hwnd: HWND) -> String {
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return String::new();
+        }
+        let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            proc,
+            PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(proc);
+        if !ok {
+            return String::new();
+        }
+        let s = String::from_utf16_lossy(&buf[..len as usize]);
+        s.rsplit(['\\', '/'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    }
+}
+
 pub fn foreground_is_fullscreen() -> bool {
     use windows::Win32::Foundation::RECT;
     unsafe {
@@ -713,6 +749,21 @@ pub fn foreground_is_fullscreen() -> bool {
             {
                 return false;
             }
+        }
+        // Le menu Démarrer / la recherche / le centre de notifications sont
+        // des fenêtres plein écran du shell : ne pas les confondre avec une
+        // appli plein écran (sinon la barre Now Playing disparaît à l'ouverture
+        // du menu Démarrer).
+        let exe = window_process_exe(h);
+        if matches!(
+            exe.as_str(),
+            "startmenuexperiencehost.exe"
+                | "searchhost.exe"
+                | "shellexperiencehost.exe"
+                | "startui.exe"
+                | "textinputhost.exe"
+        ) {
+            return false;
         }
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() {

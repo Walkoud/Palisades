@@ -1,5 +1,11 @@
 # Changelog
 
+### Barre Now Playing visible quand le menu Démarrer est ouvert (2027-01-01, 0.3.58)
+- Le menu Démarrer (StartMenuExperienceHost), la recherche et le centre de notifications ne sont plus pris pour une appli plein écran : la barre Now Playing de la barre des tâches reste affichée quand le menu Démarrer est ouvert.
+- Now Playing (widget bureau et barre des tâches) : switch `Bouton lecture entre Reculer et Avancer` pour placer lecture/pause entre précédent et suivant (ou à droite comme avant).
+- Couleur du halo et couleur de bordure de la pochette : color picker visuel à côté du champ hex, dans le widget et la barre.
+- Vérifié : 176 tests verts, build release OK.
+
 ### Étirer un conteneur ne déclenche plus le rectangle de sélection des raccourcis (2026-12-31, 0.3.57)
 - Le vrai coupable du tracé sur l'overlay était le rectangle de sélection des raccourcis : sur les bandes de redimensionnement (surtout le bas), l'appui démarrait aussi ce rectangle, qui débordait sous le conteneur. Les zones de bord (16 px) d'un conteneur redimensionnable ne démarrent plus ce rectangle, et un resize en cours l'annule.
 - Vérifié : 176 tests verts, build release OK.

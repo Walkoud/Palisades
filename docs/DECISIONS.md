@@ -780,3 +780,19 @@ Decision : dans `shortcut_pointer`, l'appui dans la zone de contenu d'un contene
 Raison : le rectangle de selection des raccourcis (peint sur l'overlay) se declenchait en tirant le bord bas d'un conteneur et debordait sous celui-ci ; le correctif precedent visait le mauvais rectangle.
 
 Consequence : aucun changement de config ; version 0.3.57.
+
+## ADR-106 - Options Now Playing : ordre des boutons et color picker pochette (2027-01-01, accepte)
+
+Decision : ajout de `play_between` (defaut true) dans `NpAppearance` / `NpOptions`, persiste dans le custom du widget et `nowplaying_bar_custom` pour la barre, avec un switch dans les sections Boutons des deux panneaux ; le rendu des 4 layouts du widget et de la barre des taches place lecture entre precedent/suivant si actif, sinon precedent/suivant/lecture. Les champs couleur halo/bordure de pochette utilisent `auto_color_field` (pastille color picker + hex, vide = auto).
+
+Raison : demande utilisateur.
+
+Consequence : aucun changement de config casse ; version 0.3.58.
+
+## ADR-107 - Menu Demarrer non traite comme plein ecran (2027-01-01, accepte)
+
+Decision : `foreground_is_fullscreen` (dwm.rs) ignore les fenetres dont le processus est StartMenuExperienceHost.exe, SearchHost.exe, ShellExperienceHost.exe, StartUI.exe ou TextInputHost.exe via `window_process_exe`.
+
+Raison : le menu Demarrer est une fenetre shell plein ecran ; il masquait la barre Now Playing tant qu'il etait ouvert.
+
+Consequence : aucun changement de config ; version 0.3.58.

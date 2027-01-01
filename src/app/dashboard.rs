@@ -1680,6 +1680,36 @@ fn hex_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     changed
 }
 
+fn auto_color_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(crate::i18n::tr(label));
+        let mut col = if value.trim().is_empty() {
+            Color32::from_rgb(0x7D, 0xD3, 0xFC)
+        } else {
+            theme::parse_color(value, 1.0)
+        };
+        let resp = egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut col,
+            egui::color_picker::Alpha::Opaque,
+        );
+        if resp.changed() {
+            let [r, g, b, _a] = col.to_srgba_unmultiplied();
+            *value = format!("#FF{:02X}{:02X}{:02X}", r, g, b);
+            changed = true;
+        }
+        let resp = ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(110.0)
+                .hint_text(hint),
+        );
+        changed |= resp.changed();
+        changed |= crate::app::textedit::context_menu(ui, &resp, value, false);
+    });
+    changed
+}
+
 fn custom_str(g: &GadgetInstance, key: &str) -> String {
     g.custom.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
@@ -5256,23 +5286,9 @@ impl PalisadesApp {
                     bapp.cover_radius = cr;
                 }
                 arctic_slider(ui, &mut bapp.cover_glow, 0.0, 150.0, "Cover glow");
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::tr("Cover glow color"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut bapp.cover_glow_color)
-                            .desired_width(110.0)
-                            .hint_text("Auto (accent)"),
-                    );
-                });
+                let _ = auto_color_field(ui, "Cover glow color", &mut bapp.cover_glow_color, "Auto (accent)");
                 arctic_slider(ui, &mut bapp.cover_border_width, 0.0, 6.0, "Cover border width");
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::tr("Cover border color"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut bapp.cover_border_color)
-                            .desired_width(110.0)
-                            .hint_text("Auto"),
-                    );
-                });
+                let _ = auto_color_field(ui, "Cover border color", &mut bapp.cover_border_color, "Auto");
                 arctic_switch(ui, &mut bapp.cover_shadow, "Cover shadow");
                 field_label(ui, "Buttons");
                 let cur_bs = bapp.button_style.clone();
@@ -5293,6 +5309,7 @@ impl PalisadesApp {
                         }
                     });
                 arctic_slider(ui, &mut bapp.button_scale, 0.6, 1.6, "Button size");
+                arctic_switch(ui, &mut bapp.play_between, "Play button between Previous and Next");
                 field_label(ui, "Text & Progress Bar");
                 arctic_slider(ui, &mut bapp.text_scale, 0.6, 1.8, "Text size");
                 arctic_slider(ui, &mut bapp.seek_scale, 0.5, 2.5, "Progress bar thickness");
@@ -8243,23 +8260,9 @@ impl PalisadesApp {
                 app.cover_radius = cr;
             }
             arctic_slider(ui, &mut app.cover_glow, 0.0, 150.0, "Cover glow");
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Cover glow color"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.cover_glow_color)
-                        .desired_width(110.0)
-                        .hint_text("Auto (accent)"),
-                );
-            });
+            let _ = auto_color_field(ui, "Cover glow color", &mut app.cover_glow_color, "Auto (accent)");
             arctic_slider(ui, &mut app.cover_border_width, 0.0, 6.0, "Cover border width");
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Cover border color"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.cover_border_color)
-                        .desired_width(110.0)
-                        .hint_text("Auto"),
-                );
-            });
+            let _ = auto_color_field(ui, "Cover border color", &mut app.cover_border_color, "Auto");
             arctic_switch(ui, &mut app.cover_shadow, "Cover shadow");
 
             // ----- Boutons / contrôles -----
@@ -8280,6 +8283,7 @@ impl PalisadesApp {
                     }
                 });
             arctic_slider(ui, &mut app.button_scale, 0.6, 1.6, "Button size");
+            arctic_switch(ui, &mut app.play_between, "Play button between Previous and Next");
 
             // ----- Texte et barre de progression -----
             ui.add_space(8.0);
@@ -10644,6 +10648,7 @@ impl PalisadesApp {
         let bar_seek_scale = bar_opts.seek_scale;
         let bar_btn_style = bar_opts.button_style;
         let bar_btn_scale = bar_opts.button_scale;
+        let bar_play_between = bar_opts.play_between;
         let bar_cover_full = bar_opts.cover_full;
         let bar_cover_scale = bar_opts.cover_scale;
         let bar_cover_aspect = bar_opts.cover_aspect;
@@ -10934,9 +10939,17 @@ impl PalisadesApp {
                     // laisser le titre respirer ; la largeur complète rend
                     // précédent/suivant.
                     let show_side = area.width() >= 360.0;
-                    let play_c = Pos2::new(right_limit - play_r, cy);
-                    let next_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
-                    let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, cy);
+                    let (prev_c, play_c, next_c) = if bar_play_between {
+                        let next_c = Pos2::new(right_limit - side_r, cy);
+                        let play_c = Pos2::new(next_c.x - side_r - gap - play_r, cy);
+                        let prev_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
+                        (prev_c, play_c, next_c)
+                    } else {
+                        let play_c = Pos2::new(right_limit - play_r, cy);
+                        let next_c = Pos2::new(play_c.x - play_r - gap - side_r, cy);
+                        let prev_c = Pos2::new(next_c.x - side_r * 2.0 - gap, cy);
+                        (prev_c, play_c, next_c)
+                    };
                     let mut btns: Vec<(u8, Pos2, f32)> = vec![(1u8, play_c, play_r + 1.0)];
                     if show_side {
                         btns.push((0u8, prev_c, side_r));
