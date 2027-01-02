@@ -1065,7 +1065,7 @@ impl FootballState {
             );
             let r_ref = ui.interact(refresh_rect, ui.id().with("fb_refresh_btn"), Sense::click());
             let refresh_col = if r_ref.hovered() { TEXT } else { dim };
-            if self.spinning() {
+            if self.spinning() && !crate::core::anim::disabled() {
                 // Rotation continue du glyphe tant que la requête ESPN tourne
                 // (et au moins 700 ms après un clic pour que l'animation soit visible).
                 ui.ctx().request_repaint();

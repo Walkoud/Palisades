@@ -2569,11 +2569,16 @@ impl PalisadesApp {
     fn paint_shortcut_interactions(&self, ctx: &egui::Context, sw: f32, sh: f32) {
         // Pas de contour visuel autour du conteneur sélectionné : la sélection
         // sert uniquement à la touche Suppr (style des raccourcis conservé).
+        let no_anim = anim::disabled();
         if let Some((_ci, a, b)) = self.container_rect_sel {
             let r = Rect::from_two_pos(a, b);
             if r.width() > 0.5 || r.height() > 0.5 {
-                let t = ctx.input(|i| i.time) as f32;
-                let pulse = 0.5 + 0.5 * (t * 7.0).sin();
+                let pulse = if no_anim {
+                    0.5
+                } else {
+                    let t = ctx.input(|i| i.time) as f32;
+                    0.5 + 0.5 * (t * 7.0).sin()
+                };
                 let p = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
                     Id::new("container_sel_rect"),
@@ -2593,13 +2598,19 @@ impl PalisadesApp {
                     egui::StrokeKind::Inside,
                 );
             }
-            ctx.request_repaint();
+            if !no_anim {
+                ctx.request_repaint();
+            }
         }
         if let Some(drag) = &self.shortcut_drag {
             if drag.moved {
                 if let Some(ti) = self.shortcut_drop_target {
                     if let Some(r) = self.container_frame_rect(ti, sw, sh) {
-                        let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 8.0).sin();
+                        let pulse = if no_anim {
+                            0.5
+                        } else {
+                            0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 8.0).sin()
+                        };
                         let p = ctx.layer_painter(egui::LayerId::new(
                             egui::Order::Tooltip,
                             Id::new("shortcut_drop_hl"),
@@ -2618,11 +2629,17 @@ impl PalisadesApp {
                             ),
                             egui::StrokeKind::Inside,
                         );
-                        ctx.request_repaint();
+                        if !no_anim {
+                            ctx.request_repaint();
+                        }
                     }
                 }
                 if let Some((_ti, _idx, marker)) = self.shortcut_insert {
-                    let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 9.0).sin();
+                    let pulse = if no_anim {
+                        0.5
+                    } else {
+                        0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 9.0).sin()
+                    };
                     let p = ctx.layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
                         Id::new("shortcut_insert_marker"),
@@ -2633,7 +2650,9 @@ impl PalisadesApp {
                         Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (60.0 + 70.0 * pulse) as u8),
                     );
                     p.rect_filled(marker, CornerRadius::same(2), Color32::WHITE);
-                    ctx.request_repaint();
+                    if !no_anim {
+                        ctx.request_repaint();
+                    }
                 }
                 let p = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -2652,8 +2671,16 @@ impl PalisadesApp {
                 };
                 let galley = p.layout_no_wrap(label, FontId::proportional(12.0), Color32::WHITE);
                 // Lévitation : petit flottement vertical + ombre portée.
-                let t = ctx.input(|i| i.time) as f32;
-                let bob = -4.0 + (t * 11.0).sin() * 2.2;
+                let t = if no_anim {
+                    0.0
+                } else {
+                    ctx.input(|i| i.time) as f32
+                };
+                let bob = if no_anim {
+                    -4.0
+                } else {
+                    -4.0 + (t * 11.0).sin() * 2.2
+                };
                 let size = Vec2::new(galley.size().x + 22.0, galley.size().y + 12.0);
                 let r = Rect::from_min_size(
                     Pos2::new(drag.pos.x + 14.0, drag.pos.y + 8.0 + bob),
@@ -2665,7 +2692,11 @@ impl PalisadesApp {
                     Color32::from_black_alpha(85),
                 );
                 p.rect_filled(r, CornerRadius::same(8), Color32::from_rgba_unmultiplied(0x15, 0x1B, 0x22, 0xF0));
-                let glow = 0.5 + 0.5 * (t * 8.0).sin();
+                let glow = if no_anim {
+                    0.5
+                } else {
+                    0.5 + 0.5 * (t * 8.0).sin()
+                };
                 p.rect_stroke(
                     r,
                     CornerRadius::same(8),
@@ -2680,7 +2711,9 @@ impl PalisadesApp {
                     galley,
                     Color32::WHITE,
                 );
-                ctx.request_repaint();
+                if !no_anim {
+                    ctx.request_repaint();
+                }
             }
         }
     }
@@ -5874,8 +5907,13 @@ impl PalisadesApp {
                     );
                     // Lévitation pendant un drag : ombre + léger flottement.
                     let (lift_dy, drag_scale) = if dragging {
-                        let t = ctx.input(|i| i.time) as f32;
-                        ctx.request_repaint();
+                        let no_anim = anim::disabled();
+                        let t = if no_anim {
+                            0.0
+                        } else {
+                            ctx.request_repaint();
+                            ctx.input(|i| i.time) as f32
+                        };
                         let sh = Rect::from_center_size(
                             Pos2::new(cell.center().x, base_img_rect.bottom() - 1.0),
                             Vec2::new(42.0, 10.0),
@@ -5885,7 +5923,8 @@ impl PalisadesApp {
                             CornerRadius::same(6),
                             Color32::from_black_alpha(80),
                         );
-                        (-5.0 + (t * 10.0).sin() * 1.8, 1.08)
+                        let bob = if no_anim { 0.0 } else { (t * 10.0).sin() * 1.8 };
+                        (-5.0 + bob, 1.08)
                     } else {
                         (0.0, 1.0)
                     };
@@ -7923,7 +7962,7 @@ impl PalisadesApp {
         let cx = (toast.pos.x + wig).clamp(hw + 8.0, (sw - hw - 8.0).max(hw + 8.0));
         let cy = toast.pos.y.clamp(hh + 8.0, (sh - hh - 8.0).max(hh + 8.0));
         let rect = Rect::from_center_size(Pos2::new(cx, cy), size);
-        if elapsed < 0.62 {
+        if !no_anim && elapsed < 0.62 {
             let ga = ((1.0 - elapsed / 0.62).clamp(0.0, 1.0) * 130.0) as u8;
             p.rect_stroke(
                 rect.expand(3.0),
@@ -7949,7 +7988,9 @@ impl PalisadesApp {
         p.galley(text_pos, galley, Color32::from_white_alpha((255.0 * alpha) as u8));
         // Pendant le maintien, un seul réveil à la fin ; pendant les fondus,
         // rafraîchissement ~60 i/s le temps du fondu uniquement.
-        let next = if elapsed < 0.62 || elapsed >= HOLD {
+        let next = if no_anim {
+            Duration::from_secs_f32((total - elapsed).max(0.004))
+        } else if elapsed < 0.62 || elapsed >= HOLD {
             Duration::from_secs_f32(0.016)
         } else {
             Duration::from_secs_f32((HOLD - elapsed).max(0.004))
@@ -7985,6 +8026,11 @@ impl PalisadesApp {
         anim::set_disabled(no_anim);
         ctx.all_styles_mut(|s| {
             s.animation_time = if no_anim { 0.0 } else { 0.18 };
+            s.scroll_animation = if no_anim {
+                egui::style::ScrollAnimation::none()
+            } else {
+                egui::style::ScrollAnimation::default()
+            };
         });
         if let Ok(mut slot) = self.media_wake.lock() {
             if slot.is_none() {
@@ -9139,7 +9185,12 @@ impl PalisadesApp {
         let prof_t_cont = Instant::now();
         if let Some((a, b)) = self.draw_rect {
             let r = Rect::from_two_pos(a, b);
-            let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 6.0).sin();
+            let no_anim = anim::disabled();
+            let pulse = if no_anim {
+                0.5
+            } else {
+                0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 6.0).sin()
+            };
             let p = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 Id::new("draw_rect_visual"),
@@ -9158,7 +9209,9 @@ impl PalisadesApp {
                 ),
                 egui::StrokeKind::Inside,
             );
-            ctx.request_repaint();
+            if !no_anim {
+                ctx.request_repaint();
+            }
         }
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();

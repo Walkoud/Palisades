@@ -1,5 +1,10 @@
 # Changelog
 
+### Désactiver toutes les animations : vraiment tout (2027-01-02, 0.3.73)
+- **Mode PC lents complété** : l'option « Désactiver toutes les animations » coupe désormais aussi tout ce qui restait animé dans l'overlay et les widgets : impulsions de sélection de conteneur / cible de dépôt / marqueur d'insertion, flottement du fantôme de drag et des icônes du bureau, pulsation du rectangle de sélection, anneau et pop du toast de collage, menu qui se replie à la fermeture, égaliseurs Radio et Island, rotation du bouton Actualiser Football, toasts du dashboard (plus de rafraîchissement 60 i/s), animations de défilement egui, et transitions/fondus Ambient.
+- Quand l'option est active, les éléments restent à leur état final fixe et les boucles de rafraîchissement décoratives s'arrêtent (moins de CPU sur PC faible).
+- Vérifié : 191 tests verts (+ 3 ignorés) + build release OK.
+
 ### Thèmes personnalisables, Private Box auto-unlock, Now Playing instantané (2027-01-02, 0.3.72)
 - **Thèmes des raccourcis personnalisables** : en plus des presets, color picker complet, champ hexadécimal et réglages Teinte / Saturation / Luminosité ; thème « Custom », possibilité de désactiver le thème par conteneur (« Off ») ou d'utiliser le thème global. Le violet reste dispo en un clic et s'applique à tous les raccourcis.
 - **Private Box** :

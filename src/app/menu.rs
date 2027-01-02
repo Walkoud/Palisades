@@ -622,7 +622,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     } else {
         None
     };
-    if clicked.is_some() {
+    if clicked.is_some() && !crate::core::anim::disabled() {
         // Mémorise la fermeture pour jouer un repli/fondu court après le clic.
         let target = clicked_rect.unwrap_or(total);
         ctx.data_mut(|d| {
@@ -638,6 +638,10 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
 pub fn draw_closing(ctx: &egui::Context) {
     const DUR: f64 = 0.16;
     let key = Id::new("menu_close_state");
+    if crate::core::anim::disabled() {
+        ctx.data_mut(|d| d.remove::<(Rect, Rect, f64)>(key));
+        return;
+    }
     let Some((panel, target, start)) = ctx.data(|d| d.get_temp::<(Rect, Rect, f64)>(key)) else {
         return;
     };

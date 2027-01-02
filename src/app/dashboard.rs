@@ -3758,7 +3758,13 @@ impl PalisadesApp {
                     galley,
                     white,
                 );
-                ui.ctx().request_repaint();
+                if no_anim {
+                    ui.ctx().request_repaint_after(Duration::from_secs_f32(
+                        (TOAST_DUR - elapsed).max(0.004),
+                    ));
+                } else {
+                    ui.ctx().request_repaint();
+                }
             }
         }
         menu::draw_closing(ui.ctx());
@@ -10287,7 +10293,11 @@ impl PalisadesApp {
                     }
                     // Égaliseur animé (3 barres accent 3 px) + titre 130 px.
                     if media_playing {
-                        let t = ui.input(|i| i.time) as f32;
+                        let t = if crate::core::anim::disabled() {
+                            0.0
+                        } else {
+                            ui.input(|i| i.time) as f32
+                        };
                         let bars = [5.0 + 4.0 * (t * 5.0).sin().abs(), 8.0 + 4.0 * (t * 4.1 + 1.0).sin().abs(), 6.0 + 4.0 * (t * 6.0 + 2.0).sin().abs()];
                         let mut bx = play_rect.left() - 4.0 - 130.0 - 4.0 - 15.0 + 1.0;
                         for h in bars {

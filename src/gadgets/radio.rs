@@ -1118,7 +1118,12 @@ fn paint_main(
         );
     }
     if playing {
-        let t = ui.input(|i| i.time) as f32;
+        let no_anim = crate::core::anim::disabled();
+        let t = if no_anim {
+            0.0
+        } else {
+            ui.input(|i| i.time) as f32
+        };
         let base = [5.0f32, 11.0, 7.0, 13.0, 6.0];
         let col = if reconnecting {
             Color32::from_rgba_unmultiplied(amber.r(), amber.g(), amber.b(), 220)
@@ -1129,7 +1134,9 @@ fn paint_main(
         let mut bx = meta_left;
         for (i, h) in base.iter().enumerate() {
             let phase = t * 5.4 + i as f32 * 0.95;
-            let factor = if reconnecting {
+            let factor = if no_anim {
+                0.72
+            } else if reconnecting {
                 0.45 + 0.15 * (phase * 0.7).sin()
             } else {
                 0.55 + 0.45 * phase.sin()
@@ -1142,11 +1149,13 @@ fn paint_main(
             );
             bx += 5.5;
         }
-        ui.ctx().request_repaint_after(Duration::from_millis(if reconnecting {
-            180
-        } else {
-            110
-        }));
+        if !no_anim {
+            ui.ctx().request_repaint_after(Duration::from_millis(if reconnecting {
+                180
+            } else {
+                110
+            }));
+        }
     }
 
     // ---------- Contrôles : favori précédent / suivant, volume ----------

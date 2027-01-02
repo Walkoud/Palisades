@@ -924,3 +924,11 @@ Decision : (1) Theme de raccourcis etendu : `Settings` et `Container` gagnent `s
 Raison : demandes et bugs utilisateur (themes full personnalisables, Coller masque si vide, Private Box raccourcis visibles sur l'overlay quand verrouille + auto-unlock optionnel, Now Playing play/pause lent, option PC lent sans animations).
 
 Consequence : configs existantes compatibles (serde default) ; 191 tests verts (+ 3 ignores) ; version 0.3.72.
+
+## ADR-124 - Le mode sans animations couvre tout l'overlay et les widgets (2027-01-02, accepte)
+
+Decision : `anim::disabled()` devient le point de passage unique de toutes les animations restantes. Sont neutralises : impulsions/bobbing de `paint_shortcut_interactions` (selection conteneur, cible de depot, marqueur d'insertion, fantome de drag), levitation des icones bureau en drag, pulsation du rectangle de selection, anneau/pop/fondus du toast de collage (simple maintien fixe + un seul timer de fin), repli des menus (`menu::draw_closing` vide l'etat et `menu::show` ne memorise plus la fermeture), egaliseurs Radio et Island (barres fixes, plus de repaint 110 ms), rotation du spinner Football, toast dashboard (etat final fixe, un seul timer de fin), `scroll_animation` egui remis a `none` quand desactive, transitions et temps Ambient deja figes. Toute boucle `request_repaint()` purement decorative est conditionnee a `!anim::disabled()`.
+
+Raison : l'option 0.3.72 ne coupait que les fx recents ; l'utilisateur voyait encore des animations dans l'overlay (pulses, drag, menus) et les widgets.
+
+Consequence : aucune boucle de rendu decorative quand l'option est cochee ; 191 tests verts (+ 3 ignores) ; version 0.3.73.
