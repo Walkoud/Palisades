@@ -1,5 +1,12 @@
 # Changelog
 
+### Tri auto du bureau : ne touche plus aux créations ni aux renommages (2027-01-02, 0.3.74)
+- **Créer un fichier ou un dossier sur le bureau** ne l'envoie plus automatiquement dans un conteneur : le tri auto ne prend désormais que les raccourcis `.lnk` / `.url` (les dossiers et fichiers classiques restent sur le bureau).
+- **Renommer un élément du bureau** ne déclenche plus le tri auto : les renommages sont reconnus par l'identité du fichier (même ID après renommage), y compris depuis l'Explorateur Windows.
+- **Actions Palisades** : les raccourcis créés, collés, déposés ou renommés par l'application elle-même (sortie d'un conteneur vers le bureau, collage sur le bureau, glisser-déposer, nouveau dossier/fichier) ne sont plus repris par le tri auto.
+- « Import matching » et « Sort all » restent disponibles quand on les demande explicitement.
+- Vérifié : 194 tests verts (+ 3 ignorés) + build release OK.
+
 ### Désactiver toutes les animations : vraiment tout (2027-01-02, 0.3.73)
 - **Mode PC lents complété** : l'option « Désactiver toutes les animations » coupe désormais aussi tout ce qui restait animé dans l'overlay et les widgets : impulsions de sélection de conteneur / cible de dépôt / marqueur d'insertion, flottement du fantôme de drag et des icônes du bureau, pulsation du rectangle de sélection, anneau et pop du toast de collage, menu qui se replie à la fermeture, égaliseurs Radio et Island, rotation du bouton Actualiser Football, toasts du dashboard (plus de rafraîchissement 60 i/s), animations de défilement egui, et transitions/fondus Ambient.
 - Quand l'option est active, les éléments restent à leur état final fixe et les boucles de rafraîchissement décoratives s'arrêtent (moins de CPU sur PC faible).

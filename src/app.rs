@@ -683,6 +683,9 @@ struct PalisadesApp {
     shell_menu_rx: Receiver<shellmenu::ShellMenuOutcome>,
     shell_delete_prompt: Option<(usize, usize, String)>,
     autosort_rx: Receiver<String>,
+    /// Chemins du bureau ecrits par Palisades (creation/renommage/collage) a
+    /// ignorer par le tri auto du bureau.
+    autosort_ignore: autosort::IgnoreSet,
     suspended: bool,
     /// Suspendu automatiquement par le mode Performance (plein écran).
     auto_suspended: bool,
@@ -1847,6 +1850,7 @@ impl PalisadesApp {
             .clamp(0.0, (sw - DESKTOP_ICON_W).max(0.0));
         let py = (drop_pos.y - 45.0 + (n / 3) as f32 * 24.0)
             .clamp(0.0, (sh - DESKTOP_ICON_H).max(0.0));
+        autosort::mark_ignored(&self.autosort_ignore, &path);
         self.config.desktop_icon_positions.insert(path.clone(), [px, py]);
         Some(path)
     }
@@ -2025,6 +2029,11 @@ impl PalisadesApp {
         if dest.is_empty() || !std::path::Path::new(dest).is_dir() {
             return false;
         }
+        let desktop_before = if Self::is_desktop_dir(dest) {
+            Some(Self::desktop_entry_paths())
+        } else {
+            None
+        };
         if src_portal {
             let paths: Vec<String> = items
                 .iter()
@@ -2060,6 +2069,7 @@ impl PalisadesApp {
             self.portal_cache.remove(dest);
             self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
             if ok || paths.iter().any(|p| !std::path::Path::new(p).exists()) {
+                self.ignore_new_desktop_paths(desktop_before.as_ref());
                 self.container_selected.remove(&src);
                 self.selected_item = None;
                 self.mark_dirty();
@@ -2121,6 +2131,7 @@ impl PalisadesApp {
             if done_orig.is_empty() {
                 return false;
             }
+            self.ignore_new_desktop_paths(desktop_before.as_ref());
             done_orig.sort_unstable();
             done_orig.dedup();
             for &orig in done_orig.iter().rev() {
@@ -3752,8 +3763,9 @@ impl PalisadesApp {
         let (update_ev_tx, update_rx) = channel::<update::UpdateEvent>();
         let (foot_cmd, foot_cmd_rx) = channel::<football_api::FootballCmd>();
         let (foot_ev_tx, foot_rx) = channel::<football_api::FootballEvent>();
+        let autosort_ignore = autosort::new_ignore_set();
         if runtime {
-            autosort::spawn_watcher(autosort_tx);
+            autosort::spawn_watcher(autosort_tx, autosort_ignore.clone());
             smtc::spawn_worker(media_cmd_rx, media_ev_tx, media_wake.clone());
             discord_pf::spawn_worker(discord_rx);
             radio_browser::spawn_worker(radio_cmd_rx, radio_ev_tx);
@@ -4026,6 +4038,7 @@ impl PalisadesApp {
             shell_menu_rx,
             shell_delete_prompt: None,
             autosort_rx,
+            autosort_ignore,
             suspended: false,
             auto_suspended: false,
             last_fullscreen_check: Instant::now(),
@@ -4256,6 +4269,7 @@ impl PalisadesApp {
         if std::fs::rename(old, &new_path).is_err() {
             return;
         }
+        autosort::mark_ignored(&self.autosort_ignore, &new_s);
         let old_pos = self
             .config
             .desktop_icon_positions
@@ -4337,6 +4351,7 @@ impl PalisadesApp {
         let Some(path) = shell::create_new_item(&dir, kind) else {
             return;
         };
+        autosort::mark_ignored(&self.autosort_ignore, &path);
         self.refresh_desktop_icons(sw, sh);
         // L'icône doit apparaître là où le clic droit a été fait (case libre la plus proche).
         let blocked = self.desktop_blocked_rects(sw, sh);
@@ -4504,6 +4519,7 @@ impl PalisadesApp {
                             screen.height(),
                         );
                         for p in &created {
+                            autosort::mark_ignored(&self.autosort_ignore, p);
                             self.fx.trigger(format!("dfx:{}", p));
                         }
                     }
@@ -5613,6 +5629,29 @@ impl PalisadesApp {
             }
         }
         v
+    }
+    fn is_desktop_dir(dir: &str) -> bool {
+        let norm = |s: &str| {
+            s.trim_end_matches(|c| c == '\\' || c == '/')
+                .to_lowercase()
+        };
+        let target = norm(dir);
+        !target.is_empty()
+            && Self::desktop_dirs()
+                .iter()
+                .any(|d| norm(&d.to_string_lossy()) == target)
+    }
+    /// Marque comme "faits par Palisades" les fichiers apparus sur le bureau
+    /// pendant une operation (deplacement/copie/raccourci) pour que le tri
+    /// auto du bureau ne les re-triangule pas dans un conteneur.
+    fn ignore_new_desktop_paths(&self, before: Option<&HashSet<String>>) {
+        let Some(before) = before else {
+            return;
+        };
+        let after = Self::desktop_entry_paths();
+        for p in after.difference(before) {
+            autosort::mark_ignored(&self.autosort_ignore, p);
+        }
     }
     fn desktop_icon_rect(pos: Pos2) -> Rect {
         Rect::from_min_size(pos, Vec2::new(DESKTOP_ICON_W, DESKTOP_ICON_H))
@@ -6970,6 +7009,9 @@ impl PalisadesApp {
             }
         }
         while let Ok(p) = self.autosort_rx.try_recv() {
+            if autosort::consume_ignored(&self.autosort_ignore, &p) {
+                continue;
+            }
             if autosort::sort_new_file(&mut self.config, &p).is_some() {
                 self.mark_dirty();
             }
@@ -7834,6 +7876,7 @@ impl PalisadesApp {
             let at = anchor.unwrap_or_else(|| Pos2::new(sw * 0.5, sh * 0.5));
             self.place_pasted_desktop_icons(&created, at, sw, sh);
             for p in &created {
+                autosort::mark_ignored(&self.autosort_ignore, p);
                 self.fx.trigger(format!("dfx:{}", p));
             }
             self.desktop_scan_at = Instant::now() - Duration::from_secs(10);

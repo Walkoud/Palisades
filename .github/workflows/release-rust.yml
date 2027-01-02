@@ -62,9 +62,20 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.73 - "Nothing Moves Edition"
+          name: Palisades Rust 0.3.74 - "Hands Off My Desktop Edition"
           body: |
             A Rust-flavoured port of Palisades for Windows 10/11 x64. SHA-256 files are shipped next to the downloads so you can verify that nothing got lost on the way through the internet tubes.
+
+            ## 0.3.74 - Hands Off My Desktop Edition
+
+            Desktop auto-sort learned some manners. It is supposed to catch new shortcuts, not kidnap everything you touch:
+
+            - Creating a file or folder on the desktop no longer teleports it into a container. Folders and regular files stay right where you made them.
+            - Renaming a desktop item no longer counts as "hey, a brand new file!" and does not get sorted either. Renames are detected by file identity, so even Windows Explorer renames behave.
+            - Shortcuts created, pasted, dropped or renamed by Palisades itself stay on the desktop where you put them. Auto-sort now only picks up `.lnk` / `.url` shortcuts arriving from outside apps.
+            - Existing auto-sort destination and per-category options are untouched; "Import matching" and "Sort all" still work when you actually ask for them.
+
+            Small print: your desktop is not a relay race. Items can now retire on the desktop in peace.
 
             ## 0.3.73 - Nothing Moves Edition
 

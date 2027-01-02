@@ -2,14 +2,20 @@
 //! ContainerManager.GetFileCategory / CollectDesktopItemsIntoContainer / SortAllShortcuts).
 use crate::core::config::AppConfig;
 use crate::core::container::{Container, Item};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Storage::FileSystem::{
-    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-    GetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FILE_NOTIFY_CHANGE,
-    FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    CreateFileW, FindCloseChangeNotification, FindFirstChangeNotificationW,
+    FindNextChangeNotification, GetFileAttributesW, GetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_DIR_NAME,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 
@@ -274,17 +280,53 @@ pub fn sort_all_shortcuts(cfg: &mut AppConfig) -> bool {
     changed
 }
 
-/// Auto-sort d'un nouveau fichier du bureau : renvoie le message « Item → Container ».
+/// Chemins ecrits par Palisades lui-meme sur le bureau (creation, renommage,
+/// collage, deplacement) : le watcher ne doit pas les trier automatiquement.
+/// Cle = chemin en minuscules, valeur = instant du marquage.
+pub type IgnoreSet = Arc<Mutex<HashMap<String, Instant>>>;
+
+const IGNORE_TTL: Duration = Duration::from_secs(15);
+
+pub fn new_ignore_set() -> IgnoreSet {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
+pub fn mark_ignored(set: &IgnoreSet, path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    if let Ok(mut m) = set.lock() {
+        let now = Instant::now();
+        m.retain(|_, t| now.saturating_duration_since(*t) < IGNORE_TTL);
+        m.insert(path.to_lowercase(), now);
+    }
+}
+
+/// Vrai si `path` vient d'etre marque par Palisades ; l'entree est consommee.
+pub fn consume_ignored(set: &IgnoreSet, path: &str) -> bool {
+    let Ok(mut m) = set.lock() else {
+        return false;
+    };
+    let key = path.to_lowercase();
+    match m.remove(&key) {
+        Some(t) => Instant::now().saturating_duration_since(t) < IGNORE_TTL,
+        None => false,
+    }
+}
+
+/// Auto-sort d'un nouveau raccourci du bureau (.lnk/.url uniquement : les
+/// fichiers et dossiers crees par l'utilisateur restent sur le bureau).
+/// Renvoie le message « Item -> Container ».
 pub fn sort_new_file(cfg: &mut AppConfig, path: &str) -> Option<String> {
     if !cfg.defaults.is_auto_sort_enabled {
         return None;
     }
     let p = Path::new(path);
-    if !p.exists() {
+    if !p.exists() || p.is_dir() {
         return None;
     }
     let lower = path.to_lowercase();
-    if !p.is_dir() && !lower.ends_with(".lnk") && !lower.ends_with(".url") {
+    if !lower.ends_with(".lnk") && !lower.ends_with(".url") {
         return None;
     }
     let item = item_from_desktop(path)?;
@@ -310,8 +352,38 @@ pub fn sort_new_file(cfg: &mut AppConfig, path: &str) -> Option<String> {
     Some(format!("{} → {}", shown, cname))
 }
 
+/// Identifiant stable d'un fichier/dossier (volume + index MFT) : permet de
+/// reconnaitre un renommage (meme identifiant, nouveau chemin).
+fn file_id(path: &str) -> Option<(u32, u64)> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            0,
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+        .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        let ok = GetFileInformationByHandle(h, &mut info).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return None;
+        }
+        Some((
+            info.dwVolumeSerialNumber,
+            ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
+        ))
+    }
+}
+
 /// Worker de surveillance du bureau (notification Win32, aucun polling CPU).
-pub fn spawn_watcher(tx: Sender<String>) {
+/// Les creations/renommages faits par Palisades sont ignores (`ignore`), et un
+/// renommage externe est reconnu par l'identifiant du fichier.
+pub fn spawn_watcher(tx: Sender<String>, ignore: IgnoreSet) {
     std::thread::spawn(move || {
         let Some(dir) = desktop_dir() else {
             return;
@@ -331,10 +403,16 @@ pub fn spawn_watcher(tx: Sender<String>) {
             ) else {
                 return;
             };
-            let mut known: HashSet<String> = HashSet::new();
+            let mut known: HashMap<String, Option<(u32, u64)>> = HashMap::new();
+            let mut known_ids: HashSet<(u32, u64)> = HashSet::new();
             if let Ok(rd) = dir.read_dir() {
                 for e in rd.flatten() {
-                    known.insert(e.path().to_string_lossy().to_lowercase());
+                    let s = e.path().to_string_lossy().to_string();
+                    let id = file_id(&s);
+                    if let Some(id) = id {
+                        known_ids.insert(id);
+                    }
+                    known.insert(s.to_lowercase(), id);
                 }
             }
             loop {
@@ -342,25 +420,108 @@ pub fn spawn_watcher(tx: Sender<String>) {
                     break;
                 }
                 let _ = FindNextChangeNotification(h);
-                std::thread::sleep(std::time::Duration::from_millis(1200));
+                std::thread::sleep(Duration::from_millis(1200));
                 while WaitForSingleObject(h, 0).0 == 0 {
                     let _ = FindNextChangeNotification(h);
                 }
-                let mut now: HashSet<String> = HashSet::new();
+                let mut now: HashMap<String, Option<(u32, u64)>> = HashMap::new();
+                let mut now_ids: HashSet<(u32, u64)> = HashSet::new();
                 if let Ok(rd) = dir.read_dir() {
                     for e in rd.flatten() {
                         let p = e.path();
                         let s = p.to_string_lossy().to_string();
                         let low = s.to_lowercase();
-                        now.insert(low.clone());
-                        if !known.contains(&low) {
-                            let _ = tx.send(s);
+                        let id = file_id(&s);
+                        if let Some(id) = id {
+                            now_ids.insert(id);
                         }
+                        let was_known = known.contains_key(&low);
+                        now.insert(low, id);
+                        if was_known {
+                            continue;
+                        }
+                        // Meme identifiant qu'un element deja present = renommage.
+                        if id.is_some_and(|i| known_ids.contains(&i)) {
+                            continue;
+                        }
+                        if consume_ignored(&ignore, &s) {
+                            continue;
+                        }
+                        let _ = tx.send(s);
                     }
                 }
                 known = now;
+                known_ids = now_ids;
             }
             let _ = FindCloseChangeNotification(h);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "palisades_autosort_{}_{}_{}",
+            tag,
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn sort_new_file_only_auto_sorts_shortcuts() {
+        let mut cfg = AppConfig::default();
+        cfg.defaults.is_auto_sort_enabled = true;
+        let mut c = Container::default();
+        c.id = "dest-1".to_string();
+        c.name = "All Apps".to_string();
+        cfg.containers.push(c);
+        cfg.defaults.auto_sort_target_identifier = "dest-1".to_string();
+        let dir = temp_dir("sort");
+        let folder = dir.join("New folder");
+        std::fs::create_dir(&folder).unwrap();
+        let txt = dir.join("New text document.txt");
+        std::fs::write(&txt, b"").unwrap();
+        // Un dossier ou un fichier cree sur le bureau n'est plus trie.
+        assert!(sort_new_file(&mut cfg, &folder.to_string_lossy()).is_none());
+        assert!(sort_new_file(&mut cfg, &txt.to_string_lossy()).is_none());
+        assert!(cfg.containers[0].shortcuts.is_empty());
+        // Un raccourci .url cree par une appli externe reste trie.
+        let url = dir.join("Site.url");
+        std::fs::write(&url, b"[InternetShortcut]\nURL=https://example.com\n").unwrap();
+        let msg = sort_new_file(&mut cfg, &url.to_string_lossy());
+        assert!(msg.is_some());
+        assert_eq!(cfg.containers[0].shortcuts.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ignore_set_is_consumed_once() {
+        let set = new_ignore_set();
+        mark_ignored(&set, "C:\\Users\\X\\Desktop\\New folder");
+        assert!(consume_ignored(&set, "c:\\users\\x\\desktop\\NEW FOLDER"));
+        assert!(!consume_ignored(&set, "C:\\Users\\X\\Desktop\\New folder"));
+    }
+
+    #[test]
+    fn file_id_survives_rename() {
+        let dir = temp_dir("id");
+        let a = dir.join("before.url");
+        std::fs::write(&a, b"x").unwrap();
+        let id_a = file_id(&a.to_string_lossy());
+        assert!(id_a.is_some());
+        let b = dir.join("after.url");
+        std::fs::rename(&a, &b).unwrap();
+        let id_b = file_id(&b.to_string_lossy());
+        assert_eq!(id_a, id_b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

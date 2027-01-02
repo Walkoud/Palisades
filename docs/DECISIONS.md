@@ -932,3 +932,11 @@ Decision : `anim::disabled()` devient le point de passage unique de toutes les a
 Raison : l'option 0.3.72 ne coupait que les fx recents ; l'utilisateur voyait encore des animations dans l'overlay (pulses, drag, menus) et les widgets.
 
 Consequence : aucune boucle de rendu decorative quand l'option est cochee ; 191 tests verts (+ 3 ignores) ; version 0.3.73.
+
+## ADR-125 - Tri auto du bureau : uniquement les raccourcis externes, jamais creations/renommages (2027-01-02, accepte)
+
+Decision : `autosort::sort_new_file` n'accepte plus que les fichiers `.lnk` / `.url` (les dossiers et fichiers classiques crees sur le bureau restent sur le bureau). Le watcher identifie les renommages par identifiant stable du fichier (`GetFileInformationByHandle` : volume + index) : un nouveau chemin portant un ID deja connu est un renommage, pas un nouvel element. Les ecritures faites par Palisades sur le bureau (nouveau fichier/dossier, renommage inline, collage, raccourci cree ou deplace vers le bureau) sont marquees dans un `IgnoreSet` partage (`autosort::IgnoreSet`, TTL 15 s) ignore par le watcher et par `poll_channels`.
+
+Raison : bug utilisateur : creer un fichier/dossier ou renommer un element du bureau l'envoyait automatiquement dans le conteneur cible du tri auto ("All Apps").
+
+Consequence : seuls les raccourcis `.lnk`/`.url` apparus sur le bureau depuis une appli externe sont tries ; 194 tests verts (+ 3 ignores) ; version 0.3.74.
