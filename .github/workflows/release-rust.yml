@@ -62,54 +62,44 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.73
+          name: Palisades Rust 0.3.73 - "Nothing Moves Edition"
           body: |
-            Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
+            A Rust-flavoured port of Palisades for Windows 10/11 x64. SHA-256 files are shipped next to the downloads so you can verify that nothing got lost on the way through the internet tubes.
 
-            - Correctifs 0.3.73 : le mode Desactiver toutes les animations coupe vraiment tout (overlay, impulsions de selection/depot, fantome de drag, rectangle de selection, toast de collage, fermeture des menus, egaliseurs Radio/Island, rotation Football, toasts dashboard, defilement anime et transitions Ambient comprises)
-            - Nouveautes 0.3.72 : themes de raccourcis entierement personnalisables (color picker, hex, teinte, saturation, luminosite, Custom/Off par conteneur) ; Private Box deverrouillage automatique des que le bon mot de passe est tape (option cochable), raccourcis chiffres masques du bureau quand la boite est verrouillee et depot refuse sur une boite verrouillee ; Now Playing play/pause instantane ; menu clic droit sans bouton Coller quand le presse-papiers est vide ; option Desactiver toutes les animations pour PC lents
-            - Correctifs 0.3.71 : themes de raccourcis (violet, bleu, cyan, vert, ambre, rose, rouge, monochrome) globaux + par conteneur ; Discord Rich Presence filtrable par liste noire/blanche de sources + cover reparation ; Private Box deverrouillage Entree, bouton cadenas cliquable et auto-verrouillage apres inactivite ; renommage conteneur au double-clic avec focus/selection directe + Entree ; controles Now Playing cibles sur la source epinglee ; defilement vertical des Post-it ; deplacement du dashboard fiabilise et position memorisee ; recherche conteneur qui ne referme plus le conteneur quand la souris sort
-            - Coller plusieurs fois au même endroit : noms numérotés `nom (1)`, `nom (2)`, `nom (3)` comme Windows (fichiers réels et raccourcis)
-            - Ctrl+V colle sous la souris (position réelle du curseur Windows : conteneur/curtain/Android survolé, sinon bureau) et les icônes collées sur le bureau de l'overlay apparaissent sous le curseur, comme le popup
-            - Pack d'animations UI : pop + wiggle + halo au collage (raccourcis, icônes bureau, popup), pulse du conteneur cible, wiggle conteneur verrouillé, slide + fondu des pages du dashboard, sidebar et contrôles animés, fade-in + hover des menus, hover/selection des icônes du bureau, pulse sélection/drop
-            - Animations de suppression (fantôme rétréci + croix + halo rouge pour raccourcis, icônes bureau et conteneurs), clic sur entrée de menu (flash d'appui + repli/fondu), shake mot de passe incorrect, flash capture/restauration snapshot, halo application thème, pulse marqueur d'insertion
-            - Balayage lumineux à l'application d'un thème, rebond au lancement des raccourcis/icônes bureau, halo de renommage inline et de recherche, lévitation pendant le drag, fantômes de suppression et toast de confirmation animé dans le dashboard, pulse du statut Updates, hover animé des contrôles Ambient
-            - Fondu d'ouverture/fermeture du plein écran Ambient et fondu des listes filtrées (conteneur + Android) ; halo de thème limité au menu déroulant et Apply to Checked Containers
-            - Clic droit > Propriétés (et Alt+Entrée sur le bureau) ouvre de nouveau la boîte Propriétés Windows
-            - Popup de confirmation au point de collage (`Copied`, `Copied shortcut`, etc.) avec fondu de sortie
-            - Coller hors overlay : Ctrl+V et clic droit `Coller` acceptent les fichiers/dossiers copiés depuis l'Explorateur ou n'importe quelle appli (raccourcis dans les conteneurs/Android, vrais fichiers copiés dans un dossier portail ou sur le bureau)
-            - Barre de défilement des conteneurs collée au bord droit au lieu de rester après les colonnes de raccourcis
-            - Barre Now Playing : ligne blanche DWM réappliquée coupée si Windows perd la région (Win+D, restack, retour plein écran) + menus popup sans bordure/focus DWM
-            - Menu clic droit Now Playing : compact et groupé (Design > Disposition/Style/couleurs, Source de lecture, taille de barre, options) sans doublon « Design » et sans débordement sur petits écrans
-            - Personnalisation du widget Now Playing : fond, opacité du fond, bordure et rayon appliqués à la carte ; largeur/hauteur/position/marges/paddings actifs ; « Modifier les propriétés... » ouvre bien le widget Now Playing
-            - Widget Now Playing du bureau et barre Now Playing de la barre des tâches : apparence, disposition, options et couleurs désormais indépendantes ; « Edit Properties » du widget n'édite que le widget, « Edit Bar Settings... » de la barre ouvre les réglages dédiés de la barre (Desk Settings)
-            - Now Playing personnalisable à fond : couleurs adaptatives depuis la pochette de l'album (moyenne/dominante/vive/douce/sombre/claire, intensité, assombrissement du fond, application au fond/texte/accent/boutons/bordure/halo), pochette libre (hauteur pleine, taille, format largeur/hauteur non carré, arrondi, halo et couleur, bordure et couleur, ombre), 5 styles de boutons (Glass, Solid, Outline, Flat, Neon) + taille des boutons, taille du texte, épaisseur de la barre de progression ; fond personnalisé désormais réellement appliqué (couleur + opacité, remise à 100 % automatique si opacité 0)
-            - Barre Now Playing de la barre des tâches : mêmes options avancées (couleurs adaptatives de l'album, pochette pleine hauteur/non carrée/halo/bordure/ombre, 5 styles de boutons + taille, taille du texte et de la progression, opacité du fond, bordure personnalisée) dans Desk Settings > Now Playing Bar (taskbar)
-            - Retour d'une appli plein écran : plus d'info-bulle Windows « Palisades Now Playing » au-dessus de la barre (fenêtre retirée de la barre des tâches via ITaskbarList::DeleteTab et style fenêtre outil réaffirmé immédiatement)
-            - Conteneurs et dossier Android : réorganisation des raccourcis par glisser-déposer (entre deux raccourcis, au début ou à la fin, avec marqueur d'insertion), dépôt entre deux raccourcis d'un autre conteneur, et menu clic droit « Déplacer au début / Monter / Descendre / Déplacer à la fin »
+            ## 0.3.73 - Nothing Moves Edition
 
-            - Now Playing : barre et widgets adaptés à toutes les résolutions/DPI, styles minimalistes (Minimal, TaskbarSlim, Compact) avec largeur/hauteur/coins arrondis et échelle de contenu, déplacement/étirement sur la barre des tâches, retour fiable après Win+D
-            - Barre Now Playing épinglée : ancrée SUR la barre des tâches (même hauteur, collée au bas de l'écran) au lieu de flotter au-dessus
-            - Mode Performance plein écran : délai de grâce de 5 s par défaut avant la pause auto (annulé si le focus revient avant), délai réglable dans le dashboard
-            - Now Playing : nouvelle carte raffinée (pochette arrondie + halo, typo hiérarchisée, nom d'application lisible, égaliseur, boutons et barre de progression vectoriels) + barre taskbar assortie
-            - Now Playing : 4 surfaces au choix (Glass, Mica, Transparent, Minimal) et palette neutre par défaut (blanc/gris/anthracite), couleurs personnalisées conservées en option ; réglage dans le dashboard et le menu clic droit du widget
-            - README : toutes les demonstrations visuelles (conteneurs, curtains, Android folders, Radio, Football, Now Playing, Discord, Dynamic Island, Ambient Scene, dashboard) + captures reelles de l'app
-            - README : vraies captures d'ecran de l'application (dashboard, reglages conteneurs, themes, Ambient Scene) et texte allege, sans listes d'options interminables ; version francaise alignee
-            - Dashboard : rafraichissement visuel (fond degrade, cartes et boutons arrondis, palette plus contrastee, barre laterale avec pilule active, boutons de titre modernises, sliders/cases plus lisibles) ; comportement inchange
-            - Documentation : README anglais + francais complet (fonctionnalites, installation, auto-update, chemins, build, docs), licence MIT, architecture mise a jour
-            - Mise a jour automatique : l'installeur telecharge en arriere-plan est lance silencieusement des qu'une nouvelle release Rust sort, puis Palisades redemarre seul en mode bureau (overlay seul) sans aucun clic ; verrou anti-boucle si une tentative echoue
-            - Dashboard : sommaire de categories repliable dans chaque page (bouton « Categories » mis en avant, categories a gauche fermees par defaut, clic = defile et met en evidence la carte ou le reglage exact) ; sidebar d'origine conservee
-            - Win+D / Show Desktop : l'overlay reste visible (placement toujours colle juste au-dessus du bureau + reaffirmation differee a 180/440/700 ms apres l'evenement de premier plan, car le shell remonte le bureau apres coup)
-            - Memoire : fuite de threads SMTC corrigee (une seule requete en vol, backoff) ; icones plafonnees a 96 px
-            - Noms et chemins : caracteres speciaux / mojibake UTF-8 redecodes sans toucher les accents, le grec ou les emojis ; caracteres chinois/japonais/correens affiches (police de secours Microsoft YaHei) et mojibake chinois repare (octets C1)
-            - Multi-ecrans : overlay etendu au bureau virtuel complet, positions par signature d'ecran
-            - Ambient Scene : 7 scenes procedurales + scenes personnalisees, planning horaire, fondus, cartes media, textes
-            - Dynamic Island : widgets reels (Now Playing, horloge, systeme, radio, football, post-it), portails, options par widget, verre/acrylique
-            - Macros : raccourcis clavier/souris/Fn/Menu, actions application/raccourci/fichier/dossier/URL/commande/texte, notifications et son
-            - Conteneurs, dossiers Android, Folder Portal, boutons SVG, curtain, snapshots PNG, themes .xaml et themes verre
-            - Radio, Football (ESPN), Discord Rich Presence, Now Playing, mise a jour auto
-            - Installeur Windows Palisades_setup.exe (par utilisateur) + portable palisades-rust-portable.zip
-            - Import / migration depuis l'ancien Palisades .NET et export config compatible
+            **Disable all animations** now genuinely means *all* of them. If it used to wiggle, pulse, slide, spin or fade, it now sits still and acts like a respectable citizen:
+
+            - Selection pulses, drop highlights, insertion markers, drag ghost bob, desktop icon lift and the selection rectangle pulse are frozen.
+            - Paste toast pop/wiggle/ring, delete ghosts, dashboard toasts and their 60 fps repaint party are retired.
+            - Menus open instantly and no longer fold up dramatically when you click an item.
+            - Radio and Island equalizers become honest static bars, and the Football refresh button stops auditioning for a DJ deck.
+            - egui scroll animation, Ambient transitions and fade-ins are off too. Frozen scenes remain pretty; they just stop doing cardio.
+            - Decorative repaint loops stop while the option is enabled, which is the whole point on a slow PC.
+
+            ## Previously in 0.3.72 (still included)
+
+            - **Fully custom shortcut themes**: colour picker, hex field, Hue / Saturation / Brightness sliders, per-container `Custom` colour or `Off`, global fallback.
+            - **Private Box**: auto-unlock as soon as the correct password is typed (optional checkbox), locked shortcuts no longer escape to the desktop overlay, and drops onto a locked box are refused instead of stored in plaintext.
+            - **Now Playing**: play/pause updates almost instantly thanks to an immediate UI wake-up and fast SMTC refresh after commands.
+            - **Right-click menus**: "Paste" disappears when the clipboard is empty.
+            - **Performance**: the "Disable all animations" switch lives in App Settings -> Performance.
+
+            ## The rest of the toolbox
+
+            Themes and per-container colours, Discord Rich Presence filters, Private Box locking, inline container rename, snapshots, Now Playing bar and widgets, Ambient scenes, Dynamic Island widgets, macros, Android folders, Folder Portal, SVG buttons, XAML themes and the Windows installer are all still in the box.
+
+            ## Downloads
+
+            - `palisades-rust-portable.zip` - portable build. Unzip, run, pretend you are organised.
+            - `Palisades_setup.exe` - per-user Windows installer.
+
+            Both have matching `.sha256` checksums. If a checksum does not match, blame the internet, then download it again.
+
+            ## Small print
+
+            No animations were harmed in the making of this release. A few were politely asked to sit down.
+
           files: |
             dist/palisades-rust-portable.zip
             dist/Palisades_setup.exe
