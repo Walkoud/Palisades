@@ -6946,68 +6946,17 @@ impl PalisadesApp {
                 self.clipboard.clear();
                 self.clipboard_seq = seq;
             }
-            let ppp = ctx.pixels_per_point().max(0.01);
-            let (cx, cy) = dwm::cursor_pos();
-            let (px, py) = (
-                cx / ppp - self.desk_origin.0,
-                cy / ppp - self.desk_origin.1,
-            );
-            let pos = Pos2::new(px, py);
-            if let Some(p) = &desktop_single {
-                if std::path::Path::new(p).is_dir() {
-                    let paths = shell::clipboard_file_paths();
-                    if shell::paste_files_into(p) {
-                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
-                        self.refresh_desktop_icons(sw, sh);
-                        self.mark_dirty();
-                        let anchor = self
-                            .desktop_icons
-                            .iter()
-                            .find(|i| &i.path == p)
-                            .map(|i| {
-                                i.pos
-                                    + Vec2::new(DESKTOP_ICON_W * 0.5, DESKTOP_ICON_H * 0.5)
-                            })
-                            .unwrap_or(pos);
-                        let label = Self::paste_files_label(&paths);
-                        self.show_paste_toast(anchor, label);
-                    }
-                } else {
-                    self.paste_clipboard_to_desktop(sw, sh, Some(pos));
-                }
-            } else {
-                let mut target = None;
-                if let Some((ci, pr)) = self.android_panel_rect {
-                    if pr.contains(pos) {
-                        target = Some(ci);
-                    }
-                }
-                if target.is_none() {
-                    target = (0..self.config.containers.len()).find(|&i| {
-                        let c = &self.config.containers[i];
-                        let ch = if c.is_expanded {
-                            c.height
-                        } else {
-                            c.collapsed_height.max(36.0)
-                        };
-                        c.is_visible
-                            && px >= c.x
-                            && px <= c.x + c.width
-                            && py >= c.y
-                            && py <= c.y + ch
-                    });
-                }
-                if let Some(t) = target {
-                    self.paste_clipboard_into_container(t, Some(pos));
-                } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
-                    let fallback = self.selected_item.map(|(ci, _)| ci).or(Some(0));
-                    if let Some(t) = fallback {
-                        self.paste_clipboard_into_container(t, None);
-                    }
-                } else {
-                    self.paste_clipboard_to_desktop(sw, sh, Some(pos));
-                }
-            }
+            // Ctrl+V colle toujours sous la souris : conteneur/panneau Android
+            // survolé, sinon le bureau — comme le point d'ancrage du popup.
+            let pos = ctx.input(|i| i.pointer.hover_pos()).unwrap_or_else(|| {
+                let ppp = ctx.pixels_per_point().max(0.01);
+                let (cx, cy) = dwm::cursor_pos();
+                Pos2::new(
+                    cx / ppp - self.desk_origin.0,
+                    cy / ppp - self.desk_origin.1,
+                )
+            });
+            self.paste_clipboard_at(pos, sw, sh);
         }
     }
 
@@ -7045,6 +6994,68 @@ impl PalisadesApp {
             crate::i18n::tr("Copied shortcut")
         } else {
             crate::i18n::tr_fmt("Copied {} shortcuts", &[count.to_string()])
+        }
+    }
+
+    /// Nom unique dans un conteneur : `Nom`, puis `Nom (1)`, `Nom (2)`...
+    fn unique_item_name(used: &mut HashSet<String>, base: &str) -> String {
+        let base = if base.trim().is_empty() { "Shortcut" } else { base };
+        if used.insert(base.to_lowercase()) {
+            return base.to_string();
+        }
+        let p = std::path::Path::new(base);
+        let (stem, ext) = if p.extension().is_some() {
+            (
+                p.file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| base.to_string()),
+                format!(
+                    ".{}",
+                    p.extension()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                ),
+            )
+        } else {
+            (base.to_string(), String::new())
+        };
+        for n in 1..10000u32 {
+            let cand = format!("{} ({}){}", stem, n, ext);
+            if used.insert(cand.to_lowercase()) {
+                return cand;
+            }
+        }
+        base.to_string()
+    }
+
+    /// Colle le presse-papiers sous la souris : conteneur ou panneau Android
+    /// survolé, sinon bureau.
+    fn paste_clipboard_at(&mut self, pos: Pos2, sw: f32, sh: f32) -> bool {
+        let mut target = None;
+        if let Some((ci, pr)) = self.android_panel_rect {
+            if pr.contains(pos) {
+                target = Some(ci);
+            }
+        }
+        if target.is_none() {
+            target = (0..self.config.containers.len()).find(|&i| {
+                let c = &self.config.containers[i];
+                let ch = if c.is_expanded {
+                    c.height
+                } else {
+                    c.collapsed_height.max(36.0)
+                };
+                c.is_visible
+                    && pos.x >= c.x
+                    && pos.x <= c.x + c.width
+                    && pos.y >= c.y
+                    && pos.y <= c.y + ch
+            });
+        }
+        if let Some(t) = target {
+            self.paste_clipboard_into_container(t, Some(pos))
+        } else {
+            self.paste_clipboard_to_desktop(sw, sh, Some(pos))
         }
     }
 
@@ -7091,9 +7102,18 @@ impl PalisadesApp {
             }
             return false;
         }
+        let mut used: HashSet<String> = self.config.containers[ci]
+            .shortcuts
+            .iter()
+            .map(|it| it.display_name().to_lowercase())
+            .collect();
         if !self.clipboard.is_empty() {
-            let items = self.clipboard.clone();
+            let mut items = self.clipboard.clone();
             let count = items.len();
+            for it in &mut items {
+                let base = it.display_name();
+                it.name = Self::unique_item_name(&mut used, &base);
+            }
             self.config.containers[ci].shortcuts.extend(items);
             self.mark_dirty();
             let label = Self::paste_shortcuts_label(count);
@@ -7106,7 +7126,9 @@ impl PalisadesApp {
             if p.trim().is_empty() || is_recycle_bin_path(&p) {
                 continue;
             }
-            let item = Self::item_from_path(&p);
+            let mut item = Self::item_from_path(&p);
+            let base = item.display_name();
+            item.name = Self::unique_item_name(&mut used, &base);
             self.config.containers[ci].shortcuts.push(item);
             added += 1;
         }
@@ -15720,14 +15742,26 @@ mod tests {
         assert_eq!(app.clipboard.len(), 2, "Ctrl+X copie la sélection multiple");
         assert_eq!(app.config.containers[0].shortcuts.len(), 1);
         assert_eq!(app.config.containers[0].shortcuts[0].name, "B");
-        // Coller dans le conteneur sélectionné (fallback cible sans curseur dessus).
-        app.selected_item = Some((0, 0));
+        // Coller sous la souris : le curseur est sur le conteneur.
+        let _ = test_frame_events(&ctx, (800.0, 600.0), vec![ev_move(Pos2::new(450.0, 120.0))], |ui| {
+            app.overlay_frame(ui.ctx());
+        });
         let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Paste(String::new())], |ui| {
             app.overlay_frame(ui.ctx());
         });
         assert_eq!(app.config.containers[0].shortcuts.len(), 3, "Ctrl+V colle les éléments");
         let toast = app.paste_toast.as_ref().expect("popup de collage affiché après Ctrl+V");
         assert!(toast.text.contains('2'), "popup: {}", toast.text);
+        // Re-coller les mêmes raccourcis dans le même conteneur : noms numérotés.
+        let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Paste(String::new())], |ui| {
+            app.overlay_frame(ui.ctx());
+        });
+        let names: Vec<String> = app.config.containers[0]
+            .shortcuts
+            .iter()
+            .map(|it| it.name.clone())
+            .collect();
+        assert_eq!(names, vec!["B", "A", "C", "A (1)", "C (1)"], "doublons numérotés");
         // Drag desktop vers un conteneur curtain ouvert.
         app.open_curtains.insert("curtain-1".to_string());
         let dragging: HashSet<String> = HashSet::new();

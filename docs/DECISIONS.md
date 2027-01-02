@@ -844,3 +844,19 @@ Decision : `shell::show_properties` appelle `SHObjectProperties(None, SHOP_FILEP
 Raison : bug rapporte : clic droit > Proprietes ne faisait rien sur les icones/raccourcis.
 
 Consequence : aucun changement de config ; version 0.3.63.
+
+## ADR-114 - Noms numerotes en cas de collision au collage (2027-01-02, accepte)
+
+Decision : `shell::paste_files_into` copie/deplace chaque element vers un chemin de destination calcule par `unique_dest_name` : nom d'origine s'il est libre, sinon `nom (1).ext`, `nom (2).ext`, ... (ou `dossier (1)` pour un dossier), avec verification du disque et des noms reserves dans le meme collage. Cote conteneurs/Android, `PalisadesApp::unique_item_name` renomme de la meme facon les raccourcis colles dont le nom affiche existe deja dans le conteneur cible.
+
+Raison : demande utilisateur : coller plusieurs fois le meme fichier au meme endroit doit produire des noms numerotes comme Windows.
+
+Consequence : aucun changement de config ; version 0.3.64.
+
+## ADR-115 - Ctrl+V cible le conteneur ou le bureau sous la souris (2027-01-02, accepte)
+
+Decision : `PalisadesApp::paste_clipboard_at(pos, sw, sh)` choisit la cible du collage d'apres la position du pointeur (panneau Android ouvert ou conteneur visible sous la souris, sinon bureau) et sert d'ancre au popup ; `handle_keyboard` utilise le pointeur egui courant (repli curseur Win32) et n'utilise plus le conteneur selectionne comme cible de repli.
+
+Raison : demande utilisateur : Ctrl+V doit coller a l'endroit ou la souris est actuellement, comme le popup.
+
+Consequence : aucun changement de config ; version 0.3.64.

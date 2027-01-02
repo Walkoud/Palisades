@@ -618,13 +618,76 @@ pub fn clipboard_file_paths() -> Vec<String> {
     read_clipboard_files().0
 }
 
+/// Nom de destination unique dans `target_dir` : `nom.ext`, puis
+/// `nom (1).ext`, `nom (2).ext`, ... comme Windows en cas de collision.
+fn unique_dest_name(
+    target_dir: &str,
+    src: &std::path::Path,
+    reserved: &mut std::collections::HashSet<String>,
+) -> String {
+    let original = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let is_dir = src.is_dir();
+    let dir_path = std::path::Path::new(target_dir);
+    let is_free = |name: &str| -> bool {
+        let key = name.to_lowercase();
+        !reserved.contains(&key) && !dir_path.join(name).exists()
+    };
+    if is_free(&original) {
+        reserved.insert(original.to_lowercase());
+        return original;
+    }
+    let p = std::path::Path::new(&original);
+    let (stem, ext) = if !is_dir && p.extension().is_some() {
+        (
+            p.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| original.clone()),
+            format!(
+                ".{}",
+                p.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+            ),
+        )
+    } else {
+        (original.clone(), String::new())
+    };
+    for n in 1..10000u32 {
+        let cand = format!("{} ({}){}", stem, n, ext);
+        if is_free(&cand) {
+            reserved.insert(cand.to_lowercase());
+            return cand;
+        }
+    }
+    let key = original.to_lowercase();
+    reserved.insert(key);
+    original
+}
+
 /// Colle les fichiers du presse-papiers dans `target_dir` (copie ou déplacement).
+/// En cas de collision de nom, renomme en `nom (1).ext`, `nom (2).ext`, ...
 pub fn paste_files_into(target_dir: &str) -> bool {
     let (paths, cut) = read_clipboard_files();
     if paths.is_empty() || target_dir.is_empty() {
         return false;
     }
-    let ok = sh_file_op(if cut { FO_MOVE } else { FO_COPY }, &paths, Some(target_dir));
+    let func = if cut { FO_MOVE } else { FO_COPY };
+    let mut reserved: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut ok = true;
+    for p in &paths {
+        let src = std::path::Path::new(p);
+        let dest_name = unique_dest_name(target_dir, src, &mut reserved);
+        if dest_name.is_empty() {
+            ok = false;
+            continue;
+        }
+        let dest = std::path::Path::new(target_dir).join(&dest_name);
+        let dest_s = dest.to_string_lossy().to_string();
+        if !sh_file_op(func, std::slice::from_ref(p), Some(dest_s.as_str())) {
+            ok = false;
+        }
+    }
     if ok && cut && clipboard_has_files() {
         unsafe {
             if OpenClipboard(None).is_ok() {
@@ -705,5 +768,50 @@ mod tests {
         .expect("url créée");
         assert!(std::path::Path::new(&url).is_file(), "fichier url: {}", url);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paste_collision_names_are_numbered_like_windows() {
+        let base = std::env::temp_dir().join(format!(
+            "palisades_paste_name_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        let src_file = src_dir.join("doc.txt");
+        std::fs::write(&src_file, "new").unwrap();
+        std::fs::write(dst_dir.join("doc.txt"), "old").unwrap();
+        let mut reserved = std::collections::HashSet::new();
+        let n1 = unique_dest_name(dst_dir.to_str().unwrap(), &src_file, &mut reserved);
+        assert_eq!(n1, "doc (1).txt");
+        let dest1 = dst_dir.join(&n1);
+        assert!(sh_file_op(
+            FO_COPY,
+            &[src_file.to_string_lossy().to_string()],
+            Some(dest1.to_string_lossy().as_ref()),
+        ));
+        assert_eq!(std::fs::read_to_string(&dest1).unwrap(), "new");
+        let n2 = unique_dest_name(dst_dir.to_str().unwrap(), &src_file, &mut reserved);
+        assert_eq!(n2, "doc (2).txt");
+        let src_folder = src_dir.join("folder");
+        std::fs::create_dir_all(&src_folder).unwrap();
+        std::fs::write(src_folder.join("inner.txt"), "x").unwrap();
+        std::fs::create_dir_all(dst_dir.join("folder")).unwrap();
+        let n3 = unique_dest_name(dst_dir.to_str().unwrap(), &src_folder, &mut reserved);
+        assert_eq!(n3, "folder (1)");
+        let dest3 = dst_dir.join(&n3);
+        assert!(sh_file_op(
+            FO_COPY,
+            &[src_folder.to_string_lossy().to_string()],
+            Some(dest3.to_string_lossy().as_ref()),
+        ));
+        assert_eq!(std::fs::read_to_string(dest3.join("inner.txt")).unwrap(), "x");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

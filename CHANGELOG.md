@@ -1,5 +1,10 @@
 # Changelog
 
+### Coller plusieurs fois au même endroit : noms numérotés et Ctrl+V sous la souris (2027-01-02, 0.3.64)
+- Coller plusieurs fois le même fichier/dossier au même endroit crée maintenant `nom (1)`, `nom (2)`, `nom (3)`... comme Windows : pour les vrais fichiers copiés dans un dossier portail ou sur le bureau, et pour les raccourcis ajoutés dans un conteneur ou un dossier Android.
+- `Ctrl+V` colle désormais à l'endroit où la souris se trouve : dans le conteneur ou le panneau Android survolé, sinon sur le bureau (plus de collage dans un conteneur sélectionné ailleurs). Le popup de confirmation apparaît au même endroit.
+- Vérifié : 177 tests verts + build release OK.
+
 ### Propriétés Windows depuis le clic droit (2027-01-02, 0.3.63)
 - Clic droit `Properties` sur une icône du bureau ou un raccourci (et `Alt+Entrée` sur une icône du bureau) ouvre de nouveau la vraie boîte de dialogue Propriétés de Windows, via `SHObjectProperties` (avec repli du verbe `properties`) au lieu du simple `ShellExecuteW` qui ne faisait rien.
 - Vérifié : 176 tests verts + build release OK.
