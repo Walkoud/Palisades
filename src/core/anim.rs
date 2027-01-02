@@ -415,3 +415,66 @@ mod tests {
         assert!(a.expanded.contains_key("kept"));
     }
 }
+
+/// Easing sortie avec léger dépassement (pop).
+pub fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.70158f32;
+    let c3 = c1 + 1.0;
+    let x = t - 1.0;
+    1.0 + c3 * x * x * x + c1 * x * x
+}
+
+/// Easing sortie douce cubique.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let x = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - x * x * x
+}
+
+/// Oscillation amortie pour les wiggle / secousses (retourne un décalage).
+pub fn wiggle(t: f32, cycles: f32, amplitude: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    (t * std::f32::consts::TAU * cycles).sin() * amplitude * (1.0 - t)
+}
+
+/// Facteur d'échelle de pop : démarre petit, dépasse légèrement 1 puis revient.
+pub fn pop_scale(t: f32) -> f32 {
+    let p = (t.clamp(0.0, 1.0) / 0.55).clamp(0.0, 1.0);
+    0.45 + 0.55 * ease_out_back(p)
+}
+
+/// Horloge d'effets transitoires : clé -> instant de déclenchement.
+/// Permet aux animations ponctuelles (collage, pulse, wiggle...) de vivre
+/// sans polling : on ne redemande un repaint que tant qu'une clé est active.
+#[derive(Default)]
+pub struct Fx {
+    starts: HashMap<String, Instant>,
+}
+
+impl Fx {
+    pub fn trigger(&mut self, key: impl Into<String>) {
+        self.starts.insert(key.into(), Instant::now());
+    }
+
+    /// Progression 0..1 pour une durée donnée, None si absent ou terminé.
+    pub fn progress(&self, key: &str, duration_s: f32) -> Option<f32> {
+        let st = self.starts.get(key)?;
+        let t = st.elapsed().as_secs_f32() / duration_s.max(0.001);
+        if t >= 1.0 {
+            None
+        } else {
+            Some(t.clamp(0.0, 1.0))
+        }
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.starts.contains_key(key)
+    }
+
+    /// Retire les clés terminées depuis plus de `max_age_s` secondes.
+    pub fn cleanup(&mut self, max_age_s: f32) {
+        let now = Instant::now();
+        self.starts
+            .retain(|_, t| now.saturating_duration_since(*t).as_secs_f32() < max_age_s);
+    }
+}

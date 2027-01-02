@@ -608,6 +608,7 @@ fn arctic_style(ui: &mut Ui) {
     s.visuals.popup_shadow = egui::epaint::Shadow::NONE;
     s.spacing.item_spacing = Vec2::new(8.0, 6.0);
     s.spacing.button_padding = Vec2::new(10.0, 4.0);
+    s.animation_time = 0.18;
 }
 
 #[derive(Clone, Copy)]
@@ -749,21 +750,30 @@ fn sidebar_button(
     active: bool,
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(Id::new(("sb_hover", label)), resp.hovered(), 0.13);
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(Id::new(("sb_active", label)), active, 0.18);
     let painter = ui.painter();
-    let bg = if active {
-        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x1A)
-    } else if resp.hovered() {
-        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 0x0D)
-    } else {
-        Color32::TRANSPARENT
-    };
+    let bg_alpha = ((0x0D as f32) * hover_t + (0x0D as f32) * active_t).clamp(0.0, 0x1A as f32) as u8;
+    let bg = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, bg_alpha);
     let pill = rect.shrink2(Vec2::new(8.0, 3.0));
     painter.rect_filled(pill, CornerRadius::same(8), bg);
-    if active {
+    if active_t > 0.01 {
         painter.rect_filled(
-            Rect::from_center_size(Pos2::new(pill.left() + 3.0, pill.center().y), Vec2::new(3.0, 20.0)),
+            Rect::from_center_size(
+                Pos2::new(pill.left() + 3.0, pill.center().y),
+                Vec2::new(3.0, 8.0 + 12.0 * active_t),
+            ),
             CornerRadius::same(2),
-            ACCENT,
+            Color32::from_rgba_unmultiplied(
+                ACCENT.r(),
+                ACCENT.g(),
+                ACCENT.b(),
+                (active_t * 255.0) as u8,
+            ),
         );
     }
     let color = if active {
@@ -773,8 +783,12 @@ fn sidebar_button(
     } else {
         MUTED
     };
-    // Contenu aligné à x=24 pour l'icône, libellé à x=58.
-    let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 24.0, rect.center().y - 8.0), Vec2::new(16.0, 16.0));
+    // Contenu aligné à x=24 pour l'icône, libellé à x=58 ; léger glissement au survol.
+    let dx = 2.0 * hover_t;
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 24.0 + dx, rect.center().y - 8.0),
+        Vec2::new(16.0, 16.0),
+    );
     if let Some(t) = tex {
         painter.image(
             t.id(),
@@ -787,7 +801,7 @@ fn sidebar_button(
     }
     let label = crate::i18n::tr(label);
     painter.text(
-        Pos2::new(rect.left() + 22.0 + 22.0 + 14.0, rect.center().y),
+        Pos2::new(rect.left() + 22.0 + 22.0 + 14.0 + dx, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         semibold(13.0),
@@ -2759,6 +2773,7 @@ impl PalisadesApp {
             if p != self.dash_page {
                 self.dash_toc_open = false;
                 self.dash_toc_expanded.clear();
+                self.fx.trigger("dash_page");
             }
             self.dash_page = p;
             self.dash_page_search.clear();
@@ -3063,6 +3078,21 @@ impl PalisadesApp {
                         d.insert_temp(Id::new("dash_visible_sections"), list)
                     });
                 }
+                // Transition de page : slide + fondu courts (0,32 s).
+                let page_p = self.fx.progress("dash_page", 0.32).unwrap_or(1.0);
+                if page_p < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let page_e = crate::core::anim::ease_out_cubic(page_p);
+                let dash_rect = ui.available_rect_before_wrap();
+                let dash_dx = (1.0 - page_e) * 26.0;
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(dash_rect.translate(Vec2::new(dash_dx, 0.0)))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                ui.set_clip_rect(dash_rect.intersect(ui.clip_rect()));
+                ui.set_opacity(0.25 + 0.75 * page_e);
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
                     let layer = ui.layer_id();
                     let start_idx = ui
@@ -3141,6 +3171,8 @@ impl PalisadesApp {
                         }
                     }
                 });
+                    },
+                );
             });
 
         if let Some(i) = remove_c.get() {

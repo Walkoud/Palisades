@@ -9,10 +9,8 @@ const FONT_SIZE: f32 = 12.5;
 const TEXT: Color32 = Color32::from_rgb(0xE8, 0xEE, 0xF4);
 const TEXT_HOVER: Color32 = Color32::WHITE;
 const TEXT_DISABLED: Color32 = Color32::from_rgb(0x5D, 0x6B, 0x82);
-const HOVER_BG: Color32 = Color32::from_rgb(0x23, 0x2D, 0x3B);
 const MENU_BG: Color32 = Color32::from_rgba_premultiplied(0x17, 0x1D, 0x24, 0xF2);
 const MENU_BORDER: Color32 = Color32::from_rgba_premultiplied(0x00, 0x37, 0x3D, 0x3D);
-const HOVER_BORDER: Color32 = Color32::from_rgba_premultiplied(0x00, 0x2E, 0x33, 0x33);
 const SEPARATOR: Color32 = Color32::from_rgb(0x2A, 0x33, 0x40);
 const CYAN: Color32 = Color32::from_rgb(0x00, 0xE5, 0xFF);
 const ARROW: Color32 = Color32::from_rgb(0x7D, 0x8C, 0xA3);
@@ -347,6 +345,20 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         .data(|d| d.get_temp::<f32>(Id::new("menu_fade_alpha")))
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
+    // Fade-in rapide à l'ouverture (horloge egui, sans état persistant hors ctx).
+    let now_t = ctx.input(|i| i.time);
+    let frame_now_nr = ctx.cumulative_frame_nr();
+    let prev_anim = ctx.data(|d| d.get_temp::<(u64, f64)>(id.with("show_anim")));
+    let start_t = match prev_anim {
+        Some((pf, st)) if pf.saturating_add(1) == frame_now_nr => st,
+        _ => now_t,
+    };
+    ctx.data_mut(|d| d.insert_temp(id.with("show_anim"), (frame_now_nr, start_t)));
+    let open_t = (((now_t - start_t) / 0.14).clamp(0.0, 1.0)) as f32;
+    if open_t < 1.0 {
+        ctx.request_repaint();
+    }
+    let alpha = alpha * crate::core::anim::ease_out_cubic(open_t);
     let (aw, _) = measure(ctx, entries);
     let content_w = aw.max(min_content_w);
     let item_h = item_height(ctx);
@@ -410,12 +422,34 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                         hovered_any = Some(i);
                                     }
                                     let p = ui.painter().clone();
-                                    if hovered {
-                                        p.rect_filled(r, CornerRadius::same(8), HOVER_BG);
+                                    let hover_t = ui.ctx().animate_bool_with_time(
+                                        id.with(("hov", i)),
+                                        hovered,
+                                        0.09,
+                                    );
+                                    if hover_t > 0.01 {
+                                        p.rect_filled(
+                                            r,
+                                            CornerRadius::same(8),
+                                            Color32::from_rgba_unmultiplied(
+                                                0x23,
+                                                0x2D,
+                                                0x3B,
+                                                (hover_t * 255.0) as u8,
+                                            ),
+                                        );
                                         p.rect_stroke(
                                             r.shrink(0.5),
                                             CornerRadius::same(8),
-                                            Stroke::new(1.0, HOVER_BORDER),
+                                            Stroke::new(
+                                                1.0,
+                                                Color32::from_rgba_unmultiplied(
+                                                    0x00,
+                                                    0x2E,
+                                                    0x33,
+                                                    (hover_t * 0x33 as f32) as u8,
+                                                ),
+                                            ),
                                             egui::StrokeKind::Inside,
                                         );
                                     }

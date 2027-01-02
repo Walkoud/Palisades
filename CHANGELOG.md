@@ -1,5 +1,13 @@
 # Changelog
 
+### Pack d'animations : pop, wiggle, transitions de pages, menus et hover (2027-01-02, 0.3.67)
+- **Collage** : les raccourcis collés dans un conteneur et les icônes collées sur le bureau apparaissent avec un pop (échelle ressort), un wiggle amorti et un halo lumineux ; le popup `Copied` fait un pop + wiggle avant son fondu ; le conteneur cible pulse d'une bordure cyan.
+- **Bureau overlay** : survol d'icône avec zoom doux, sélection en fondu, rectangle de sélection et cible de drop qui pulsent.
+- **Dashboard** : changement de page avec slide horizontal + fondu (0,32 s), boutons de la sidebar avec indicateur actif qui grandit et glissement au survol, contrôles egui (cases, sliders, boutons) avec transition 0,18 s.
+- **Menus contextuels** : fade-in rapide à l'ouverture et surbrillance de l'entrée survolée animée.
+- **Conteneurs** : wiggle d'un conteneur verrouillé quand on essaie de le déplacer (les animations existantes expand/collapse, curtains, panneau Android et Island sont conservées).
+- Vérifié : 178 tests verts + build release OK.
+
 ### Collage sur le bureau de l'overlay : icônes placées sous la souris (2027-01-02, 0.3.66)
 - `Ctrl+V` et clic droit `Coller` sur le bureau de l'overlay (pas seulement dans un conteneur) placent maintenant les nouvelles icônes à la case libre la plus proche du curseur, comme le popup, au lieu de les envoyer dans la première case libre en haut à gauche. Les fichiers sont toujours copiés dans le vrai dossier Bureau Windows et restent numérotés `(1)`, `(2)` en cas de doublon.
 - Vérifié : 178 tests verts + build release OK.

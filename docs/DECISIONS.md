@@ -876,3 +876,11 @@ Decision : `paste_clipboard_to_desktop` compare les entrees du dossier Bureau av
 Raison : le collage sur l'overlay desktop fonctionnait mais les icones apparaissaient dans la premiere case libre, pas sous la souris comme le popup.
 
 Consequence : aucun changement de config ; version 0.3.66.
+
+## ADR-118 - Pack d'animations UI (2027-01-02, accepte)
+
+Decision : ajout dans `core/anim.rs` de `ease_out_back`, `ease_out_cubic`, `wiggle`, `pop_scale` et de l'horloge d'effets transitoires `Fx` (cle -> Instant, `progress`/`trigger`/`cleanup`, sans polling continu). `PalisadesApp::fx` pilote : pop + wiggle + halo des raccourcis/icones colles (`ifx:`, `dfx:`), pulse de bordure du conteneur cible (`cfx:`), wiggle d'un conteneur verrouille deplace (`lockfx:`), pop + wiggle du popup `Copied` et transformation du texte, hover/selection animes des icones bureau, slide + fondu au changement de page du dashboard, animation des boutons de la sidebar et `style.animation_time = 0.18` pour les controles egui, fade-in + hover animes des menus (`app/menu.rs`), pulsation du rectangle de selection et de la cible de drop.
+
+Raison : demande utilisateur d'un pack d'animations visibles sur les interactions principales (collage, pages Palisades, hover, menus, selection).
+
+Consequence : aucun changement de config ; version 0.3.67.

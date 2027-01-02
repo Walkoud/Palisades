@@ -747,6 +747,8 @@ struct PalisadesApp {
     draw_rect_menu: Option<(Pos2, Option<Rect>)>,
     /// Toast « Copied / Copied shortcut » affiché au point de collage puis fondu.
     paste_toast: Option<PasteToast>,
+    /// Horloge des effets transitoires (pop/wiggle/pulse) par clé.
+    fx: anim::Fx,
     /// Menu contextuel d'une icône du bureau : (position, chemin du fichier).
     desktop_menu: Option<(Pos2, String)>,
     /// Renommage inline d'une icône du bureau.
@@ -1171,6 +1173,7 @@ fn draw_item_cell(
     label_color: Color32,
     selected: bool,
     show_arrow: bool,
+    fx: Option<f32>,
 ) -> (Option<ItemAction>, Rect) {
     let mut action = None;
     let icon_sz = icon_size.clamp(14.0, 96.0);
@@ -1191,10 +1194,29 @@ fn draw_item_cell(
     } else if resp.hovered() {
         painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
     }
-    let icon_rect = Rect::from_min_size(
+    let base_icon_rect = Rect::from_min_size(
         Pos2::new(inner.left() + 4.0, inner.top() + 2.0 + 4.0 - 2.0),
         egui::vec2(icon_sz, icon_sz),
     );
+    let (fx_dx, icon_rect) = match fx {
+        Some(p) => {
+            let scale = 0.45 + 0.55 * anim::ease_out_back((p / 0.5).clamp(0.0, 1.0));
+            let dx = anim::wiggle(p, 2.5, 5.0);
+            let r = Rect::from_center_size(
+                base_icon_rect.center() + Vec2::new(dx, 0.0),
+                base_icon_rect.size() * scale,
+            );
+            let a = ((1.0 - p).clamp(0.0, 1.0) * 180.0) as u8;
+            painter.rect_stroke(
+                inner.expand(2.0),
+                CornerRadius::same(8),
+                Stroke::new(2.0, Color32::from_rgba_unmultiplied(125, 211, 252, a)),
+                egui::StrokeKind::Inside,
+            );
+            (dx, r)
+        }
+        None => (0.0, base_icon_rect),
+    };
     if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
         painter.image(
             t.id,
@@ -1233,7 +1255,7 @@ fn draw_item_cell(
     }
     // Libellé centré, largeur = icône, 1..3 lignes avec ellipsis au-delà.
     let label_rect = Rect::from_min_size(
-        Pos2::new(inner.left() + 4.0, icon_rect.bottom() + 4.0),
+        Pos2::new(inner.left() + 4.0, base_icon_rect.bottom() + 4.0),
         egui::vec2(icon_sz, label_h),
     );
     let mut job = egui::text::LayoutJob::simple(
@@ -1249,7 +1271,7 @@ fn draw_item_cell(
     let galley = ui.painter().layout_job(job);
     let ly = label_rect.top() + ((label_h - galley.size().y) * 0.5).max(0.0);
     ui.painter().galley(
-        Pos2::new(label_rect.center().x, ly),
+        Pos2::new(label_rect.center().x + fx_dx, ly),
         galley,
         label_color,
     );
@@ -2359,23 +2381,34 @@ impl PalisadesApp {
         if let Some((_ci, a, b)) = self.container_rect_sel {
             let r = Rect::from_two_pos(a, b);
             if r.width() > 0.5 || r.height() > 0.5 {
+                let t = ctx.input(|i| i.time) as f32;
+                let pulse = 0.5 + 0.5 * (t * 7.0).sin();
                 let p = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
                     Id::new("container_sel_rect"),
                 ));
-                p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 255, 255, 0x22));
+                p.rect_filled(
+                    r,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, (24.0 + 14.0 * pulse) as u8),
+                );
                 p.rect_stroke(
                     r,
                     CornerRadius::ZERO,
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x99)),
+                    Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(255, 255, 255, (135.0 + 65.0 * pulse) as u8),
+                    ),
                     egui::StrokeKind::Inside,
                 );
             }
+            ctx.request_repaint();
         }
         if let Some(drag) = &self.shortcut_drag {
             if drag.moved {
                 if let Some(ti) = self.shortcut_drop_target {
                     if let Some(r) = self.container_frame_rect(ti, sw, sh) {
+                        let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 8.0).sin();
                         let p = ctx.layer_painter(egui::LayerId::new(
                             egui::Order::Tooltip,
                             Id::new("shortcut_drop_hl"),
@@ -2383,9 +2416,18 @@ impl PalisadesApp {
                         p.rect_stroke(
                             r,
                             CornerRadius::same(6),
-                            Stroke::new(2.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 220)),
+                            Stroke::new(
+                                2.0,
+                                Color32::from_rgba_unmultiplied(
+                                    0x7D,
+                                    0xD3,
+                                    0xFC,
+                                    (175.0 + 70.0 * pulse) as u8,
+                                ),
+                            ),
                             egui::StrokeKind::Inside,
                         );
+                        ctx.request_repaint();
                     }
                 }
                 if let Some((_ti, _idx, marker)) = self.shortcut_insert {
@@ -3757,6 +3799,7 @@ impl PalisadesApp {
             draw_rect: None,
             draw_rect_menu: None,
             paste_toast: None,
+            fx: anim::Fx::default(),
             desktop_menu: None,
             desktop_rename: None,
             np_bar_menu: None,
@@ -3982,6 +4025,7 @@ impl PalisadesApp {
             ic.pos = pos;
         }
         self.config.desktop_icon_positions.insert(path.clone(), [pos.x, pos.y]);
+        self.fx.trigger(format!("dfx:{}", path));
         self.mark_dirty();
         self.start_desktop_rename(&path);
     }
@@ -4110,6 +4154,9 @@ impl PalisadesApp {
                             screen.width(),
                             screen.height(),
                         );
+                        for p in &created {
+                            self.fx.trigger(format!("dfx:{}", p));
+                        }
                     }
                     self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                     self.refresh_desktop_icons(screen.width(), screen.height());
@@ -5396,14 +5443,25 @@ impl PalisadesApp {
         // La couche est toujours créée (même vide) pour rester sous les tuiles
         // Android et les containers dans l'ordre de dessin d'egui.
         let hidden = self.config.settings.desktop_overlay_hidden;
-        let list: Vec<(Pos2, Item, bool, bool)> = if hidden {
+        let list: Vec<(String, Pos2, Item, bool, bool, Option<f32>)> = if hidden {
             Vec::new()
         } else {
             self.desktop_icons
                 .iter()
                 .map(|i| {
                     let hovered = Self::desktop_icon_rect(i.pos).contains(pointer);
-                    (i.pos, i.item.clone(), self.desktop_selected.contains(&i.path), hovered)
+                    let fx_t = self.fx.progress(&format!("dfx:{}", i.path), 0.80);
+                    if fx_t.is_some() {
+                        ctx.request_repaint();
+                    }
+                    (
+                        i.path.clone(),
+                        i.pos,
+                        i.item.clone(),
+                        self.desktop_selected.contains(&i.path),
+                        hovered,
+                        fx_t,
+                    )
                 })
                 .collect()
         };
@@ -5418,34 +5476,67 @@ impl PalisadesApp {
             .show(ctx, |ui| {
                 let mut p = ui.painter().clone();
                 p.set_clip_rect(screen);
-                for (pos, item, selected, hovered) in list {
+                for (path, pos, item, selected, hovered, fx_t) in list {
                     let cell = Self::desktop_icon_rect(pos);
                     if !cell.intersects(screen) {
                         continue;
                     }
-                    if selected {
+                    let sel_t = ctx.animate_bool_with_time(
+                        Id::new(("dhicon_sel", path.as_str())),
+                        selected,
+                        0.12,
+                    );
+                    let hover_t = ctx.animate_bool_with_time(
+                        Id::new(("dhicon_hover", path.as_str())),
+                        hovered,
+                        0.12,
+                    );
+                    if sel_t > 0.01 {
                         p.rect_filled(
                             cell,
                             CornerRadius::same(6),
-                            Color32::from_rgba_unmultiplied(125, 211, 252, 46),
+                            Color32::from_rgba_unmultiplied(125, 211, 252, (46.0 * sel_t) as u8),
                         );
                         p.rect_stroke(
                             cell,
                             CornerRadius::same(6),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(125, 211, 252, 190)),
+                            Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(125, 211, 252, (190.0 * sel_t) as u8),
+                            ),
                             egui::StrokeKind::Inside,
                         );
-                    } else if hovered {
+                    } else if hover_t > 0.01 {
                         p.rect_filled(
                             cell,
                             CornerRadius::same(6),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, (22.0 * hover_t) as u8),
                         );
                     }
-                    let img_rect = Rect::from_center_size(
+                    let (fx_dx, fx_scale) = match fx_t {
+                        Some(pv) => (
+                            anim::wiggle(pv, 2.5, 5.0),
+                            0.45 + 0.55 * anim::ease_out_back((pv / 0.5).clamp(0.0, 1.0)),
+                        ),
+                        None => (0.0, 1.0),
+                    };
+                    let base_img_rect = Rect::from_center_size(
                         Pos2::new(cell.center().x, cell.top() + 27.0),
                         Vec2::new(44.0, 44.0),
                     );
+                    let img_rect = Rect::from_center_size(
+                        base_img_rect.center() + Vec2::new(fx_dx, 0.0),
+                        base_img_rect.size() * (fx_scale * (1.0 + 0.08 * hover_t)),
+                    );
+                    if let Some(pv) = fx_t {
+                        let a = ((1.0 - pv).clamp(0.0, 1.0) * 180.0) as u8;
+                        p.rect_stroke(
+                            cell.expand(2.0),
+                            CornerRadius::same(8),
+                            Stroke::new(2.0, Color32::from_rgba_unmultiplied(125, 211, 252, a)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     if let Some(t) = icons.get(ctx, &item.icon_source()) {
                         p.image(
                             t.id,
@@ -5471,7 +5562,10 @@ impl PalisadesApp {
                         );
                     }
                     for (li, line) in desktop_label_lines(&item.display_name()).iter().enumerate() {
-                        let lp = Pos2::new(cell.center().x, cell.top() + 52.0 + li as f32 * 13.0);
+                        let lp = Pos2::new(
+                            cell.center().x + fx_dx,
+                            cell.top() + 52.0 + li as f32 * 13.0,
+                        );
                         p.text(
                             lp + Vec2::new(1.0, 1.0),
                             Align2::CENTER_TOP,
@@ -7112,6 +7206,7 @@ impl PalisadesApp {
                 self.portal_cache.remove(&portal_dir);
                 self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                 self.mark_dirty();
+                self.fx.trigger(format!("cfx:{}", ci));
                 self.show_paste_toast(at, label);
                 return true;
             }
@@ -7125,18 +7220,25 @@ impl PalisadesApp {
         if !self.clipboard.is_empty() {
             let mut items = self.clipboard.clone();
             let count = items.len();
+            let mut names = Vec::new();
             for it in &mut items {
                 let base = it.display_name();
                 it.name = Self::unique_item_name(&mut used, &base);
+                names.push(it.display_name());
             }
             self.config.containers[ci].shortcuts.extend(items);
             self.mark_dirty();
+            self.fx.trigger(format!("cfx:{}", ci));
+            for name in names {
+                self.fx.trigger(format!("ifx:{}:{}", ci, name));
+            }
             let label = Self::paste_shortcuts_label(count);
             self.show_paste_toast(at, label);
             return true;
         }
         let paths = shell::clipboard_file_paths();
         let mut added = 0usize;
+        let mut added_names = Vec::new();
         for p in paths {
             if p.trim().is_empty() || is_recycle_bin_path(&p) {
                 continue;
@@ -7144,11 +7246,16 @@ impl PalisadesApp {
             let mut item = Self::item_from_path(&p);
             let base = item.display_name();
             item.name = Self::unique_item_name(&mut used, &base);
+            added_names.push(item.display_name());
             self.config.containers[ci].shortcuts.push(item);
             added += 1;
         }
         if added > 0 {
             self.mark_dirty();
+            self.fx.trigger(format!("cfx:{}", ci));
+            for name in added_names {
+                self.fx.trigger(format!("ifx:{}:{}", ci, name));
+            }
             let label = Self::paste_shortcuts_label(added);
             self.show_paste_toast(at, label);
             true
@@ -7227,6 +7334,9 @@ impl PalisadesApp {
             created.sort();
             let at = anchor.unwrap_or_else(|| Pos2::new(sw * 0.5, sh * 0.5));
             self.place_pasted_desktop_icons(&created, at, sw, sh);
+            for p in &created {
+                self.fx.trigger(format!("dfx:{}", p));
+            }
             self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
             self.refresh_desktop_icons(sw, sh);
             self.mark_dirty();
@@ -7261,17 +7371,31 @@ impl PalisadesApp {
         };
         let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("paste_toast"));
         let p = ctx.layer_painter(layer);
+        // Pop d'apparition + petit wiggle amorti du popup.
+        let pop = anim::pop_scale((elapsed / 0.42).clamp(0.0, 1.0));
+        let wig = anim::wiggle((elapsed / 0.62).clamp(0.0, 1.0), 2.2, 3.5);
+        let font_size = 13.0 * (0.78 + 0.22 * pop.min(1.18));
+        let pad = Vec2::new(14.0, 8.0) * (0.80 + 0.20 * pop.min(1.12));
         let galley = p.layout_no_wrap(
             toast.text.clone(),
-            FontId::proportional(13.0),
+            FontId::proportional(font_size),
             Color32::WHITE,
         );
-        let size = galley.size() + Vec2::new(28.0, 16.0);
+        let size = galley.size() + pad * 2.0;
         let hw = size.x * 0.5;
         let hh = size.y * 0.5;
-        let cx = toast.pos.x.clamp(hw + 8.0, (sw - hw - 8.0).max(hw + 8.0));
+        let cx = (toast.pos.x + wig).clamp(hw + 8.0, (sw - hw - 8.0).max(hw + 8.0));
         let cy = toast.pos.y.clamp(hh + 8.0, (sh - hh - 8.0).max(hh + 8.0));
         let rect = Rect::from_center_size(Pos2::new(cx, cy), size);
+        if elapsed < 0.62 {
+            let ga = ((1.0 - elapsed / 0.62).clamp(0.0, 1.0) * 130.0) as u8;
+            p.rect_stroke(
+                rect.expand(3.0),
+                CornerRadius::same(13),
+                Stroke::new(2.0, Color32::from_rgba_unmultiplied(125, 211, 252, ga)),
+                egui::StrokeKind::Inside,
+            );
+        }
         let shadow = Color32::from_black_alpha((70.0 * alpha) as u8);
         p.rect_filled(
             rect.translate(Vec2::new(0.0, 2.0)).expand(1.0),
@@ -7289,7 +7413,7 @@ impl PalisadesApp {
         p.galley(text_pos, galley, Color32::from_white_alpha((255.0 * alpha) as u8));
         // Pendant le maintien, un seul réveil à la fin ; pendant les fondus,
         // rafraîchissement ~60 i/s le temps du fondu uniquement.
-        let next = if elapsed < FADE_IN || elapsed >= HOLD {
+        let next = if elapsed < 0.62 || elapsed >= HOLD {
             Duration::from_secs_f32(0.016)
         } else {
             Duration::from_secs_f32((HOLD - elapsed).max(0.004))
@@ -8062,6 +8186,7 @@ impl PalisadesApp {
         self.prof_prev_update_end = Some(prof_upd_end);
     }
     fn overlay_frame(&mut self, ctx: &egui::Context) {
+        self.fx.cleanup(4.0);
         // Instrumentation P0.1 : PALISADES_FRAMESTATS=1 (docs/PERF.md). Le résumé est
         // enregistré en fin de frame, uniquement pendant les animations.
         let frame_now = Instant::now();
@@ -8428,6 +8553,7 @@ impl PalisadesApp {
         let prof_t_cont = Instant::now();
         if let Some((a, b)) = self.draw_rect {
             let r = Rect::from_two_pos(a, b);
+            let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 6.0).sin();
             let p = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 Id::new("draw_rect_visual"),
@@ -8435,14 +8561,18 @@ impl PalisadesApp {
             p.rect_filled(
                 r,
                 CornerRadius::same(0),
-                Color32::from_rgba_unmultiplied(125, 211, 252, 26),
+                Color32::from_rgba_unmultiplied(125, 211, 252, (18.0 + 16.0 * pulse) as u8),
             );
             p.rect_stroke(
                 r,
                 CornerRadius::same(0),
-                Stroke::new(1.5, Color32::from_rgba_unmultiplied(125, 211, 252, 235)),
+                Stroke::new(
+                    1.5,
+                    Color32::from_rgba_unmultiplied(125, 211, 252, (195.0 + 55.0 * pulse) as u8),
+                ),
                 egui::StrokeKind::Inside,
             );
+            ctx.request_repaint();
         }
         // ---------- Containers ----------
         let n_containers = self.config.containers.len();
@@ -8523,6 +8653,14 @@ impl PalisadesApp {
             } else {
                 (c.x, c.y, c.width, height_now)
             };
+            // Wiggle d'un conteneur verrouillé quand on essaie de le déplacer.
+            let lock_wdx = if let Some(p) = self.fx.progress(&format!("lockfx:{}", idx), 0.48) {
+                ctx.request_repaint();
+                anim::wiggle(p, 3.0, 6.0)
+            } else {
+                0.0
+            };
+            let rx = rx + lock_wdx;
             // Hauteur de mise en page : pleine hauteur tant qu'une animation est active.
             let layout_fh = if animating {
                 (c.height.max(c.collapsed_height.max(36.0)) - 14.0).max(40.0)
@@ -8874,6 +9012,7 @@ impl PalisadesApp {
             let icons = &mut self.icons;
             let mut drag_active = false;
             let mut click_strip_open = false;
+            let mut locked_wiggle_req = false;
             // Curtain latéral : bande verticale 34 px côté écran + zone de contenu
             // à côté (comme CurtainLayoutRoot du XAML). La zone de contenu a une
             // largeur nulle quand le curtain est fermé.
@@ -8914,6 +9053,9 @@ impl PalisadesApp {
                     // click_and_drag : sans le sens click, clicked_by(Secondary) n'est
                     // jamais vrai (clic droit cassé sur les containers et widgets).
                     let drag_resp = ui.interact(full_rect, Id::new(("cdrag", idx)), Sense::click_and_drag());
+                    if drag_resp.dragged() && c.is_locked && drag_resp.drag_delta() != Vec2::ZERO {
+                        locked_wiggle_req = true;
+                    }
                     if drag_resp.clicked() {
                         select_container_click = true;
                     }
@@ -9105,6 +9247,25 @@ impl PalisadesApp {
                             frame
                         };
                         painter.rect(border_rect, CornerRadius::same(radius_u8), Color32::TRANSPARENT, Stroke::new(1.0, bc), egui::StrokeKind::Inside);
+                    }
+                    if let Some(fp) = self.fx.progress(&format!("cfx:{}", idx), 0.55) {
+                        let pulse = 1.0 - fp;
+                        let wrap = frame.expand(2.0 + 4.0 * (1.0 - pulse));
+                        painter.rect_stroke(
+                            wrap,
+                            CornerRadius::same((radius_u8 as f32 + 2.0) as u8),
+                            Stroke::new(
+                                2.0,
+                                Color32::from_rgba_unmultiplied(
+                                    125,
+                                    211,
+                                    252,
+                                    (pulse.clamp(0.0, 1.0) * 200.0) as u8,
+                                ),
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        ctx.request_repaint();
                     }
                     ui.scope_builder(
                         egui::UiBuilder::new()
@@ -9472,12 +9633,20 @@ impl PalisadesApp {
                                                     for (off, item) in row.iter().enumerate() {
                                                         let di = offset + off;
                                                         let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
+                                                        let item_fx = self.fx.progress(
+                                                            &format!("ifx:{}:{}", idx, item.display_name()),
+                                                            0.80,
+                                                        );
+                                                        if item_fx.is_some() {
+                                                            ui.ctx().request_repaint();
+                                                        }
                                                         let (act, cell_rect) = draw_item_cell(
                                                             ui, item, icons, icon_sz,
                                                             c.shortcut_max_lines(), !single_click_cont,
                                                             labels_c,
                                                             sel_set.contains(&orig) || self.selected_item == Some((idx, orig)),
                                                             c.show_shortcut_arrow,
+                                                            item_fx,
                                                         );
                                                         let clipped = cell_rect.intersect(ui.clip_rect());
                                                         if clipped.is_positive() {
@@ -9656,6 +9825,10 @@ impl PalisadesApp {
                             }
                         });
                 });
+            if locked_wiggle_req && self.fx.progress(&format!("lockfx:{}", idx), 0.48).is_none() {
+                self.fx.trigger(format!("lockfx:{}", idx));
+                ctx.request_repaint();
+            }
             if let Some(o) = resize_origin_set {
                 self.resize_origin = Some(o);
             }
