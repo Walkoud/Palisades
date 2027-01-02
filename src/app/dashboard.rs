@@ -3471,22 +3471,128 @@ impl PalisadesApp {
             );
             ui.ctx().request_repaint();
         }
-        if let Some(p) = self.fx.progress("theme_flash", 0.38) {
-            let fade = 1.0 - crate::core::anim::ease_out_cubic(p);
+        if let Some(p) = self.fx.progress("theme_flash", 0.55) {
+            // Balayage lumineux diagonal + teinte + bordure qui pulse.
+            let e = crate::core::anim::ease_out_cubic(p);
+            let fade = (1.0 - p).powf(1.2);
             let pnt = ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::new("theme_flash_layer"),
+            ));
+            pnt.rect_filled(
+                content,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(125, 211, 252, (34.0 * fade) as u8),
+            );
+            let band_w = (content.width() * 0.24).max(120.0);
+            let x = content.left() - band_w + (content.width() + band_w * 2.0) * e;
+            let skew = 70.0;
+            pnt.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(x, content.bottom()),
+                    Pos2::new(x + band_w, content.bottom()),
+                    Pos2::new(x + band_w + skew, content.top()),
+                    Pos2::new(x + skew, content.top()),
+                ],
+                Color32::from_rgba_unmultiplied(125, 211, 252, (72.0 * fade) as u8),
+                Stroke::NONE,
+            ));
+            let inner_w = band_w * 0.35;
+            let x2 = x + band_w * 0.32;
+            pnt.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(x2, content.bottom()),
+                    Pos2::new(x2 + inner_w, content.bottom()),
+                    Pos2::new(x2 + inner_w + skew, content.top()),
+                    Pos2::new(x2 + skew, content.top()),
+                ],
+                Color32::from_rgba_unmultiplied(255, 255, 255, (115.0 * fade) as u8),
+                Stroke::NONE,
             ));
             pnt.rect_stroke(
                 content.shrink(3.0 + 8.0 * p),
                 CornerRadius::same(10),
                 Stroke::new(
                     2.5,
-                    Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (fade * 210.0) as u8),
+                    Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (fade * 230.0) as u8),
                 ),
                 egui::StrokeKind::Inside,
             );
             ui.ctx().request_repaint();
+        }
+        // Fantômes de suppression locaux au dashboard (snapshots, thèmes...).
+        self.draw_dash_ghosts(ui.ctx());
+        // Toast de confirmation animé (export/import/thème/snapshot).
+        if let Some((msg, start)) = self.dash_toast.clone() {
+            const TOAST_DUR: f32 = 2.1;
+            let elapsed = start.elapsed().as_secs_f32();
+            if elapsed >= TOAST_DUR {
+                self.dash_toast = None;
+            } else {
+                let pin = (elapsed / 0.20).clamp(0.0, 1.0);
+                let pout = ((TOAST_DUR - elapsed) / 0.40).clamp(0.0, 1.0);
+                let pop = crate::core::anim::ease_out_back(pin);
+                let alpha = (pin * pout).clamp(0.0, 1.0);
+                let pnt = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::new("dash_toast_layer"),
+                ));
+                let galley = pnt.layout_no_wrap(
+                    msg,
+                    egui::FontId::proportional(12.5),
+                    Color32::from_white_alpha((alpha * 255.0) as u8),
+                );
+                let size = galley.size() + Vec2::new(44.0, 18.0);
+                let scale = 0.86 + 0.14 * pop;
+                let sz = size * scale;
+                let r = Rect::from_min_size(
+                    Pos2::new(
+                        content.right() - sz.x - 26.0,
+                        content.bottom() - sz.y - 24.0 - (1.0 - pop) * 12.0,
+                    ),
+                    sz,
+                );
+                pnt.rect_filled(
+                    r.translate(Vec2::new(0.0, 4.0)),
+                    CornerRadius::same(10),
+                    Color32::from_black_alpha((90.0 * alpha) as u8),
+                );
+                pnt.rect_filled(
+                    r,
+                    CornerRadius::same(10),
+                    Color32::from_rgba_unmultiplied(0x17, 0x1D, 0x24, (245.0 * alpha) as u8),
+                );
+                pnt.rect_stroke(
+                    r,
+                    CornerRadius::same(10),
+                    Stroke::new(
+                        1.2,
+                        Color32::from_rgba_unmultiplied(0x86, 0xEF, 0xAC, (220.0 * alpha) as u8),
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                let cc = Pos2::new(r.left() + 19.0, r.center().y);
+                pnt.circle_filled(
+                    cc,
+                    8.0,
+                    Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, (alpha * 255.0) as u8),
+                );
+                let white = Color32::from_white_alpha((alpha * 255.0) as u8);
+                pnt.line_segment(
+                    [Pos2::new(cc.x - 3.5, cc.y), Pos2::new(cc.x - 0.8, cc.y + 2.7)],
+                    Stroke::new(1.8, white),
+                );
+                pnt.line_segment(
+                    [Pos2::new(cc.x - 0.8, cc.y + 2.7), Pos2::new(cc.x + 3.8, cc.y - 2.6)],
+                    Stroke::new(1.8, white),
+                );
+                pnt.galley(
+                    Pos2::new(r.left() + 33.0, r.center().y - galley.size().y * 0.5),
+                    galley,
+                    white,
+                );
+                ui.ctx().request_repaint();
+            }
         }
         menu::draw_closing(ui.ctx());
     }
@@ -3519,6 +3625,8 @@ impl PalisadesApp {
                 });
         });
         if changed {
+            self.fx.trigger("theme_flash");
+            ui.ctx().request_repaint();
             self.mark_dirty();
         }
     }
@@ -5797,7 +5905,7 @@ impl PalisadesApp {
             for i in (0..n).rev() {
                 let s = self.config.snapshots[i].clone();
                 let snap_tex = Self::snapshot_texture(ui.ctx(), &s, &mut self.dash_logo);
-                Frame::new()
+                let row_resp = Frame::new()
                     .fill(GUI_BG)
                     .stroke(Stroke::new(1.0, GUI_BORDER))
                     .corner_radius(CornerRadius::same(6))
@@ -5852,6 +5960,9 @@ impl PalisadesApp {
                             });
                         });
                     });
+                if remove_s.get() == Some(i) {
+                    self.spawn_dash_ghost(row_resp.response.rect);
+                }
                 if let Some((ri, mut buf)) = self.snap_rename.clone() {
                     if ri == i {
                         ui.horizontal(|ui| {
@@ -6095,6 +6206,7 @@ impl PalisadesApp {
             if resp.clicked() {
                 if let Some(pp) = resp.interact_pointer_pos() {
                     if x_hit && pp.x >= card.right() - 32.0 {
+                        self.spawn_dash_ghost(card);
                         del_custom = Some(name.clone());
                         continue;
                     }
@@ -6120,6 +6232,19 @@ impl PalisadesApp {
                     .size(11.0)
                     .color(SMALL),
             );
+        }
+        {
+            let msg = self.theme_status.clone();
+            let prev = ui
+                .ctx()
+                .data(|d| d.get_temp::<String>(egui::Id::new("dash_theme_status_prev")));
+            if prev.as_deref() != Some(msg.as_str()) {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new("dash_theme_status_prev"), msg.clone()));
+                if !msg.is_empty() {
+                    self.show_dash_toast(&msg);
+                }
+            }
         }
         if !self.theme_status.is_empty() {
             ui.add_space(2.0);
@@ -6217,6 +6342,7 @@ impl PalisadesApp {
                     "Applied '{}' to {} container(s)",
                     &[cur.name.clone(), applied.to_string()],
                 );
+                self.fx.trigger("theme_flash");
                 if let Some(octx) = self.overlay_ctx.as_ref() {
                     octx.request_repaint();
                 }
@@ -7944,6 +8070,20 @@ impl PalisadesApp {
                     });
                 }
             });
+            {
+                let msg = self.config_io_msg.clone();
+                let prev = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<String>(egui::Id::new("dash_io_msg_prev")));
+                if prev.as_deref() != Some(msg.as_str()) {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("dash_io_msg_prev"), msg.clone())
+                    });
+                    if !msg.is_empty() {
+                        self.show_dash_toast(&msg);
+                    }
+                }
+            }
             if !self.config_io_msg.is_empty() {
                 ui.label(egui::RichText::new(&self.config_io_msg).size(11.0).color(ACCENT));
             }
@@ -8014,7 +8154,48 @@ impl PalisadesApp {
                     (msg.clone(), Color32::from_rgb(0xFC, 0xA5, 0xA5))
                 }
             };
-            ui.label(egui::RichText::new(status_text).size(12.5).color(status_color));
+            {
+                let prev = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<String>(egui::Id::new("dash_upd_status_prev")));
+                if prev.as_deref() != Some(status_text.as_str()) {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("dash_upd_status_prev"), status_text.clone())
+                    });
+                    self.fx.trigger("upd_pulse");
+                    ui.ctx().request_repaint();
+                }
+                let up_p = self.fx.progress("upd_pulse", 0.55).unwrap_or(1.0);
+                let up_e = crate::core::anim::ease_out_cubic(up_p);
+                if up_p < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                ui.horizontal(|ui| {
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(14.0, 14.0), egui::Sense::hover());
+                    let r = 3.0 + 2.5 * (1.0 - up_e);
+                    ui.painter().circle_filled(dot_rect.center(), r, status_color);
+                    if up_p < 1.0 {
+                        ui.painter().circle_stroke(
+                            dot_rect.center(),
+                            3.0 + 7.0 * up_e,
+                            Stroke::new(
+                                1.5,
+                                Color32::from_rgba_unmultiplied(
+                                    status_color.r(),
+                                    status_color.g(),
+                                    status_color.b(),
+                                    ((1.0 - up_e) * 200.0) as u8,
+                                ),
+                            ),
+                        );
+                    }
+                    ui.scope(|ui| {
+                        ui.set_opacity(0.35 + 0.65 * up_e);
+                        ui.label(egui::RichText::new(status_text).size(12.5).color(status_color));
+                    });
+                });
+            }
             ui.label(
                 egui::RichText::new(crate::i18n::tr("Updates are checked automatically at startup and every 6 hours, then downloaded and installed automatically with a restart."))
                     .size(10.5)

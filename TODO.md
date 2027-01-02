@@ -15,18 +15,20 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [x] Conteneurs : expand/collapse, curtains, panneau Android, wiggle conteneur verrouillé, shake mot de passe incorrect (0.3.67 / 0.3.68)
 - [x] Suppression : fantôme rétréci + croix + halo rouge pour raccourcis (conteneur, Android, portail, coupe Ctrl+X), icônes bureau et conteneurs ; pulse conteneur quand un raccourci est retiré depuis le dashboard (0.3.68)
 - [x] Snapshots : flash blanc à la capture, halo cyan + bordure à la restauration (0.3.68)
-- [x] Thèmes : halo cyan à l'application d'un thème depuis le dashboard (0.3.68)
+- [x] Thèmes : balayage lumineux diagonal + teinte + bordure qui pulse à l'application d'un thème (menu déroulant, liste Themes Manager, Apply to Checked Containers) (0.3.68 / 0.3.69)
 - [x] Sélection / drop : pulse du rectangle de sélection, de la cible de drop et du marqueur d'insertion (0.3.67 / 0.3.68)
+- [x] Suppression dans le dashboard : fantôme local (croix rouge + halo) pour les cartes snapshot et les thèmes personnalisés (0.3.69)
+- [x] Renommage inline : halo cyan animé sur le titre de conteneur, le titre du panneau Android et le champ d'icône du bureau (0.3.69)
+- [x] Recherche / filtre : halo d'ouverture du champ recherché (conteneur + panneau Android) (0.3.69)
+- [x] Lancement de raccourci : petit rebond de l'icône au clic (conteneur, menu contextuel, bureau) (0.3.69)
+- [x] Drag & drop : lévitation du fantôme de raccourci (flottement + ombre + halo) et des icônes du bureau (soulèvement + ombre + zoom) (0.3.69)
+- [x] Mise à jour : pulse + point animé du statut dans la carte Updates quand l'état change (0.3.69)
+- [x] Confirmations dashboard : toast animé (pop + coche verte) pour export/import/restauration de config, sauvegarde/application/suppression de thème (0.3.69)
 
 ### À faire (hors widgets)
-- [ ] Suppression dans le dashboard (lignes snapshots/thèmes/plugins) : fantôme local à la fenêtre dashboard
-- [ ] Renommage inline (conteneur, raccourci, icône bureau, widget) : flash du champ à l'ouverture
-- [ ] Recherche / filtre : ouverture du champ recherché et résultats filtrés animés
-- [ ] Lancement de raccourci : petit rebond de l'icône au clic
-- [ ] Drag & drop : lévitation / inclinaison du fantôme de raccourci et des icônes du bureau
-- [ ] Notifications / tray / mise à jour : apparition des toasts et de la carte Updates
-- [ ] Ambient : apparition des contrôles et transition vers le plein écran
-- [ ] Verify / états de succès dans le dashboard : confirmation animée (sauvegarde, export, import)
+- [ ] Ambient : transition vers le plein écran (les contrôles média ont déjà un hover animé)
+- [ ] Tray / notifications système : pas d'animation possible côté Windows, garder le pulse in-app
+- [ ] Résultats filtrés : transition des raccourcis qui apparaissent/disparaissent pendant la recherche
 
 ### Widgets (à traiter à la fin, comme demandé)
 - [ ] Dynamic Island : pop d'ouverture/fermeture des bulles et changement de widget
@@ -38,6 +40,7 @@ Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les case
 - [ ] Island menus et portail conteneur dans l'Island
 
 ### Fait (journal)
+- [x] Partie 157 - 0.3.69 : thème visible (balayage + teinte + bordure sur tous les chemins d'application), rebond au lancement des raccourcis/bureau, halo de renommage inline, halo de recherche, lévitation du drag, fantômes de suppression dashboard, toast de confirmation animé, pulse du statut Updates, hover animé des contrôles Ambient ; 181 tests verts + build release OK
 - [x] Partie 156 - 0.3.68 : animations de suppression (fantômes rétrécissants + croix + halo pour raccourcis, icônes bureau et conteneurs), clic sur entrée de menu contextuel (flash d'appui + repli/fondu à la fermeture), shake mot de passe incorrect, flash capture/restauration snapshot, halo application thème, pulse marqueur d'insertion et conteneur après retrait dashboard ; suivi TODO animations ajouté ; 181 tests verts + build release OK
 - [x] Partie 155 - 0.3.67 : pack d'animations (pop/wiggle/halo au collage conteneur + bureau, popup pop/wiggle, pulse bordure conteneur, hover/selection icônes bureau, slide+fondu pages dashboard, sidebar animée, widgets egui 0,18 s, fade-in + hover menus, wiggle conteneur verrouillé, pulse rectangle sélection/drop) ; 178 tests verts + build release OK
 - [x] Partie 154 - 0.3.66 : collage sur le bureau de l'overlay (Ctrl+V / clic droit Coller) : nouvelles icônes placées à la case libre la plus proche du pointeur ; 178 tests verts + build release OK

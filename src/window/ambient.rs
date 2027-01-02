@@ -1914,10 +1914,21 @@ fn draw_media_card(
             let r = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(btn, btn));
             let resp = ui.interact(r, ui.id().with(("ambient_ctrl", kind, rect.left() as i32)), Sense::click());
             let hovered = resp.hovered();
+            let hov = ui.ctx().animate_bool_with_time(
+                ui.id()
+                    .with(("ambient_ctrl_hov", kind, rect.left() as i32, rect.top() as i32)),
+                hovered,
+                0.12,
+            );
             if kind == 1 {
-                p.circle_filled(r.center(), btn * 0.5, alpha(accent, if hovered { op } else { op * 0.85 }));
-            } else if hovered {
-                p.circle_filled(r.center(), btn * 0.46, Color32::from_white_alpha((op * 34.0) as u8));
+                let grow = 1.0 + 0.07 * hov;
+                p.circle_filled(r.center(), btn * 0.5 * grow, alpha(accent, if hovered { op } else { op * 0.85 }));
+            } else if hov > 0.01 {
+                p.circle_filled(
+                    r.center(),
+                    btn * 0.46,
+                    Color32::from_white_alpha((op * 34.0 * hov) as u8),
+                );
             }
             let icon = if kind == 1 { Color32::from_rgba_unmultiplied(10, 16, 26, (op * 255.0) as u8) } else { Color32::from_white_alpha((op * 220.0) as u8) };
             match kind {

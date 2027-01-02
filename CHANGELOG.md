@@ -1,5 +1,16 @@
 # Changelog
 
+### Thème visible, rebond de lancement, lévitation drag, toast dashboard (2027-01-02, 0.3.69)
+- **Thèmes** : l'application d'un thème (menu déroulant du dashboard, liste Themes Manager, Apply to Checked Containers) déclenche maintenant un balayage lumineux cyan diagonal + une teinte du panneau + une bordure qui pulse (0,55 s), bien visible. Le déclencheur manquait sur le menu déroulant.
+- **Lancement** : l'icône d'un raccourci (conteneur, menu contextuel, bureau) fait un petit rebond d'enfoncement au lancement.
+- **Renommage inline** : halo cyan animé sur le champ du titre de conteneur, le titre du panneau Android et le renommage d'une icône du bureau.
+- **Recherche** : halo cyan qui s'étend à l'ouverture du champ de recherche d'un conteneur ou du panneau Android.
+- **Drag & drop** : le fantôme de raccourci flotte (lévitation, ombre, halo pulsé) ; les icônes du bureau soulevées avec ombre, zoom et liseré cyan pendant le déplacement.
+- **Dashboard** : fantôme de suppression local pour les cartes snapshot et les thèmes personnalisés ; toast de confirmation animé (pop + coche verte) pour export/import/restauration de config et sauvegarde/application/suppression de thème ; pulse + point animé du statut de la carte Updates.
+- **Ambient** : hover animé des boutons média en plein écran.
+- **Suivi** : TODO animations mis à jour (reste Ambient plein écran, résultats filtrés, puis les widgets à la fin).
+- Vérifié : 181 tests verts + build release OK.
+
 ### Animations de suppression, clic de menu, mot de passe et snapshots (2027-01-02, 0.3.68)
 - **Suppression** : supprimer un raccourci (touche Suppr, coupe Ctrl+X, menu contextuel, panneau Android, portail), une icône du bureau ou un conteneur affiche un fantôme qui rétrécit, s'efface avec une croix rouge et un halo, pendant que la croix se dessine et que l'anneau s'étend.
 - **Menu contextuel** : l'entrée cliquée flashe en cyan à l'appui, puis le menu se replie vers l'entrée cliquée et s'efface en 0,16 s (au lieu de disparaître sec).

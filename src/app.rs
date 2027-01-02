@@ -487,6 +487,71 @@ struct DeleteGhost {
     start: Instant,
 }
 
+/// Dessine une liste de fantômes de suppression dans une couche donnée.
+fn paint_ghost_layer(ctx: &egui::Context, layer: egui::LayerId, ghosts: &mut Vec<DeleteGhost>) {
+    const DUR: f32 = 0.34;
+    let now = Instant::now();
+    ghosts.retain(|g| now.saturating_duration_since(g.start).as_secs_f32() < DUR);
+    if ghosts.is_empty() {
+        return;
+    }
+    ctx.request_repaint();
+    let p = ctx.layer_painter(layer);
+    for g in ghosts.iter() {
+        let t = (now.saturating_duration_since(g.start).as_secs_f32() / DUR).clamp(0.0, 1.0);
+        let k = anim::ease_out_cubic(t);
+        let fade = (1.0 - t).powf(1.3);
+        let r = Rect::from_center_size(g.rect.center(), g.rect.size() * (1.0 - 0.32 * k));
+        let ring = g.rect.expand(2.0 + 14.0 * k);
+        p.rect_stroke(
+            ring,
+            CornerRadius::same(9),
+            Stroke::new(
+                2.0,
+                Color32::from_rgba_unmultiplied(248, 113, 113, (150.0 * fade) as u8),
+            ),
+            egui::StrokeKind::Inside,
+        );
+        p.rect_filled(
+            r,
+            CornerRadius::same(7),
+            Color32::from_rgba_unmultiplied(248, 113, 113, (46.0 * fade) as u8),
+        );
+        p.rect_stroke(
+            r,
+            CornerRadius::same(7),
+            Stroke::new(
+                1.6,
+                Color32::from_rgba_unmultiplied(254, 202, 202, (235.0 * fade) as u8),
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let xr = r.shrink2(Vec2::new(r.width() * 0.26, r.height() * 0.26));
+        if xr.width() > 1.0 && xr.height() > 1.0 {
+            let st = Stroke::new(
+                2.0,
+                Color32::from_rgba_unmultiplied(254, 202, 202, (240.0 * fade) as u8),
+            );
+            let half = xr.size() * (0.25 + 0.25 * k);
+            let c = xr.center();
+            p.line_segment(
+                [
+                    Pos2::new(c.x - half.x, c.y - half.y),
+                    Pos2::new(c.x + half.x, c.y + half.y),
+                ],
+                st,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(c.x + half.x, c.y - half.y),
+                    Pos2::new(c.x - half.x, c.y + half.y),
+                ],
+                st,
+            );
+        }
+    }
+}
+
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -757,6 +822,10 @@ struct PalisadesApp {
     fx: anim::Fx,
     /// Fantômes animés des éléments qui viennent d'être supprimés.
     delete_ghosts: Vec<DeleteGhost>,
+    /// Fantômes de suppression dans la fenêtre dashboard (coord. dashboard).
+    dash_delete_ghosts: Vec<DeleteGhost>,
+    /// Petit toast de confirmation animé dans le dashboard (texte, début).
+    dash_toast: Option<(String, Instant)>,
     /// Dernier rectangle cadre connu de chaque conteneur (coord. overlay).
     container_frame_rects: HashMap<usize, Rect>,
     /// Menu contextuel d'une icône du bureau : (position, chemin du fichier).
@@ -1184,6 +1253,7 @@ fn draw_item_cell(
     selected: bool,
     show_arrow: bool,
     fx: Option<f32>,
+    launch_fx: Option<f32>,
 ) -> (Option<ItemAction>, Rect) {
     let mut action = None;
     let icon_sz = icon_size.clamp(14.0, 96.0);
@@ -1226,6 +1296,14 @@ fn draw_item_cell(
             (dx, r)
         }
         None => (0.0, base_icon_rect),
+    };
+    let icon_rect = match launch_fx {
+        // Petit rebond d'icône au lancement (enfoncement puis retour).
+        Some(p) => {
+            let s = 1.0 - 0.18 * (p * std::f32::consts::PI).sin();
+            Rect::from_center_size(icon_rect.center(), icon_rect.size() * s)
+        }
+        None => icon_rect,
     };
     if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
         painter.image(
@@ -2473,20 +2551,36 @@ impl PalisadesApp {
                     crate::i18n::tr_fmt("{} items", &[n.to_string()])
                 };
                 let galley = p.layout_no_wrap(label, FontId::proportional(12.0), Color32::WHITE);
-                let size = Vec2::new(galley.size().x + 18.0, galley.size().y + 10.0);
-                let r = Rect::from_min_size(Pos2::new(drag.pos.x + 12.0, drag.pos.y + 10.0), size);
-                p.rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x15, 0x1B, 0x22, 0xF0));
+                // Lévitation : petit flottement vertical + ombre portée.
+                let t = ctx.input(|i| i.time) as f32;
+                let bob = -4.0 + (t * 11.0).sin() * 2.2;
+                let size = Vec2::new(galley.size().x + 22.0, galley.size().y + 12.0);
+                let r = Rect::from_min_size(
+                    Pos2::new(drag.pos.x + 14.0, drag.pos.y + 8.0 + bob),
+                    size,
+                );
+                p.rect_filled(
+                    r.translate(Vec2::new(0.0, 5.0)),
+                    CornerRadius::same(8),
+                    Color32::from_black_alpha(85),
+                );
+                p.rect_filled(r, CornerRadius::same(8), Color32::from_rgba_unmultiplied(0x15, 0x1B, 0x22, 0xF0));
+                let glow = 0.5 + 0.5 * (t * 8.0).sin();
                 p.rect_stroke(
                     r,
-                    CornerRadius::same(6),
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 200)),
+                    CornerRadius::same(8),
+                    Stroke::new(
+                        1.4,
+                        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (185.0 + 60.0 * glow) as u8),
+                    ),
                     egui::StrokeKind::Inside,
                 );
                 p.galley(
-                    Pos2::new(r.left() + 9.0, r.center().y - galley.size().y * 0.5),
+                    Pos2::new(r.left() + 11.0, r.center().y - galley.size().y * 0.5),
                     galley,
                     Color32::WHITE,
                 );
+                ctx.request_repaint();
             }
         }
     }
@@ -2668,6 +2762,7 @@ impl PalisadesApp {
         let mut panel_search_touch = false;
         let mut panel_search_change: Option<String> = None;
         let was_renaming = self.android_rename.is_some();
+        let aedit_glow = ctx.animate_bool_with_time(Id::new(("aedit_glow", idx)), was_renaming, 0.20);
         let mut rename_buf = self.android_rename.clone();
         let mut rename_commit = false;
         let mut rename_cancel = false;
@@ -2799,6 +2894,24 @@ impl PalisadesApp {
                         Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x66)),
                         egui::StrokeKind::Inside,
                     );
+                    if let Some(pv) = self.fx.progress(&format!("sfx:{}", c.id), 0.26) {
+                        let e = anim::ease_out_cubic(pv);
+                        p.rect_stroke(
+                            pill_r.expand(1.0 + 6.0 * e),
+                            CornerRadius::same(12),
+                            Stroke::new(
+                                2.0,
+                                Color32::from_rgba_unmultiplied(
+                                    125,
+                                    211,
+                                    252,
+                                    ((1.0 - pv) * 220.0) as u8,
+                                ),
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        ctx.request_repaint();
+                    }
                     let text_rect = Rect::from_min_max(
                         Pos2::new(pill_r.left() + 8.0, pill_r.top() + 1.0),
                         Pos2::new(pill_r.right() - 6.0, pill_r.bottom() - 1.0),
@@ -2869,6 +2982,22 @@ impl PalisadesApp {
                                 )
                             })
                             .inner;
+                        if aedit_glow > 0.01 {
+                            ui.painter().rect_stroke(
+                                edit_rect.expand(2.0),
+                                CornerRadius::same(5),
+                                Stroke::new(
+                                    1.0 + aedit_glow,
+                                    Color32::from_rgba_unmultiplied(
+                                        125,
+                                        211,
+                                        252,
+                                        (aedit_glow * 210.0) as u8,
+                                    ),
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if !out.has_focus() && !out.lost_focus() {
                             out.request_focus();
                         }
@@ -3153,6 +3282,8 @@ impl PalisadesApp {
             } else {
                 self.search_open.insert(c.id.clone());
                 self.search_activity.insert(c.id.clone(), Instant::now());
+                self.fx.trigger(format!("sfx:{}", c.id));
+                ctx.request_repaint();
             }
         }
         if panel_search_touch {
@@ -3820,6 +3951,8 @@ impl PalisadesApp {
             paste_toast: None,
             fx: anim::Fx::default(),
             delete_ghosts: Vec::new(),
+            dash_delete_ghosts: Vec::new(),
+            dash_toast: None,
             container_frame_rects: HashMap::new(),
             desktop_menu: None,
             desktop_rename: None,
@@ -3927,6 +4060,7 @@ impl PalisadesApp {
         self.menu_outside_since = None;
         // Le renommage inline exige le focus clavier de l'overlay.
         dwm::focus_keyboard();
+        self.fx.trigger("drename");
         self.desktop_rename = Some(DesktopRename {
             path: path.to_string(),
             name,
@@ -4121,20 +4255,35 @@ impl PalisadesApp {
         }
         match id {
             "open" => {
-                if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
-                    shell::launch(&ic.item.launch_path());
-                } else {
-                    shell::launch(path);
+                let launch = self
+                    .desktop_icons
+                    .iter()
+                    .find(|i| i.path == path)
+                    .map(|ic| (ic.path.clone(), ic.item.launch_path()));
+                match launch {
+                    Some((ip, lp)) => {
+                        self.fx.trigger(format!("dlbx:{}", ip));
+                        ctx.request_repaint();
+                        shell::launch(&lp);
+                    }
+                    None => shell::launch(path),
                 }
             }
             "openall" => {
                 for p in &targets {
-                    if let Some(ic) = self.desktop_icons.iter().find(|i| &i.path == p) {
-                        shell::launch(&ic.item.launch_path());
+                    let found = self
+                        .desktop_icons
+                        .iter()
+                        .find(|i| &i.path == p)
+                        .map(|ic| (ic.path.clone(), ic.item.launch_path()));
+                    if let Some((ip, lp)) = found {
+                        self.fx.trigger(format!("dlbx:{}", ip));
+                        shell::launch(&lp);
                     } else {
                         shell::launch(p);
                     }
                 }
+                ctx.request_repaint();
             }
             "create_with" => self.create_container_with_paths(&targets, mpos),
             "loc" => shell::open_containing_folder(path),
@@ -4241,9 +4390,15 @@ impl PalisadesApp {
         }
         let item = &im.item;
         match id {
-            "open" => shell::launch(&item.launch_path()),
-            "loc" => shell::open_containing_folder(&item.launch_path()),
-            "admin" => shell::launch_admin(&item.launch_path()),
+            "open" | "loc" | "admin" => {
+                self.fx.trigger(format!("lbx:{}:{}", im.container, item.display_name()));
+                ctx.request_repaint();
+                match id {
+                    "open" => shell::launch(&item.launch_path()),
+                    "loc" => shell::open_containing_folder(&item.launch_path()),
+                    _ => shell::launch_admin(&item.launch_path()),
+                }
+            }
             "copypath" => {
                 ctx.copy_text(item.launch_path());
             }
@@ -5474,7 +5629,20 @@ impl PalisadesApp {
         // La couche est toujours créée (même vide) pour rester sous les tuiles
         // Android et les containers dans l'ordre de dessin d'egui.
         let hidden = self.config.settings.desktop_overlay_hidden;
-        let list: Vec<(String, Pos2, Item, bool, bool, Option<f32>)> = if hidden {
+        let drag_paths: HashSet<String> = if self.desktop_drag.as_ref().is_some_and(|d| d.moved) {
+            self.desktop_drag
+                .as_ref()
+                .map(|d| {
+                    d.originals
+                        .iter()
+                        .filter_map(|(i, _)| self.desktop_icons.get(*i).map(|ic| ic.path.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+        let list: Vec<(String, Pos2, Item, bool, bool, Option<f32>, Option<f32>, bool)> = if hidden {
             Vec::new()
         } else {
             self.desktop_icons
@@ -5482,7 +5650,8 @@ impl PalisadesApp {
                 .map(|i| {
                     let hovered = Self::desktop_icon_rect(i.pos).contains(pointer);
                     let fx_t = self.fx.progress(&format!("dfx:{}", i.path), 0.80);
-                    if fx_t.is_some() {
+                    let launch_t = self.fx.progress(&format!("dlbx:{}", i.path), 0.26);
+                    if fx_t.is_some() || launch_t.is_some() {
                         ctx.request_repaint();
                     }
                     (
@@ -5492,6 +5661,8 @@ impl PalisadesApp {
                         self.desktop_selected.contains(&i.path),
                         hovered,
                         fx_t,
+                        launch_t,
+                        drag_paths.contains(&i.path),
                     )
                 })
                 .collect()
@@ -5507,7 +5678,7 @@ impl PalisadesApp {
             .show(ctx, |ui| {
                 let mut p = ui.painter().clone();
                 p.set_clip_rect(screen);
-                for (path, pos, item, selected, hovered, fx_t) in list {
+                for (path, pos, item, selected, hovered, fx_t, launch_t, dragging) in list {
                     let cell = Self::desktop_icon_rect(pos);
                     if !cell.intersects(screen) {
                         continue;
@@ -5555,10 +5726,39 @@ impl PalisadesApp {
                         Pos2::new(cell.center().x, cell.top() + 27.0),
                         Vec2::new(44.0, 44.0),
                     );
+                    // Lévitation pendant un drag : ombre + léger flottement.
+                    let (lift_dy, drag_scale) = if dragging {
+                        let t = ctx.input(|i| i.time) as f32;
+                        ctx.request_repaint();
+                        let sh = Rect::from_center_size(
+                            Pos2::new(cell.center().x, base_img_rect.bottom() - 1.0),
+                            Vec2::new(42.0, 10.0),
+                        );
+                        p.rect_filled(
+                            sh,
+                            CornerRadius::same(6),
+                            Color32::from_black_alpha(80),
+                        );
+                        (-5.0 + (t * 10.0).sin() * 1.8, 1.08)
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let bounce_scale = launch_t
+                        .map(|lp| 1.0 - 0.18 * (lp * std::f32::consts::PI).sin())
+                        .unwrap_or(1.0);
                     let img_rect = Rect::from_center_size(
-                        base_img_rect.center() + Vec2::new(fx_dx, 0.0),
-                        base_img_rect.size() * (fx_scale * (1.0 + 0.08 * hover_t)),
+                        base_img_rect.center() + Vec2::new(fx_dx, lift_dy),
+                        base_img_rect.size()
+                            * (fx_scale * drag_scale * bounce_scale * (1.0 + 0.08 * hover_t)),
                     );
+                    if dragging {
+                        p.rect_stroke(
+                            img_rect.expand(3.0),
+                            CornerRadius::same(9),
+                            Stroke::new(1.5, Color32::from_rgba_unmultiplied(125, 211, 252, 200)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     if let Some(pv) = fx_t {
                         let a = ((1.0 - pv).clamp(0.0, 1.0) * 180.0) as u8;
                         p.rect_stroke(
@@ -5595,7 +5795,7 @@ impl PalisadesApp {
                     for (li, line) in desktop_label_lines(&item.display_name()).iter().enumerate() {
                         let lp = Pos2::new(
                             cell.center().x + fx_dx,
-                            cell.top() + 52.0 + li as f32 * 13.0,
+                            cell.top() + 52.0 + li as f32 * 13.0 + lift_dy,
                         );
                         p.text(
                             lp + Vec2::new(1.0, 1.0),
@@ -5788,6 +5988,9 @@ impl PalisadesApp {
                         } else {
                             self.desktop_last_click = None;
                             let item = self.desktop_icons[icon_idx].item.clone();
+                            if let Some(ic) = self.desktop_icons.get(icon_idx) {
+                                self.fx.trigger(format!("dlbx:{}", ic.path));
+                            }
                             shell::launch(&item.launch_path());
                         }
                     } else {
@@ -5843,6 +6046,7 @@ impl PalisadesApp {
                     if let Some(path) = pending_launch {
                         if let Some(ic) = self.desktop_icons.iter().find(|i| i.path == path) {
                             let item = ic.item.clone();
+                            self.fx.trigger(format!("dlbx:{}", ic.path));
                             shell::launch(&item.launch_path());
                         }
                         if self.config.settings.desktop_single_click {
@@ -6979,6 +7183,7 @@ impl PalisadesApp {
                     self.start_desktop_rename(p);
                 } else if enter && !alt {
                     if let Some(ic) = self.desktop_icons.iter().find(|i| &i.path == p) {
+                        self.fx.trigger(format!("dlbx:{}", ic.path));
                         shell::launch(&ic.item.launch_path());
                     }
                 } else if alt && enter {
@@ -7438,72 +7643,32 @@ impl PalisadesApp {
             Vec2::new(c.width.max(48.0), c.height.max(48.0)),
         ))
     }
+    fn spawn_dash_ghost(&mut self, rect: Rect) {
+        if rect.is_positive() {
+            self.dash_delete_ghosts.push(DeleteGhost {
+                rect,
+                start: Instant::now(),
+            });
+        }
+    }
+    fn show_dash_toast(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.dash_toast = Some((text.to_string(), Instant::now()));
+        }
+    }
     fn draw_delete_ghosts(&mut self, ctx: &egui::Context) {
-        const DUR: f32 = 0.34;
-        let now = Instant::now();
-        self.delete_ghosts
-            .retain(|g| now.saturating_duration_since(g.start).as_secs_f32() < DUR);
-        if self.delete_ghosts.is_empty() {
-            return;
-        }
-        ctx.request_repaint();
-        let p = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            Id::new("delete_ghosts"),
-        ));
-        for g in &self.delete_ghosts {
-            let t = (now.saturating_duration_since(g.start).as_secs_f32() / DUR).clamp(0.0, 1.0);
-            let k = anim::ease_out_cubic(t);
-            let fade = (1.0 - t).powf(1.3);
-            let r = Rect::from_center_size(g.rect.center(), g.rect.size() * (1.0 - 0.32 * k));
-            let ring = g.rect.expand(2.0 + 14.0 * k);
-            p.rect_stroke(
-                ring,
-                CornerRadius::same(9),
-                Stroke::new(
-                    2.0,
-                    Color32::from_rgba_unmultiplied(248, 113, 113, (150.0 * fade) as u8),
-                ),
-                egui::StrokeKind::Inside,
-            );
-            p.rect_filled(
-                r,
-                CornerRadius::same(7),
-                Color32::from_rgba_unmultiplied(248, 113, 113, (46.0 * fade) as u8),
-            );
-            p.rect_stroke(
-                r,
-                CornerRadius::same(7),
-                Stroke::new(
-                    1.6,
-                    Color32::from_rgba_unmultiplied(254, 202, 202, (235.0 * fade) as u8),
-                ),
-                egui::StrokeKind::Inside,
-            );
-            let xr = r.shrink2(Vec2::new(r.width() * 0.26, r.height() * 0.26));
-            if xr.width() > 1.0 && xr.height() > 1.0 {
-                let st = Stroke::new(
-                    2.0,
-                    Color32::from_rgba_unmultiplied(254, 202, 202, (240.0 * fade) as u8),
-                );
-                let half = xr.size() * (0.25 + 0.25 * k);
-                let c = xr.center();
-                p.line_segment(
-                    [
-                        Pos2::new(c.x - half.x, c.y - half.y),
-                        Pos2::new(c.x + half.x, c.y + half.y),
-                    ],
-                    st,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(c.x + half.x, c.y - half.y),
-                        Pos2::new(c.x - half.x, c.y + half.y),
-                    ],
-                    st,
-                );
-            }
-        }
+        paint_ghost_layer(
+            ctx,
+            egui::LayerId::new(egui::Order::Tooltip, Id::new("delete_ghosts")),
+            &mut self.delete_ghosts,
+        );
+    }
+    fn draw_dash_ghosts(&mut self, ctx: &egui::Context) {
+        paint_ghost_layer(
+            ctx,
+            egui::LayerId::new(egui::Order::Tooltip, Id::new("dash_delete_ghosts")),
+            &mut self.dash_delete_ghosts,
+        );
     }
     fn draw_paste_toast(&mut self, ctx: &egui::Context, sw: f32, sh: f32) {
         const FADE_IN: f32 = 0.10;
@@ -9173,6 +9338,7 @@ impl PalisadesApp {
             let lock_pw_initial = self.lock_inputs.get(&c.id).cloned().unwrap_or_default();
             let mut lock_pw = lock_pw_initial.clone();
             let editing_this = self.editing_title.as_ref().map(|(i, _)| *i == idx).unwrap_or(false);
+            let edit_glow = ctx.animate_bool_with_time(Id::new(("cedit_glow", idx)), editing_this, 0.20);
             let mut edit_buf = self.editing_title.as_ref().and_then(|(i, s)| if *i == idx { Some(s.clone()) } else { None }).unwrap_or_else(|| c.name.clone());
             let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
             let mut content_zone_frame: Option<Rect> = None;
@@ -9525,6 +9691,24 @@ impl PalisadesApp {
                                         let pp = ui.painter().clone();
                                         pp.rect_filled(pill_r, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 0x33));
                                         pp.rect_stroke(pill_r, CornerRadius::same(10), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 0x66)), egui::StrokeKind::Inside);
+                                        if let Some(pv) = self.fx.progress(&format!("sfx:{}", c.id), 0.26) {
+                                            let e = anim::ease_out_cubic(pv);
+                                            pp.rect_stroke(
+                                                pill_r.expand(1.0 + 6.0 * e),
+                                                CornerRadius::same(12),
+                                                Stroke::new(
+                                                    2.0,
+                                                    Color32::from_rgba_unmultiplied(
+                                                        125,
+                                                        211,
+                                                        252,
+                                                        ((1.0 - pv) * 220.0) as u8,
+                                                    ),
+                                                ),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ctx.request_repaint();
+                                        }
                                         pp.text(Pos2::new(pill_r.left() + 8.0, pill_r.center().y), Align2::LEFT_CENTER, "⌕", FontId::proportional(15.0), Color32::from_rgba_unmultiplied(255, 255, 255, 220));
                                         let text_rect = Rect::from_min_max(
                                             Pos2::new(pill_r.left() + 24.0, pill_r.top() + 1.0),
@@ -9580,6 +9764,22 @@ impl PalisadesApp {
                                     } else if editing_this && !is_side_curtain {
                                         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
                                         let mut out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
+                                        if edit_glow > 0.01 {
+                                            ui.painter().rect_stroke(
+                                                out.rect.expand(2.0),
+                                                CornerRadius::same(5),
+                                                Stroke::new(
+                                                    1.0 + edit_glow,
+                                                    Color32::from_rgba_unmultiplied(
+                                                        125,
+                                                        211,
+                                                        252,
+                                                        (edit_glow * 210.0) as u8,
+                                                    ),
+                                                ),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
                                         let ctx_changed = textedit::context_menu(ui, &out, &mut edit_buf, false);
                                         if ctx_changed {
                                             out.mark_changed();
@@ -9805,7 +10005,11 @@ impl PalisadesApp {
                                                             &format!("ifx:{}:{}", idx, item.display_name()),
                                                             0.80,
                                                         );
-                                                        if item_fx.is_some() {
+                                                        let launch_fx = self.fx.progress(
+                                                            &format!("lbx:{}:{}", idx, item.display_name()),
+                                                            0.26,
+                                                        );
+                                                        if item_fx.is_some() || launch_fx.is_some() {
                                                             ui.ctx().request_repaint();
                                                         }
                                                         let (act, cell_rect) = draw_item_cell(
@@ -9815,6 +10019,7 @@ impl PalisadesApp {
                                                             sel_set.contains(&orig) || self.selected_item == Some((idx, orig)),
                                                             c.show_shortcut_arrow,
                                                             item_fx,
+                                                            launch_fx,
                                                         );
                                                         let clipped = cell_rect.intersect(ui.clip_rect());
                                                         if clipped.is_positive() {
@@ -10209,6 +10414,8 @@ impl PalisadesApp {
                 } else {
                     self.search_open.insert(c.id.clone());
                     self.search_activity.insert(c.id.clone(), Instant::now());
+                    self.fx.trigger(format!("sfx:{}", c.id));
+                    ctx.request_repaint();
                 }
             }
             if search_touch {
@@ -10296,9 +10503,21 @@ impl PalisadesApp {
                 if di < display_items.len() {
                     let item = display_items[di].clone();
                     match act {
-                        ItemAction::Launch => shell::launch(&item.launch_path()),
-                        ItemAction::Admin => shell::launch_admin(&item.launch_path()),
-                        ItemAction::Folder => shell::open_containing_folder(&item.launch_path()),
+                        ItemAction::Launch => {
+                            self.fx.trigger(format!("lbx:{}:{}", idx, item.display_name()));
+                            ctx.request_repaint();
+                            shell::launch(&item.launch_path());
+                        }
+                        ItemAction::Admin => {
+                            self.fx.trigger(format!("lbx:{}:{}", idx, item.display_name()));
+                            ctx.request_repaint();
+                            shell::launch_admin(&item.launch_path());
+                        }
+                        ItemAction::Folder => {
+                            self.fx.trigger(format!("lbx:{}:{}", idx, item.display_name()));
+                            ctx.request_repaint();
+                            shell::open_containing_folder(&item.launch_path());
+                        }
                         ItemAction::Select => {
                             let orig = if portal_mode { di } else { item_idx_in_original(&c, di) };
                             self.selected_item = Some((idx, orig));
@@ -11589,6 +11808,7 @@ impl PalisadesApp {
             if let Some(pos) = icon_pos {
                 let mut commit: Option<String> = None;
                 let mut cancel = false;
+                let mut field_rect = Rect::NOTHING;
                 let area_pos = Pos2::new((pos.x - 34.0).max(4.0), pos.y + 50.0);
                 egui::Area::new(Id::new("desktop_rename"))
                     .fixed_pos(area_pos)
@@ -11606,6 +11826,7 @@ impl PalisadesApp {
                                         .desired_width(156.0)
                                         .font(FontId::proportional(12.5)),
                                 );
+                                field_rect = te.rect;
                                 if textedit::context_menu(ui, &te, &mut rn.name, false) {
                                     te.mark_changed();
                                 }
@@ -11625,6 +11846,30 @@ impl PalisadesApp {
                                 }
                             });
                     });
+                if field_rect.is_positive() {
+                    if let Some(pv) = self.fx.progress("drename", 0.40) {
+                        let e = anim::ease_out_cubic(pv);
+                        let ring = field_rect.expand(3.0 + 7.0 * e);
+                        let gp = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            Id::new("drename_glow"),
+                        ));
+                        gp.rect_stroke(
+                            ring,
+                            CornerRadius::same(8),
+                            Stroke::new(
+                                2.0,
+                                Color32::from_rgba_unmultiplied(
+                                    125,
+                                    211,
+                                    252,
+                                    ((1.0 - pv) * 220.0) as u8,
+                                ),
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
                 if cancel {
                     self.desktop_rename = None;
                 } else if let Some(new_name) = commit {

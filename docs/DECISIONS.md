@@ -892,3 +892,11 @@ Decision : ajout de `DeleteGhost { rect, start }` dans `PalisadesApp` avec `spaw
 Raison : demande utilisateur explicite (animations de suppression, animation au clic d'une entree du menu contextuel, continuer le pack hors widgets, tenir un TODO).
 
 Consequence : aucun changement de config ; version 0.3.68.
+
+## ADR-120 - Theme visible, rebonds, levitation drag et confirmations dashboard (2027-01-02, accepte)
+
+Decision : `theme_flash` est declenche sur tous les chemins d'application d'un theme (`theme_combo`, `themes_list_ui`, Apply to Checked Containers) et dessine un balayage lumineux diagonal (2 bandes polygonales) + teinte + bordure pendant 0,55 s. `draw_item_cell` recoit `launch_fx` (`lbx:`) et les icones bureau `dlbx:` pour un rebond d'echelle au lancement. Halos de renommage via `animate_bool_with_time` (`cedit_glow`, `aedit_glow`, `drename`) et halo de recherche `sfx:` sur le champ conteneur/Android. Drag : flottement + ombre + halo pour le fantome de raccourci, soulevement + ombre + zoom + liseré pour les icones bureau. `dash_delete_ghosts` reutilise `paint_ghost_layer` pour les suppressions locales au dashboard (snapshots, themes custom) ; `dash_toast` affiche un toast anime de confirmation (export/import/restauration, theme) ; statut Updates anime via `upd_pulse`. Controles media Ambient : hover anime via `animate_bool_with_time`.
+
+Raison : le halo de theme precedent n'etait pas branche sur le menu deroulant et trop discret (retour utilisateur "teste mais rien") ; continuer le pack d'animations hors widgets et tenir le TODO a jour.
+
+Consequence : aucun changement de config ; version 0.3.69.
