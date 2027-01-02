@@ -812,3 +812,19 @@ Decision : `install_foreground_hook` (dwm.rs) installe aussi un hook WinEvent `E
 Raison : l'ouverture/fermeture du menu Démarrer via le bouton de la barre des tâches ne change pas toujours la fenêtre au premier plan, donc le hook foreground ne se déclenchait pas et la barre restait sous la barre des tâches jusqu'au clic sur une autre fenêtre.
 
 Consequence : aucun changement de config ; version 0.3.60.
+
+## ADR-110 - Barre de defilement des conteneurs au bord droit (2027-01-02, accepte)
+
+Decision : les ScrollArea verticales des conteneurs (mode Details/DetailsDate et mode Icones) et du panneau Android utilisent `auto_shrink([false, false])` ; les conteneurs ont `max_width(lw.max(40.0))` au lieu de `lw - 8.0` pour que la barre de defilement flottante d'egui soit dessinee sur le bord droit du conteneur (la grille et les lignes gardent leurs marges internes).
+
+Raison : demande utilisateur : la barre restait collee juste apres les colonnes de raccourcis avec un espace vide a droite.
+
+Consequence : aucun changement de config ; version 0.3.61.
+
+## ADR-111 - Coller les fichiers/dossiers externes dans l'overlay (2027-01-02, accepte)
+
+Decision : `shell::clipboard_sequence()` (GetClipboardSequenceNumber) est stocke dans `PalisadesApp::clipboard_seq` a chaque copie/coupe interne ; avant chaque collage, si la sequence Windows a change, le clipboard interne de raccourcis est vide pour laisser lire le CF_HDROP courant. `paste_clipboard_into_container` ajoute des raccourcis pour un conteneur classique/Android, ou copie/deplace les vrais fichiers via `shell::paste_files_into` dans un dossier portail ; `paste_clipboard_to_desktop` copie/deplace dans le dossier Desktop utilisateur puis rafraichit les icones. Ctrl+V et le menu clic droit `Coller` sont branches sur le menu des conteneurs, des tuiles Android, des raccourcis et du bureau ; le collage sur un dossier du bureau cible ce dossier.
+
+Raison : demande utilisateur de coller depuis l'Explorateur ou n'importe quelle appli (Ctrl+V et clic droit) dans les conteneurs, le bureau et Android.
+
+Consequence : aucun changement de config ; version 0.3.61.

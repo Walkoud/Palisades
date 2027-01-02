@@ -1,5 +1,13 @@
 # Changelog
 
+### Coller des fichiers et dossiers copiés depuis l'Explorateur dans l'overlay (2027-01-02, 0.3.61)
+- Ctrl+V et menu clic droit `Coller` (conteneur, panneau/tuile Android, icône de raccourci, bureau) collent les fichiers/dossiers copiés depuis l'Explorateur ou n'importe quelle appli Windows : raccourcis ajoutés dans un conteneur classique ou un dossier Android, vrais fichiers copiés/déplacés dans un dossier portail ou sur le bureau Windows. Le presse-papiers Windows est suivi (numéro de séquence) pour ne plus coller un ancien contenu interne après une copie externe.
+- Vérifié : 176 tests verts + build release OK.
+
+### Barre de défilement collée au bord droit des conteneurs (2027-01-02, 0.3.61)
+- La barre de défilement verticale des conteneurs (icônes, détails, panneau Android) occupe toute la largeur du conteneur au lieu de se coller juste après les colonnes de raccourcis : elle est maintenant au bord droit, avec le contenu qui garde sa marge.
+- Vérifié : 176 tests verts + build release OK.
+
 ### Barre Now Playing de nouveau au-dessus de la barre des tâches après Démarrer (2027-01-01, 0.3.60)
 - Le menu Démarrer / la recherche ne change pas toujours la fenêtre au premier plan et active la bande de z-order de la taskbar : la barre Now Playing passait dessous. Elle est désormais propriétaire liée à Shell_TrayWnd (même bande que la barre des tâches), donc elle reste visible au-dessus pendant et après le menu Démarrer ; hook WinEvent show/hide shell en renfort pour réaffirmer la position.
 - 176 tests verts + build release OK.

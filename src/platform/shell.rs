@@ -5,8 +5,8 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_HDROP, CF_TEXT, CF_UNICODETEXT};
@@ -597,6 +597,12 @@ fn read_clipboard_files() -> (Vec<String>, bool) {
         let _ = CloseClipboard();
         (paths, cut)
     }
+}
+
+/// Numero de sequence du presse-papiers Windows (change a chaque copie/coupe,
+/// y compris depuis une autre application).
+pub fn clipboard_sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
 }
 
 /// Chemins fichiers actuellement dans le presse-papiers Windows (CF_HDROP).

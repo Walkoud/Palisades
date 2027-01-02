@@ -559,6 +559,7 @@ struct PalisadesApp {
     unlocked: HashSet<String>,
     selected_item: Option<(usize, usize)>,
     clipboard: Vec<Item>,
+    clipboard_seq: u32,
     undo_delete: Option<(usize, Item, usize)>,
     menu_for: Option<usize>,
     /// Position fixe du menu hamburger au moment de son ouverture.
@@ -2858,6 +2859,7 @@ impl PalisadesApp {
                             ui.set_clip_rect(grid.intersect(ui.clip_rect()));
                             egui::ScrollArea::vertical()
                                 .id_salt(("android_panel_scroll", idx))
+                                .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     let single_click = android_single_click;
                                     if c.view_mode == "Details" || c.view_mode == "DetailsDate" {
@@ -3640,6 +3642,7 @@ impl PalisadesApp {
             unlocked,
             selected_item: None,
             clipboard: Vec::new(),
+            clipboard_seq: 0,
             undo_delete: None,
             menu_for: None,
             hamburger_menu_pos: None,
@@ -4138,6 +4141,10 @@ impl PalisadesApp {
                     let _ = shell::copy_files_to_clipboard(&[p], false);
                 }
                 self.clipboard = vec![item.clone()];
+                self.clipboard_seq = shell::clipboard_sequence();
+            }
+            "paste" => {
+                self.paste_clipboard_into_container(im.container);
             }
             "delete" => {
                 if let Some(orig) = im.orig {
@@ -6863,6 +6870,7 @@ impl PalisadesApp {
                         let _ = shell::copy_files_to_clipboard(&paths, x);
                     }
                     self.clipboard = copied;
+                    self.clipboard_seq = shell::clipboard_sequence();
                     if x {
                         for (&ci, set) in &self.container_selected {
                             if let Some(c) = self.config.containers.get_mut(ci) {
@@ -6889,6 +6897,7 @@ impl PalisadesApp {
                         let _ = shell::copy_files_to_clipboard(&[p], x);
                     }
                     self.clipboard = vec![item];
+                    self.clipboard_seq = shell::clipboard_sequence();
                     if x {
                         let removed = self.config.containers[ci].shortcuts.remove(ii);
                         self.undo_delete = Some((ci, removed, ii));
@@ -6906,15 +6915,28 @@ impl PalisadesApp {
                 if !paths.is_empty() {
                     let _ = shell::copy_files_to_clipboard(&paths, x);
                     self.clipboard.clear();
+                    self.clipboard_seq = shell::clipboard_sequence();
                 }
             }
         }
         if v {
+            // Le presse-papiers Windows a pu changer (copie dans l'Explorateur
+            // ou une autre appli) : le clipboard interne n'est valable que
+            // s'il correspond encore au numero de sequence courant.
+            let seq = shell::clipboard_sequence();
+            if self.clipboard_seq != seq {
+                self.clipboard.clear();
+                self.clipboard_seq = seq;
+            }
             if let Some(p) = &desktop_single {
-                if std::path::Path::new(p).is_dir() && shell::clipboard_has_files() {
+                if std::path::Path::new(p).is_dir() {
                     if shell::paste_files_into(p) {
                         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                        self.refresh_desktop_icons(sw, sh);
+                        self.mark_dirty();
                     }
+                } else {
+                    self.paste_clipboard_to_desktop(sw, sh);
                 }
             } else {
                 let ppp = ctx.pixels_per_point().max(0.01);
@@ -6923,49 +6945,105 @@ impl PalisadesApp {
                     cx / ppp - self.desk_origin.0,
                     cy / ppp - self.desk_origin.1,
                 );
-                let target = (0..self.config.containers.len()).find(|&i| {
-                    let c = &self.config.containers[i];
-                    let ch = if c.is_expanded { c.height } else { c.collapsed_height.max(36.0) };
-                    c.is_visible && px >= c.x && px <= c.x + c.width && py >= c.y && py <= c.y + ch
-                });
-                if let Some(t) = target {
-                    if !self.clipboard.is_empty() {
-                        if t < self.config.containers.len() {
-                            let items = self.clipboard.clone();
-                            self.config.containers[t].shortcuts.extend(items);
-                            self.mark_dirty();
-                        }
-                    } else {
-                        let paths = shell::clipboard_file_paths();
-                        let mut added = 0usize;
-                        for p in paths {
-                            if p.trim().is_empty() || is_recycle_bin_path(&p) {
-                                continue;
-                            }
-                            let item = Self::item_from_path(&p);
-                            if t < self.config.containers.len() {
-                                self.config.containers[t].shortcuts.push(item);
-                                added += 1;
-                            }
-                        }
-                        if added > 0 {
-                            self.mark_dirty();
-                        }
-                    }
-                } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
-                    let fallback = self
-                        .selected_item
-                        .map(|(ci, _)| ci)
-                        .or(Some(0));
-                    if let Some(t) = fallback {
-                        if t < self.config.containers.len() {
-                            let items = self.clipboard.clone();
-                            self.config.containers[t].shortcuts.extend(items);
-                            self.mark_dirty();
-                        }
+                let pos = Pos2::new(px, py);
+                let mut target = None;
+                if let Some((ci, pr)) = self.android_panel_rect {
+                    if pr.contains(pos) {
+                        target = Some(ci);
                     }
                 }
+                if target.is_none() {
+                    target = (0..self.config.containers.len()).find(|&i| {
+                        let c = &self.config.containers[i];
+                        let ch = if c.is_expanded {
+                            c.height
+                        } else {
+                            c.collapsed_height.max(36.0)
+                        };
+                        c.is_visible
+                            && px >= c.x
+                            && px <= c.x + c.width
+                            && py >= c.y
+                            && py <= c.y + ch
+                    });
+                }
+                if let Some(t) = target {
+                    self.paste_clipboard_into_container(t);
+                } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
+                    let fallback = self.selected_item.map(|(ci, _)| ci).or(Some(0));
+                    if let Some(t) = fallback {
+                        self.paste_clipboard_into_container(t);
+                    }
+                } else {
+                    self.paste_clipboard_to_desktop(sw, sh);
+                }
             }
+        }
+    }
+
+    /// Colle le presse-papiers (interne Palisades ou fichiers/dossiers CF_HDROP
+    /// copies dans l'Explorateur ou n'importe quelle appli) dans un conteneur.
+    fn paste_clipboard_into_container(&mut self, ci: usize) -> bool {
+        if ci >= self.config.containers.len() {
+            return false;
+        }
+        let seq = shell::clipboard_sequence();
+        if self.clipboard_seq != seq {
+            self.clipboard.clear();
+            self.clipboard_seq = seq;
+        }
+        let portal_dir = self.config.containers[ci].folder_portal_path.trim().to_string();
+        if !portal_dir.is_empty() {
+            if shell::paste_files_into(&portal_dir) {
+                self.portal_cache.remove(&portal_dir);
+                self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                self.mark_dirty();
+                return true;
+            }
+            return false;
+        }
+        if !self.clipboard.is_empty() {
+            let items = self.clipboard.clone();
+            self.config.containers[ci].shortcuts.extend(items);
+            self.mark_dirty();
+            return true;
+        }
+        let paths = shell::clipboard_file_paths();
+        let mut added = 0usize;
+        for p in paths {
+            if p.trim().is_empty() || is_recycle_bin_path(&p) {
+                continue;
+            }
+            let item = Self::item_from_path(&p);
+            self.config.containers[ci].shortcuts.push(item);
+            added += 1;
+        }
+        if added > 0 {
+            self.mark_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Colle les fichiers/dossiers du presse-papiers Windows sur le bureau
+    /// (dossier Desktop de l'utilisateur) puis rafraichit les icones overlay.
+    fn paste_clipboard_to_desktop(&mut self, sw: f32, sh: f32) -> bool {
+        let dir = Self::desktop_dirs()
+            .into_iter()
+            .next()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if dir.is_empty() || !shell::clipboard_has_files() {
+            return false;
+        }
+        if shell::paste_files_into(&dir) {
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            self.refresh_desktop_icons(sw, sh);
+            self.mark_dirty();
+            true
+        } else {
+            false
         }
     }
 
@@ -8455,31 +8533,46 @@ impl PalisadesApp {
                 }
                 if self.ctx_menu_for.map(|(i, _)| i) == Some(idx) {
                     let mpos = self.ctx_menu_for.unwrap().1;
-                    let entries = vec![
+                    let mut entries = vec![
                         menu::Entry::check("lock", "Lock", c.is_locked),
                         menu::Entry::check("autohide", "Auto-Hide", c.auto_hide),
                         menu::Entry::sep(),
+                    ];
+                    let paste = menu::Entry::item("paste", "Paste")
+                        .with_icon("paste")
+                        .with_hint("Ctrl+V");
+                    entries.push(if shell::clipboard_has_files() {
+                        paste
+                    } else {
+                        paste.disabled()
+                    });
+                    entries.push(menu::Entry::sep());
+                    entries.extend([
                         menu::Entry::item("rename", "Rename"),
                         menu::Entry::item("edit", "Edit Properties"),
                         menu::Entry::item("duplicate", "Duplicate"),
                         menu::Entry::item("duplicate_clean", "Duplicate without shortcuts"),
                         menu::Entry::item("delete", "Delete Container"),
-                    ];
+                    ]);
                     let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
                     self.menu_rect = Some(rect);
                     if let Some(id) = clicked {
-                        let ma = match id.as_str() {
-                            "lock" => ContainerMenuAction::ToggleLock,
-                            "autohide" => ContainerMenuAction::ToggleAutoHide,
-                            "rename" => ContainerMenuAction::Rename,
-                            "edit" => ContainerMenuAction::EditProperties,
-                            "duplicate" => ContainerMenuAction::Duplicate,
-                            "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
-                            _ => ContainerMenuAction::Delete,
-                        };
                         self.ctx_menu_for = None;
-                        if self.apply_container_menu_action(idx, ma) {
-                            break;
+                        if id == "paste" {
+                            self.paste_clipboard_into_container(idx);
+                        } else {
+                            let ma = match id.as_str() {
+                                "lock" => ContainerMenuAction::ToggleLock,
+                                "autohide" => ContainerMenuAction::ToggleAutoHide,
+                                "rename" => ContainerMenuAction::Rename,
+                                "edit" => ContainerMenuAction::EditProperties,
+                                "duplicate" => ContainerMenuAction::Duplicate,
+                                "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
+                                _ => ContainerMenuAction::Delete,
+                            };
+                            if self.apply_container_menu_action(idx, ma) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -9041,8 +9134,9 @@ impl PalisadesApp {
                                     let with_date = c.view_mode == "DetailsDate";
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cdetails", idx))
+                                        .auto_shrink([false, false])
                                         .max_height(avail_h)
-                                        .max_width((lw - 8.0).max(40.0))
+                                        .max_width(lw.max(40.0))
                                         .show(ui, |ui| {
                                             for (di, item) in display_items.iter().enumerate() {
                                                 let row_w = (lw - 14.0).max(80.0);
@@ -9115,8 +9209,9 @@ impl PalisadesApp {
                                 } else {
                                     egui::ScrollArea::vertical()
                                         .id_salt(("cscroll", idx))
+                                        .auto_shrink([false, false])
                                         .max_height(avail_h)
-                                        .max_width((lw - 8.0).max(40.0))
+                                        .max_width(lw.max(40.0))
                                         .show(ui, |ui| {
                                             let cell_w = icon_sz + 16.0;
                                             let cols = (((lw - 8.0) / cell_w) as i32).max(1) as usize;
@@ -9669,6 +9764,15 @@ impl PalisadesApp {
                     menu::Entry::check("curtain", "Curtain Mode", c.is_curtain_mode),
                     menu::Entry::sep(),
                 ];
+                let paste = menu::Entry::item("paste", "Paste")
+                    .with_icon("paste")
+                    .with_hint("Ctrl+V");
+                entries.push(if shell::clipboard_has_files() {
+                    paste
+                } else {
+                    paste.disabled()
+                });
+                entries.push(menu::Entry::sep());
                 if !c.folder_portal_path.is_empty() {
                     entries.push(
                         menu::Entry::sub(
@@ -9692,19 +9796,23 @@ impl PalisadesApp {
                 let (rect, clicked) = menu::show(ctx, Id::new(("ctxmenu", idx)), mpos, &entries, 218.0);
                 self.menu_rect = Some(rect);
                 if let Some(id) = clicked {
-                    menu_action = Some(match id.as_str() {
-                        "lock" => ContainerMenuAction::ToggleLock,
-                        "autohide" => ContainerMenuAction::ToggleAutoHide,
-                        "curtain" => ContainerMenuAction::ToggleCurtain,
-                        "edit" => ContainerMenuAction::EditProperties,
-                        "duplicate" => ContainerMenuAction::Duplicate,
-                        "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
-                        "newfolder" => ContainerMenuAction::NewFolder,
-                        "newtxt" => ContainerMenuAction::NewTxt,
-                        "newzip" => ContainerMenuAction::NewZip,
-                        _ => ContainerMenuAction::Delete,
-                    });
                     self.ctx_menu_for = None;
+                    if id == "paste" {
+                        self.paste_clipboard_into_container(idx);
+                    } else {
+                        menu_action = Some(match id.as_str() {
+                            "lock" => ContainerMenuAction::ToggleLock,
+                            "autohide" => ContainerMenuAction::ToggleAutoHide,
+                            "curtain" => ContainerMenuAction::ToggleCurtain,
+                            "edit" => ContainerMenuAction::EditProperties,
+                            "duplicate" => ContainerMenuAction::Duplicate,
+                            "duplicate_clean" => ContainerMenuAction::DuplicateWithoutShortcuts,
+                            "newfolder" => ContainerMenuAction::NewFolder,
+                            "newtxt" => ContainerMenuAction::NewTxt,
+                            "newzip" => ContainerMenuAction::NewZip,
+                            _ => ContainerMenuAction::Delete,
+                        });
+                    }
                 }
             }
             if let Some(p) = ctx_menu_open {
@@ -10744,6 +10852,14 @@ impl PalisadesApp {
                 entries.push(menu::Entry::item("copypath", "Copy path"));
                 entries.push(menu::Entry::item("copy", "Copy"));
             }
+            let paste = menu::Entry::item("paste", "Paste")
+                .with_icon("paste")
+                .with_hint("Ctrl+V");
+            entries.push(if shell::clipboard_has_files() {
+                paste
+            } else {
+                paste.disabled()
+            });
             if let Some(orig) = im.orig {
                 if let Some(c) = self.config.containers.get(im.container) {
                     if c.folder_portal_path.trim().is_empty() && c.shortcuts.len() > 1 {
@@ -11050,7 +11166,15 @@ impl PalisadesApp {
             } else {
                 "Hide Desktop Containers & Shortcuts"
             };
+            let paste = menu::Entry::item("paste_desktop", "Paste")
+                .with_icon("paste")
+                .with_hint("Ctrl+V");
             let mut entries: Vec<menu::Entry> = vec![
+                if shell::clipboard_has_files() {
+                    paste
+                } else {
+                    paste.disabled()
+                },
                 menu::Entry::sep(),
                 menu::Entry::item("palisades", "Palisades"),
                 menu::Entry::sep(),
@@ -11138,6 +11262,9 @@ impl PalisadesApp {
                     }
                     "desk_toggle_items" => {
                         self.toggle_desktop_items(ctx);
+                    }
+                    "paste_desktop" => {
+                        self.paste_clipboard_to_desktop(sw, sh);
                     }
                     "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
                     "amb_settings" => {
