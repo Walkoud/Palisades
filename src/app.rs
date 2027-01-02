@@ -472,6 +472,15 @@ struct DesktopRename {
     path: String,
     name: String,
     just_opened: bool,}
+/// Petit message éphémère affiché à l'endroit où un collage vient d'être fait,
+/// avec fondu d'apparition puis de disparition.
+#[derive(Clone)]
+struct PasteToast {
+    text: String,
+    pos: Pos2,
+    start: Instant,
+}
+
 struct PalisadesApp {
     config: AppConfig,
     path: PathBuf,
@@ -736,6 +745,8 @@ struct PalisadesApp {
     draw_rect: Option<(Pos2, Pos2)>,
     /// Menu de création : position d'ouverture + rectangle tracé (None = clic droit).
     draw_rect_menu: Option<(Pos2, Option<Rect>)>,
+    /// Toast « Copied / Copied shortcut » affiché au point de collage puis fondu.
+    paste_toast: Option<PasteToast>,
     /// Menu contextuel d'une icône du bureau : (position, chemin du fichier).
     desktop_menu: Option<(Pos2, String)>,
     /// Renommage inline d'une icône du bureau.
@@ -3745,6 +3756,7 @@ impl PalisadesApp {
             desktop_scan_at: Instant::now() - Duration::from_secs(10),
             draw_rect: None,
             draw_rect_menu: None,
+            paste_toast: None,
             desktop_menu: None,
             desktop_rename: None,
             np_bar_menu: None,
@@ -4077,8 +4089,14 @@ impl PalisadesApp {
                         .map(|p| p.to_string_lossy().to_string())
                         .unwrap_or_default()
                 };
+                let paths = shell::clipboard_file_paths();
+                let label = Self::paste_files_label(&paths);
                 if !dest.is_empty() && shell::paste_files_into(&dest) {
                     self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                    let screen = ctx.content_rect();
+                    self.refresh_desktop_icons(screen.width(), screen.height());
+                    self.mark_dirty();
+                    self.show_paste_toast(mpos, label);
                 }
             }
             "copypath" => {
@@ -4144,7 +4162,7 @@ impl PalisadesApp {
                 self.clipboard_seq = shell::clipboard_sequence();
             }
             "paste" => {
-                self.paste_clipboard_into_container(im.container);
+                self.paste_clipboard_into_container(im.container, None);
             }
             "delete" => {
                 if let Some(orig) = im.orig {
@@ -6928,24 +6946,36 @@ impl PalisadesApp {
                 self.clipboard.clear();
                 self.clipboard_seq = seq;
             }
+            let ppp = ctx.pixels_per_point().max(0.01);
+            let (cx, cy) = dwm::cursor_pos();
+            let (px, py) = (
+                cx / ppp - self.desk_origin.0,
+                cy / ppp - self.desk_origin.1,
+            );
+            let pos = Pos2::new(px, py);
             if let Some(p) = &desktop_single {
                 if std::path::Path::new(p).is_dir() {
+                    let paths = shell::clipboard_file_paths();
                     if shell::paste_files_into(p) {
                         self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                         self.refresh_desktop_icons(sw, sh);
                         self.mark_dirty();
+                        let anchor = self
+                            .desktop_icons
+                            .iter()
+                            .find(|i| &i.path == p)
+                            .map(|i| {
+                                i.pos
+                                    + Vec2::new(DESKTOP_ICON_W * 0.5, DESKTOP_ICON_H * 0.5)
+                            })
+                            .unwrap_or(pos);
+                        let label = Self::paste_files_label(&paths);
+                        self.show_paste_toast(anchor, label);
                     }
                 } else {
-                    self.paste_clipboard_to_desktop(sw, sh);
+                    self.paste_clipboard_to_desktop(sw, sh, Some(pos));
                 }
             } else {
-                let ppp = ctx.pixels_per_point().max(0.01);
-                let (cx, cy) = dwm::cursor_pos();
-                let (px, py) = (
-                    cx / ppp - self.desk_origin.0,
-                    cy / ppp - self.desk_origin.1,
-                );
-                let pos = Pos2::new(px, py);
                 let mut target = None;
                 if let Some((ci, pr)) = self.android_panel_rect {
                     if pr.contains(pos) {
@@ -6968,25 +6998,81 @@ impl PalisadesApp {
                     });
                 }
                 if let Some(t) = target {
-                    self.paste_clipboard_into_container(t);
+                    self.paste_clipboard_into_container(t, Some(pos));
                 } else if self.desktop_selected.is_empty() && !self.clipboard.is_empty() {
                     let fallback = self.selected_item.map(|(ci, _)| ci).or(Some(0));
                     if let Some(t) = fallback {
-                        self.paste_clipboard_into_container(t);
+                        self.paste_clipboard_into_container(t, None);
                     }
                 } else {
-                    self.paste_clipboard_to_desktop(sw, sh);
+                    self.paste_clipboard_to_desktop(sw, sh, Some(pos));
                 }
             }
         }
     }
 
+    /// Affiche le petit popup de collage au point `pos`, avec fondu de sortie.
+    fn show_paste_toast(&mut self, pos: Pos2, text: String) {
+        self.paste_toast = Some(PasteToast {
+            text,
+            pos,
+            start: Instant::now(),
+        });
+    }
+
+    /// Libellé du popup pour des fichiers/dossiers réels copiés (portail/bureau).
+    fn paste_files_label(paths: &[String]) -> String {
+        if paths.len() <= 1 {
+            let is_dir = paths
+                .first()
+                .map(|p| std::path::Path::new(p).is_dir())
+                .unwrap_or(false);
+            if is_dir {
+                crate::i18n::tr("Copied folder")
+            } else if paths.is_empty() {
+                crate::i18n::tr("Copied")
+            } else {
+                crate::i18n::tr("Copied file")
+            }
+        } else {
+            crate::i18n::tr_fmt("Copied {} items", &[paths.len().to_string()])
+        }
+    }
+
+    /// Libellé du popup pour des raccourcis ajoutés à un conteneur.
+    fn paste_shortcuts_label(count: usize) -> String {
+        if count <= 1 {
+            crate::i18n::tr("Copied shortcut")
+        } else {
+            crate::i18n::tr_fmt("Copied {} shortcuts", &[count.to_string()])
+        }
+    }
+
+    /// Point d'ancrage par défaut du popup : centre du conteneur ou du panneau Android.
+    fn paste_anchor_container(&self, ci: usize) -> Pos2 {
+        if let Some((ci_p, pr)) = self.android_panel_rect {
+            if ci_p == ci {
+                return pr.center();
+            }
+        }
+        if let Some(c) = self.config.containers.get(ci) {
+            let ch = if c.is_expanded {
+                c.height
+            } else {
+                c.collapsed_height.max(36.0)
+            };
+            return Pos2::new(c.x + c.width * 0.5, c.y + ch * 0.5);
+        }
+        Pos2::new(120.0, 120.0)
+    }
+
     /// Colle le presse-papiers (interne Palisades ou fichiers/dossiers CF_HDROP
     /// copies dans l'Explorateur ou n'importe quelle appli) dans un conteneur.
-    fn paste_clipboard_into_container(&mut self, ci: usize) -> bool {
+    fn paste_clipboard_into_container(&mut self, ci: usize, anchor: Option<Pos2>) -> bool {
         if ci >= self.config.containers.len() {
             return false;
         }
+        let at = anchor.unwrap_or_else(|| self.paste_anchor_container(ci));
         let seq = shell::clipboard_sequence();
         if self.clipboard_seq != seq {
             self.clipboard.clear();
@@ -6994,18 +7080,24 @@ impl PalisadesApp {
         }
         let portal_dir = self.config.containers[ci].folder_portal_path.trim().to_string();
         if !portal_dir.is_empty() {
+            let paths = shell::clipboard_file_paths();
+            let label = Self::paste_files_label(&paths);
             if shell::paste_files_into(&portal_dir) {
                 self.portal_cache.remove(&portal_dir);
                 self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                 self.mark_dirty();
+                self.show_paste_toast(at, label);
                 return true;
             }
             return false;
         }
         if !self.clipboard.is_empty() {
             let items = self.clipboard.clone();
+            let count = items.len();
             self.config.containers[ci].shortcuts.extend(items);
             self.mark_dirty();
+            let label = Self::paste_shortcuts_label(count);
+            self.show_paste_toast(at, label);
             return true;
         }
         let paths = shell::clipboard_file_paths();
@@ -7020,6 +7112,8 @@ impl PalisadesApp {
         }
         if added > 0 {
             self.mark_dirty();
+            let label = Self::paste_shortcuts_label(added);
+            self.show_paste_toast(at, label);
             true
         } else {
             false
@@ -7028,7 +7122,7 @@ impl PalisadesApp {
 
     /// Colle les fichiers/dossiers du presse-papiers Windows sur le bureau
     /// (dossier Desktop de l'utilisateur) puis rafraichit les icones overlay.
-    fn paste_clipboard_to_desktop(&mut self, sw: f32, sh: f32) -> bool {
+    fn paste_clipboard_to_desktop(&mut self, sw: f32, sh: f32, anchor: Option<Pos2>) -> bool {
         let dir = Self::desktop_dirs()
             .into_iter()
             .next()
@@ -7037,14 +7131,79 @@ impl PalisadesApp {
         if dir.is_empty() || !shell::clipboard_has_files() {
             return false;
         }
+        let paths = shell::clipboard_file_paths();
+        let label = Self::paste_files_label(&paths);
         if shell::paste_files_into(&dir) {
             self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
             self.refresh_desktop_icons(sw, sh);
             self.mark_dirty();
+            let at = anchor.unwrap_or_else(|| Pos2::new(sw * 0.5, sh * 0.5));
+            self.show_paste_toast(at, label);
             true
         } else {
             false
         }
+    }
+
+    /// Peint le popup de collage au-dessus de tout, avec apparition rapide et
+    /// fondu de sortie. Programme les réveils nécessaires sans polling continu.
+    fn draw_paste_toast(&mut self, ctx: &egui::Context, sw: f32, sh: f32) {
+        const FADE_IN: f32 = 0.10;
+        const HOLD: f32 = 1.20;
+        const FADE_OUT: f32 = 0.55;
+        let Some(toast) = self.paste_toast.clone() else {
+            return;
+        };
+        let elapsed = toast.start.elapsed().as_secs_f32();
+        let total = HOLD + FADE_OUT;
+        if elapsed >= total {
+            self.paste_toast = None;
+            return;
+        }
+        let alpha = if elapsed < FADE_IN {
+            (elapsed / FADE_IN).clamp(0.0, 1.0)
+        } else if elapsed < HOLD {
+            1.0
+        } else {
+            (1.0 - (elapsed - HOLD) / FADE_OUT).clamp(0.0, 1.0)
+        };
+        let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("paste_toast"));
+        let p = ctx.layer_painter(layer);
+        let galley = p.layout_no_wrap(
+            toast.text.clone(),
+            FontId::proportional(13.0),
+            Color32::WHITE,
+        );
+        let size = galley.size() + Vec2::new(28.0, 16.0);
+        let hw = size.x * 0.5;
+        let hh = size.y * 0.5;
+        let cx = toast.pos.x.clamp(hw + 8.0, (sw - hw - 8.0).max(hw + 8.0));
+        let cy = toast.pos.y.clamp(hh + 8.0, (sh - hh - 8.0).max(hh + 8.0));
+        let rect = Rect::from_center_size(Pos2::new(cx, cy), size);
+        let shadow = Color32::from_black_alpha((70.0 * alpha) as u8);
+        p.rect_filled(
+            rect.translate(Vec2::new(0.0, 2.0)).expand(1.0),
+            CornerRadius::same(10),
+            shadow,
+        );
+        p.rect(
+            rect,
+            CornerRadius::same(10),
+            Color32::from_rgba_unmultiplied(18, 22, 28, (225.0 * alpha) as u8),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, (65.0 * alpha) as u8)),
+            egui::StrokeKind::Inside,
+        );
+        let text_pos = rect.center() - galley.size() * 0.5;
+        p.galley(text_pos, galley, Color32::from_white_alpha((255.0 * alpha) as u8));
+        // Pendant le maintien, un seul réveil à la fin ; pendant les fondus,
+        // rafraîchissement ~60 i/s le temps du fondu uniquement.
+        let next = if elapsed < FADE_IN || elapsed >= HOLD {
+            Duration::from_secs_f32(0.016)
+        } else {
+            Duration::from_secs_f32((HOLD - elapsed).max(0.004))
+        };
+        let next = next.min(Duration::from_secs_f32((total - elapsed).max(0.004)));
+        ctx.request_repaint_after(next);
     }
 
     fn item_from_path(path: &str) -> Item {
@@ -8559,7 +8718,7 @@ impl PalisadesApp {
                     if let Some(id) = clicked {
                         self.ctx_menu_for = None;
                         if id == "paste" {
-                            self.paste_clipboard_into_container(idx);
+                            self.paste_clipboard_into_container(idx, None);
                         } else {
                             let ma = match id.as_str() {
                                 "lock" => ContainerMenuAction::ToggleLock,
@@ -9798,7 +9957,7 @@ impl PalisadesApp {
                 if let Some(id) = clicked {
                     self.ctx_menu_for = None;
                     if id == "paste" {
-                        self.paste_clipboard_into_container(idx);
+                        self.paste_clipboard_into_container(idx, None);
                     } else {
                         menu_action = Some(match id.as_str() {
                             "lock" => ContainerMenuAction::ToggleLock,
@@ -11264,7 +11423,7 @@ impl PalisadesApp {
                         self.toggle_desktop_items(ctx);
                     }
                     "paste_desktop" => {
-                        self.paste_clipboard_to_desktop(sw, sh);
+                        self.paste_clipboard_to_desktop(sw, sh, Some(mpos));
                     }
                     "new:folder" => self.create_desktop_new("folder", mpos, sw, sh),
                     "amb_settings" => {
@@ -11310,6 +11469,7 @@ impl PalisadesApp {
             }
         }
         self.handle_dropped(ctx, pointer, sw, sh);
+        self.draw_paste_toast(ctx, sw, sh);
         self.frame_stats.record(frame_now, any_anim);
         let frame_end = Instant::now();
         if self.prof_enabled && (any_anim || self.prof_prev_anim) {
@@ -15566,6 +15726,8 @@ mod tests {
             app.overlay_frame(ui.ctx());
         });
         assert_eq!(app.config.containers[0].shortcuts.len(), 3, "Ctrl+V colle les éléments");
+        let toast = app.paste_toast.as_ref().expect("popup de collage affiché après Ctrl+V");
+        assert!(toast.text.contains('2'), "popup: {}", toast.text);
         // Drag desktop vers un conteneur curtain ouvert.
         app.open_curtains.insert("curtain-1".to_string());
         let dragging: HashSet<String> = HashSet::new();

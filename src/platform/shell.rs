@@ -11,9 +11,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_HDROP, CF_TEXT, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
-    DragQueryFileW, IShellLinkW, ShellExecuteW, ShellLink, DROPFILES, SHFileOperationW,
-    SHFILEOPSTRUCTW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
-    FOF_SILENT, FO_COPY, FO_DELETE, FO_MOVE, HDROP,
+    DragQueryFileW, IShellLinkW, SHObjectProperties, ShellExecuteW, ShellLink, DROPFILES,
+    SHFILEOPSTRUCTW, SHFileOperationW, SHOP_FILEPATH, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT, FO_COPY, FO_DELETE, FO_MOVE, HDROP,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -320,9 +320,17 @@ pub fn open_containing_folder(path: &str) {
 }
 
 /// Ouvre la boîte de dialogue Propriétés de Windows pour un fichier/dossier.
+/// SHObjectProperties est l'API prévue pour les feuilles de propriétés ; en
+/// secours, ShellExecuteW avec le verbe "properties".
 pub fn show_properties(path: &str) {
     if path.is_empty() {
         return;
+    }
+    let p = wide(path);
+    unsafe {
+        if SHObjectProperties(None, SHOP_FILEPATH, PCWSTR(p.as_ptr()), PCWSTR::null()).as_bool() {
+            return;
+        }
     }
     shell_execute("properties", path, "");
 }

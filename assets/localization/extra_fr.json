@@ -621,5 +621,11 @@
   "Small (36 px)": "Petit (36 px)",
   "XL (96 px)": "Très grand (96 px)",
   "Categories": "Catégories",
-  "Show or hide the page categories": "Afficher ou masquer les catégories de la page"
+  "Show or hide the page categories": "Afficher ou masquer les catégories de la page",
+  "Copied": "Copié",
+  "Copied file": "Fichier copié",
+  "Copied folder": "Dossier copié",
+  "Copied shortcut": "Raccourci copié",
+  "Copied {} items": "{} éléments copiés",
+  "Copied {} shortcuts": "{} raccourcis copiés"
 }

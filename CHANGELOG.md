@@ -1,5 +1,13 @@
 # Changelog
 
+### Propriétés Windows depuis le clic droit (2027-01-02, 0.3.63)
+- Clic droit `Properties` sur une icône du bureau ou un raccourci (et `Alt+Entrée` sur une icône du bureau) ouvre de nouveau la vraie boîte de dialogue Propriétés de Windows, via `SHObjectProperties` (avec repli du verbe `properties`) au lieu du simple `ShellExecuteW` qui ne faisait rien.
+- Vérifié : 176 tests verts + build release OK.
+
+### Popup de confirmation après un collage (2027-01-02, 0.3.63)
+- Après un collage, un petit popup apparaît à l'endroit où on a collé (`Copied shortcut`, `Copied 2 shortcuts`, `Copied file`, `Copied folder`, `Copied 2 items`, traduit en français si la langue est FR) puis disparaît en fondu après ~1,2 s.
+- Vérifié : 176 tests verts + build release OK.
+
 ### Coller des fichiers et dossiers copiés depuis l'Explorateur dans l'overlay (2027-01-02, 0.3.61)
 - Ctrl+V et menu clic droit `Coller` (conteneur, panneau/tuile Android, icône de raccourci, bureau) collent les fichiers/dossiers copiés depuis l'Explorateur ou n'importe quelle appli Windows : raccourcis ajoutés dans un conteneur classique ou un dossier Android, vrais fichiers copiés/déplacés dans un dossier portail ou sur le bureau Windows. Le presse-papiers Windows est suivi (numéro de séquence) pour ne plus coller un ancien contenu interne après une copie externe.
 - Vérifié : 176 tests verts + build release OK.

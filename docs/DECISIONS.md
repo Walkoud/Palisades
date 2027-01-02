@@ -828,3 +828,19 @@ Decision : `shell::clipboard_sequence()` (GetClipboardSequenceNumber) est stocke
 Raison : demande utilisateur de coller depuis l'Explorateur ou n'importe quelle appli (Ctrl+V et clic droit) dans les conteneurs, le bureau et Android.
 
 Consequence : aucun changement de config ; version 0.3.61.
+
+## ADR-112 - Popup de confirmation au point de collage (2027-01-02, accepte)
+
+Decision : `PalisadesApp::paste_toast` stocke un message ephemere (texte localise, position d'ancrage, instant de depart). Chaque fonction de collage reussie appelle `show_paste_toast` avec le libelle approprie : `Copied shortcut` / `Copied {} shortcuts` pour les raccourcis ajoutes a un conteneur/Android, `Copied file` / `Copied folder` / `Copied {} items` pour les vrais fichiers copies dans un portail ou sur le bureau. L'ancrage est le pointeur au clavier, la position du menu pour le collage bureau, ou le centre du conteneur pour les menus de conteneur. `draw_paste_toast` peint une pastille sombre arrondie dans `Order::Tooltip` (apparition 0,10 s, maintien 1,20 s, fondu de sortie 0,55 s) et ne programme des repaints rapproches que pendant les fondus.
+
+Raison : demande utilisateur d'avoir un popup `Copied` / `Copied shortcut` qui fade a l'endroit ou le collage a ete fait.
+
+Consequence : aucun changement de config ; version 0.3.63.
+
+## ADR-113 - Proprietes Windows via SHObjectProperties (2027-01-02, accepte)
+
+Decision : `shell::show_properties` appelle `SHObjectProperties(None, SHOP_FILEPATH, path, None)` (API dediee aux feuilles de proprietes) ; si l'appel echoue, repli sur `ShellExecuteW` avec le verbe `properties`.
+
+Raison : bug rapporte : clic droit > Proprietes ne faisait rien sur les icones/raccourcis.
+
+Consequence : aucun changement de config ; version 0.3.63.

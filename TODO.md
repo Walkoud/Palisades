@@ -7,6 +7,8 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
 
 ### Fait
+- [x] Partie 150 - 0.3.63 : clic droit Properties / Alt+Entrée ouvre la boîte Propriétés Windows via SHObjectProperties (repli verbe properties) ; 176 tests verts + build release OK
+- [x] Partie 149 - 0.3.63 : popup de confirmation au point de collage (Copied / Copied shortcut / Copied file / Copied folder / Copied N ..., fondu de sortie ~0,55 s, FR inclus) ; 176 tests verts + build release OK
 - [x] Partie 148 - 0.3.61 : coller fichiers/dossiers copiés depuis l'Explorateur ou une autre appli (Ctrl+V + menu clic droit Coller dans conteneurs, Android, raccourci, bureau ; suivi du numéro de séquence presse-papiers) ; 176 tests verts + build release OK
 - [x] Partie 147 - 0.3.61 : barre de défilement verticale des conteneurs et du panneau Android collée au bord droit (ScrollArea pleine largeur, auto_shrink false) ; 176 tests verts + build release OK
 - [x] Partie 146 - 0.3.60 : barre Now Playing reste au-dessus de la barre des tâches avec le menu Démarrer ouvert/fermé (propriétaire Shell_TrayWnd / même bande z-order + hook WinEvent shell) ; 176 tests verts + build release OK
