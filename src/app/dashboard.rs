@@ -6212,7 +6212,6 @@ impl PalisadesApp {
                     }
                 }
                 self.config.settings.theme_name = name.clone();
-                self.fx.trigger("theme_flash");
                 *changed = true;
             }
         }

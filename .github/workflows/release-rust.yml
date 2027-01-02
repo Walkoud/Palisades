@@ -62,7 +62,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.69
+          name: Palisades Rust 0.3.70
           body: |
             Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
 
@@ -71,6 +71,7 @@ jobs:
             - Pack d'animations UI : pop + wiggle + halo au collage (raccourcis, icônes bureau, popup), pulse du conteneur cible, wiggle conteneur verrouillé, slide + fondu des pages du dashboard, sidebar et contrôles animés, fade-in + hover des menus, hover/selection des icônes du bureau, pulse sélection/drop
             - Animations de suppression (fantôme rétréci + croix + halo rouge pour raccourcis, icônes bureau et conteneurs), clic sur entrée de menu (flash d'appui + repli/fondu), shake mot de passe incorrect, flash capture/restauration snapshot, halo application thème, pulse marqueur d'insertion
             - Balayage lumineux à l'application d'un thème, rebond au lancement des raccourcis/icônes bureau, halo de renommage inline et de recherche, lévitation pendant le drag, fantômes de suppression et toast de confirmation animé dans le dashboard, pulse du statut Updates, hover animé des contrôles Ambient
+            - Fondu d'ouverture/fermeture du plein écran Ambient et fondu des listes filtrées (conteneur + Android) ; halo de thème limité au menu déroulant et Apply to Checked Containers
             - Clic droit > Propriétés (et Alt+Entrée sur le bureau) ouvre de nouveau la boîte Propriétés Windows
             - Popup de confirmation au point de collage (`Copied`, `Copied shortcut`, etc.) avec fondu de sortie
             - Coller hors overlay : Ctrl+V et clic droit `Coller` acceptent les fichiers/dossiers copiés depuis l'Explorateur ou n'importe quelle appli (raccourcis dans les conteneurs/Android, vrais fichiers copiés dans un dossier portail ou sur le bureau)

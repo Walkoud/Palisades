@@ -754,6 +754,9 @@ struct PalisadesApp {
     /// Fenetre plein ecran Ambient ouverte (false apres fermeture Esc/X, le
     /// plugin reste actif et sa page accessible ; bouton pour la rouvrir).
     ambient_screen_open: bool,
+    /// Transition plein ecran Ambient : etat visible precedent + fondu de fermeture.
+    ambient_screen_visible: bool,
+    ambient_closing: bool,
     /// Dernier rafraîchissement automatique des scores ESPN.
     last_football_refresh: Instant,
     /// Création/suppression de thèmes XAML depuis le dashboard.
@@ -2657,6 +2660,11 @@ impl PalisadesApp {
             Vec::new()
         };
         let search_active = c.show_search && self.search_open.contains(&c.id);
+        let filt_p = self.fx.progress(&format!("flt:{}", idx), 0.16);
+        let filt_e = filt_p.map(anim::ease_out_cubic).unwrap_or(1.0);
+        if filt_p.is_some() {
+            ctx.request_repaint();
+        }
         let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
         let mut content_zone_frame: Option<Rect> = None;
         let mut item_rects_frame: Vec<(usize, Rect)> = Vec::new();
@@ -3058,6 +3066,7 @@ impl PalisadesApp {
                                 .id_salt(("android_panel_scroll", idx))
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    ui.multiply_opacity(0.55 + 0.45 * filt_e);
                                     let single_click = android_single_click;
                                     if c.view_mode == "Details" || c.view_mode == "DetailsDate" {
                                         let with_date = c.view_mode == "DetailsDate";
@@ -3278,6 +3287,8 @@ impl PalisadesApp {
                 self.search_activity.remove(&c.id);
                 self.config.containers[idx].filter_pattern.clear();
                 self.config.containers[idx].filter_enabled = false;
+                self.fx.trigger(format!("flt:{}", idx));
+                ctx.request_repaint();
                 self.mark_dirty();
             } else {
                 self.search_open.insert(c.id.clone());
@@ -3292,6 +3303,8 @@ impl PalisadesApp {
         if let Some(q) = panel_search_change {
             self.config.containers[idx].filter_pattern = q.clone();
             self.config.containers[idx].filter_enabled = !q.trim().is_empty();
+            self.fx.trigger(format!("flt:{}", idx));
+            ctx.request_repaint();
             self.mark_dirty();
         }
         if panel_search_close {
@@ -3299,6 +3312,8 @@ impl PalisadesApp {
             self.search_activity.remove(&c.id);
             self.config.containers[idx].filter_pattern.clear();
             self.config.containers[idx].filter_enabled = false;
+            self.fx.trigger(format!("flt:{}", idx));
+            ctx.request_repaint();
             self.mark_dirty();
         }
         // Menu hamburger du panneau Android.
@@ -3916,6 +3931,8 @@ impl PalisadesApp {
             macro_recording: None,
             macro_record_egui: EguiRecord::default(),
             ambient_screen_open: true,
+            ambient_screen_visible: false,
+            ambient_closing: false,
             last_football_refresh: Instant::now(),
             new_theme_name: String::new(),
             theme_status: String::new(),
@@ -8002,6 +8019,27 @@ impl PalisadesApp {
             && self.ambient_screen_open
             && self.config.settings.ambient_target.eq_ignore_ascii_case("screen")
             && !amb_frame.layers.is_empty();
+        // Transition plein ecran : fondu d'ouverture (0,45 s) et de fermeture (0,22 s).
+        if screen_scene_on && !self.ambient_screen_visible {
+            self.fx.trigger("amb_open");
+            self.ambient_closing = false;
+            ctx.request_repaint();
+        }
+        self.ambient_screen_visible = screen_scene_on;
+        if !self.ambient_screen_open {
+            self.ambient_closing = false;
+        }
+        let amb_open_p = self.fx.progress("amb_open", 0.45).unwrap_or(1.0);
+        let amb_close_p = if self.ambient_closing {
+            self.fx.progress("amb_close", 0.22).unwrap_or(1.0)
+        } else {
+            0.0
+        };
+        if amb_open_p < 1.0 || self.ambient_closing {
+            ctx.request_repaint();
+        }
+        let amb_open_e = crate::core::anim::ease_out_cubic(amb_open_p);
+        let amb_close_e = crate::core::anim::ease_out_cubic(amb_close_p);
         if screen_scene_on {
             let mons = dwm::monitors();
             let idx = self.config.settings.ambient_monitor.min(mons.len().saturating_sub(1));
@@ -8016,13 +8054,16 @@ impl PalisadesApp {
                 .layers
                 .last()
                 .map(|(_, o)| *o)
-                .unwrap_or(1.0);
+                .unwrap_or(1.0)
+                * amb_open_e
+                * (1.0 - amb_close_e);
             let prev_info = if amb_frame.layers.len() > 1 {
                 let (p_ref, p_op) = &amb_frame.layers[0];
                 Some((p_ref.clone(), *p_op))
             } else {
                 None
             };
+            let already_closing = self.ambient_closing;
             let ((mx, my, mw, mh), app) = (
                 (
                     mx as f32 / ppp_amb,
@@ -8074,7 +8115,7 @@ impl PalisadesApp {
                                 screen_opacity,
                                 true,
                             );
-                            if closed || esc {
+                            if (closed || esc) && !already_closing {
                                 close_ambient = true;
                             }
                         });
@@ -8085,10 +8126,19 @@ impl PalisadesApp {
                     ctx2.request_repaint_after(Duration::from_micros(frame_us));
                 },
             );
-            if close_ambient {
+            if close_ambient && !self.ambient_closing {
+                // Fondu de fermeture avant de masquer le viewport.
+                self.ambient_closing = true;
+                self.fx.trigger("amb_close");
+                ctx.request_repaint();
+            } else if self.ambient_closing
+                && self.fx.progress("amb_close", 0.22).is_none()
+            {
                 // Fermer la fenetre plein ecran ne desactive plus le plugin :
                 // on garde la page Ambient accessible et on peut la rouvrir.
                 self.ambient_screen_open = false;
+                self.ambient_screen_visible = false;
+                self.ambient_closing = false;
                 self.mark_dirty();
                 ctx.request_repaint();
             }
@@ -9307,6 +9357,11 @@ impl PalisadesApp {
                 Some(items) => items,
                 None => c.filtered_items().into_iter().cloned().collect(),
             };
+            let filt_p = self.fx.progress(&format!("flt:{}", idx), 0.16);
+            let filt_e = filt_p.map(anim::ease_out_cubic).unwrap_or(1.0);
+            if filt_p.is_some() {
+                ctx.request_repaint();
+            }
             let item_dates: Vec<String> = if c.view_mode == "DetailsDate" {
                 display_items
                     .iter()
@@ -9918,6 +9973,7 @@ impl PalisadesApp {
                                         .max_height(avail_h)
                                         .max_width(lw.max(40.0))
                                         .show(ui, |ui| {
+                                            ui.multiply_opacity(0.55 + 0.45 * filt_e);
                                             for (di, item) in display_items.iter().enumerate() {
                                                 let row_w = (lw - 14.0).max(80.0);
                                                 let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 28.0), Sense::click());
@@ -9993,6 +10049,7 @@ impl PalisadesApp {
                                         .max_height(avail_h)
                                         .max_width(lw.max(40.0))
                                         .show(ui, |ui| {
+                                            ui.multiply_opacity(0.55 + 0.45 * filt_e);
                                             let cell_w = icon_sz + 16.0;
                                             let cols = (((lw - 8.0) / cell_w) as i32).max(1) as usize;
                                             let mut offset = 0usize;
@@ -10410,6 +10467,8 @@ impl PalisadesApp {
                     self.search_activity.remove(&c.id);
                     self.config.containers[idx].filter_pattern.clear();
                     self.config.containers[idx].filter_enabled = false;
+                    self.fx.trigger(format!("flt:{}", idx));
+                    ctx.request_repaint();
                     self.mark_dirty();
                 } else {
                     self.search_open.insert(c.id.clone());
@@ -10424,6 +10483,8 @@ impl PalisadesApp {
             if let Some(q) = search_change {
                 self.config.containers[idx].filter_pattern = q.clone();
                 self.config.containers[idx].filter_enabled = !q.is_empty();
+                self.fx.trigger(format!("flt:{}", idx));
+                ctx.request_repaint();
                 self.mark_dirty();
             }
             if search_close {
@@ -10431,6 +10492,8 @@ impl PalisadesApp {
                 self.search_activity.remove(&c.id);
                 self.config.containers[idx].filter_pattern.clear();
                 self.config.containers[idx].filter_enabled = false;
+                self.fx.trigger(format!("flt:{}", idx));
+                ctx.request_repaint();
                 self.mark_dirty();
             }
             if collapse_toggle {

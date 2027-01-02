@@ -900,3 +900,11 @@ Decision : `theme_flash` est declenche sur tous les chemins d'application d'un t
 Raison : le halo de theme precedent n'etait pas branche sur le menu deroulant et trop discret (retour utilisateur "teste mais rien") ; continuer le pack d'animations hors widgets et tenir le TODO a jour.
 
 Consequence : aucun changement de config ; version 0.3.69.
+
+## ADR-121 - Fondu Ambient plein ecran, fondu des listes filtrees, halo theme limite (2027-01-02, accepte)
+
+Decision : retrait du `theme_flash` dans `themes_list_ui` (clic sur une carte Themes Manager) a la demande utilisateur ; le balayage reste dans `theme_combo` et sur Apply to Checked Containers. Le plein ecran Ambient utilise `Fx` (`amb_open` 0,45 s, `amb_close` 0,22 s) avec deux champs `ambient_screen_visible` / `ambient_closing` : opacite multipliee pendant l'ouverture, fermeture differee de 0,22 s avant de masquer le viewport. Les listes filtrees de raccourcis (conteneur + panneau Android) utilisent `Fx` (`flt:{idx}`, 0,16 s) pour un `multiply_opacity` 0,55 -> 1 quand le filtre change ou se ferme.
+
+Raison : retours utilisateur (pas de halo sur les cartes Themes Manager ; continuer les derniers points hors widgets avant de passer aux widgets).
+
+Consequence : aucun changement de config ; version 0.3.70.

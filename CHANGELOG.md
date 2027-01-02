@@ -1,5 +1,11 @@
 # Changelog
 
+### Ambient plein écran, listes filtrées, halo thème ajusté (2027-01-02, 0.3.70)
+- **Themes Manager** : cliquer une carte de thème dans la liste Themes Manager n'affiche plus le balayage lumineux (retiré à la demande). Le balayage reste sur le menu déroulant du dashboard et sur Apply to Checked Containers.
+- **Ambient plein écran** : ouverture en fondu (0,45 s) et fermeture en fondu (0,22 s, Esc / X) au lieu d'un changement sec.
+- **Recherche / filtre** : la liste des raccourcis (conteneur classique et panneau Android) réapparaît en fondu (0,16 s) quand le filtre change ou se ferme.
+- Vérifié : 181 tests verts + build release OK.
+
 ### Thème visible, rebond de lancement, lévitation drag, toast dashboard (2027-01-02, 0.3.69)
 - **Thèmes** : l'application d'un thème (menu déroulant du dashboard, liste Themes Manager, Apply to Checked Containers) déclenche maintenant un balayage lumineux cyan diagonal + une teinte du panneau + une bordure qui pulse (0,55 s), bien visible. Le déclencheur manquait sur le menu déroulant.
 - **Lancement** : l'icône d'un raccourci (conteneur, menu contextuel, bureau) fait un petit rebond d'enfoncement au lancement.
