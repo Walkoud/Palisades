@@ -860,3 +860,11 @@ Decision : `PalisadesApp::paste_clipboard_at(pos, sw, sh)` choisit la cible du c
 Raison : demande utilisateur : Ctrl+V doit coller a l'endroit ou la souris est actuellement, comme le popup.
 
 Consequence : aucun changement de config ; version 0.3.64.
+
+## ADR-116 - Ctrl+V base sur le curseur Win32 reel (2027-01-02, accepte)
+
+Decision : `handle_keyboard` calcule la position de collage avec `dwm::cursor_pos()` / `pixels_per_point` - `desk_origin` (meme conversion que le pointeur de l'overlay) au lieu de `ctx.input().pointer.hover_pos()`, qui peut etre fige ou absent dans le viewport overlay. `paste_clipboard_at` teste les rectangles exacts via `overlay::container_rect` (curtains ouvertes/fermees, panneau Android ouvert prioritaire) puis retombe sur le bureau.
+
+Raison : le correctif 0.3.64 ne collait toujours pas sous la souris en usage reel (pointeur egui non fiable).
+
+Consequence : aucun changement de config ; version 0.3.65.

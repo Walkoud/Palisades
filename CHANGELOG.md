@@ -1,5 +1,9 @@
 # Changelog
 
+### Ctrl+V vraiment sous la souris (2027-01-02, 0.3.65)
+- `Ctrl+V` utilise maintenant la position réelle du curseur Windows (et non plus le pointeur interne egui qui pouvait être figé ou absent) et détecte correctement les conteneurs, curtains ouverts et le panneau Android sous la souris ; sinon il colle sur le bureau. Le popup apparaît au même point.
+- Vérifié : 177 tests verts + build release OK.
+
 ### Coller plusieurs fois au même endroit : noms numérotés et Ctrl+V sous la souris (2027-01-02, 0.3.64)
 - Coller plusieurs fois le même fichier/dossier au même endroit crée maintenant `nom (1)`, `nom (2)`, `nom (3)`... comme Windows : pour les vrais fichiers copiés dans un dossier portail ou sur le bureau, et pour les raccourcis ajoutés dans un conteneur ou un dossier Android.
 - `Ctrl+V` colle désormais à l'endroit où la souris se trouve : dans le conteneur ou le panneau Android survolé, sinon sur le bureau (plus de collage dans un conteneur sélectionné ailleurs). Le popup de confirmation apparaît au même endroit.

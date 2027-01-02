@@ -6948,14 +6948,14 @@ impl PalisadesApp {
             }
             // Ctrl+V colle toujours sous la souris : conteneur/panneau Android
             // survolé, sinon le bureau — comme le point d'ancrage du popup.
-            let pos = ctx.input(|i| i.pointer.hover_pos()).unwrap_or_else(|| {
-                let ppp = ctx.pixels_per_point().max(0.01);
-                let (cx, cy) = dwm::cursor_pos();
-                Pos2::new(
-                    cx / ppp - self.desk_origin.0,
-                    cy / ppp - self.desk_origin.1,
-                )
-            });
+            // Position Win32 réelle (le pointeur egui peut être figé/absent
+            // quand l'overlay n'a pas le focus souris).
+            let ppp = ctx.pixels_per_point().max(0.01);
+            let (cx, cy) = dwm::cursor_pos();
+            let pos = Pos2::new(
+                cx / ppp - self.desk_origin.0,
+                cy / ppp - self.desk_origin.1,
+            );
             self.paste_clipboard_at(pos, sw, sh);
         }
     }
@@ -7038,18 +7038,15 @@ impl PalisadesApp {
             }
         }
         if target.is_none() {
-            target = (0..self.config.containers.len()).find(|&i| {
-                let c = &self.config.containers[i];
-                let ch = if c.is_expanded {
-                    c.height
-                } else {
-                    c.collapsed_height.max(36.0)
-                };
-                c.is_visible
-                    && pos.x >= c.x
-                    && pos.x <= c.x + c.width
-                    && pos.y >= c.y
-                    && pos.y <= c.y + ch
+            let work_bottom = overlay_work_bottom(sh);
+            target = self.config.containers.iter().position(|c| {
+                if !c.is_visible {
+                    return false;
+                }
+                let open = c.is_curtain_pinned
+                    || self.open_curtains.contains(&c.id);
+                let rect = overlay::container_rect(c, open, sw, sh, work_bottom);
+                overlay::point_in_rect(pos.x, pos.y, rect)
             });
         }
         if let Some(t) = target {
@@ -15742,20 +15739,20 @@ mod tests {
         assert_eq!(app.clipboard.len(), 2, "Ctrl+X copie la sélection multiple");
         assert_eq!(app.config.containers[0].shortcuts.len(), 1);
         assert_eq!(app.config.containers[0].shortcuts[0].name, "B");
-        // Coller sous la souris : le curseur est sur le conteneur.
-        let _ = test_frame_events(&ctx, (800.0, 600.0), vec![ev_move(Pos2::new(450.0, 120.0))], |ui| {
-            app.overlay_frame(ui.ctx());
-        });
+        // Coller sous la souris : le curseur réel est sur le conteneur.
+        dwm::set_test_cursor(Some((450.0, 120.0)));
         let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Paste(String::new())], |ui| {
             app.overlay_frame(ui.ctx());
         });
         assert_eq!(app.config.containers[0].shortcuts.len(), 3, "Ctrl+V colle les éléments");
         let toast = app.paste_toast.as_ref().expect("popup de collage affiché après Ctrl+V");
         assert!(toast.text.contains('2'), "popup: {}", toast.text);
+        assert!((toast.pos.x - 450.0).abs() < 0.01 && (toast.pos.y - 120.0).abs() < 0.01, "popup sous la souris");
         // Re-coller les mêmes raccourcis dans le même conteneur : noms numérotés.
         let _ = test_frame_events(&ctx, (800.0, 600.0), vec![egui::Event::Paste(String::new())], |ui| {
             app.overlay_frame(ui.ctx());
         });
+        dwm::set_test_cursor(None);
         let names: Vec<String> = app.config.containers[0]
             .shortcuts
             .iter()
