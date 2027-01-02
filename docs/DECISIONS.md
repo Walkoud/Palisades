@@ -884,3 +884,11 @@ Decision : ajout dans `core/anim.rs` de `ease_out_back`, `ease_out_cubic`, `wigg
 Raison : demande utilisateur d'un pack d'animations visibles sur les interactions principales (collage, pages Palisades, hover, menus, selection).
 
 Consequence : aucun changement de config ; version 0.3.67.
+
+## ADR-119 - Animations de suppression et de clic de menu (2027-01-02, accepte)
+
+Decision : ajout de `DeleteGhost { rect, start }` dans `PalisadesApp` avec `spawn_delete_ghost`, `delete_item_ghost`, `container_ghost_rect` et `draw_delete_ghosts` (fantome qui retrecit, croix rouge tracee, anneau qui s'etend, duree 0,34 s, aucun polling hors animation). Les suppressions de raccourcis (Suppr, Ctrl+X, menu contextuel, panneau Android, portail, dialogue shell), d'icones bureau et de conteneurs (menu conteneur, hamburger, Android, touche Suppr, dashboard) declenchent le fantome ; `container_frame_rects` memorise le cadre ecran de chaque conteneur. `app/menu.rs` ajoute un flash d'appui cyan sur l'entree enfoncee et memorise l'etat de fermeture (`menu_close_state`) pour un repli/fondu de 0,16 s via `menu::draw_closing(ctx)`, appele dans l'overlay et le dashboard. Ajouts annexes : shake du conteneur sur mot de passe incorrect (`pwfail:`), flash blanc/cyan de capture et restauration de snapshot, halo d'application de theme, intro du dashboard, pulse du marqueur d'insertion et pulse conteneur apres retrait d'un raccourci depuis le dashboard. `TODO.md` contient le suivi detaille des animations (widgets en dernier).
+
+Raison : demande utilisateur explicite (animations de suppression, animation au clic d'une entree du menu contextuel, continuer le pack hors widgets, tenir un TODO).
+
+Consequence : aucun changement de config ; version 0.3.68.

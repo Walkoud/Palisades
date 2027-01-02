@@ -480,6 +480,12 @@ struct PasteToast {
     pos: Pos2,
     start: Instant,
 }
+/// Fantôme de suppression : l'élément retiré rétrécit, s'efface et une croix
+/// rouge apparaît à sa place pendant ~0,34 s.
+struct DeleteGhost {
+    rect: Rect,
+    start: Instant,
+}
 
 struct PalisadesApp {
     config: AppConfig,
@@ -749,6 +755,10 @@ struct PalisadesApp {
     paste_toast: Option<PasteToast>,
     /// Horloge des effets transitoires (pop/wiggle/pulse) par clé.
     fx: anim::Fx,
+    /// Fantômes animés des éléments qui viennent d'être supprimés.
+    delete_ghosts: Vec<DeleteGhost>,
+    /// Dernier rectangle cadre connu de chaque conteneur (coord. overlay).
+    container_frame_rects: HashMap<usize, Rect>,
     /// Menu contextuel d'une icône du bureau : (position, chemin du fichier).
     desktop_menu: Option<(Pos2, String)>,
     /// Renommage inline d'une icône du bureau.
@@ -1384,6 +1394,9 @@ impl PalisadesApp {
                 return true;
             }
             ContainerMenuAction::Delete => {
+                if let Some(r) = self.container_ghost_rect(idx) {
+                    self.spawn_delete_ghost(r);
+                }
                 let removed_id = self.config.containers[idx].id.clone();
                 self.config.containers.remove(idx);
                 self.container_selected.clear();
@@ -2431,16 +2444,18 @@ impl PalisadesApp {
                     }
                 }
                 if let Some((_ti, _idx, marker)) = self.shortcut_insert {
+                    let pulse = 0.5 + 0.5 * (ctx.input(|i| i.time) as f32 * 9.0).sin();
                     let p = ctx.layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
                         Id::new("shortcut_insert_marker"),
                     ));
                     p.rect_filled(
-                        marker.expand(1.5),
+                        marker.expand(1.5 + 1.5 * pulse),
                         CornerRadius::same(4),
-                        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 80),
+                        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (60.0 + 70.0 * pulse) as u8),
                     );
                     p.rect_filled(marker, CornerRadius::same(2), Color32::WHITE);
+                    ctx.request_repaint();
                 }
                 let p = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -3118,6 +3133,7 @@ impl PalisadesApp {
 
         if !closing {
             self.android_panel_rect = Some((idx, final_rect));
+            self.container_frame_rects.insert(idx, final_rect);
             if let Some(z) = content_zone_frame {
                 self.container_content_rects.insert(idx, z);
             }
@@ -3289,6 +3305,9 @@ impl PalisadesApp {
                         self.mark_dirty();
                     }
                     "delete" => {
+                        if let Some(r) = self.container_ghost_rect(idx) {
+                            self.spawn_delete_ghost(r);
+                        }
                         let removed_id = self.config.containers[idx].id.clone();
                         self.config.containers.remove(idx);
                         if self.open_android.as_deref() == Some(removed_id.as_str()) {
@@ -3800,6 +3819,8 @@ impl PalisadesApp {
             draw_rect_menu: None,
             paste_toast: None,
             fx: anim::Fx::default(),
+            delete_ghosts: Vec::new(),
+            container_frame_rects: HashMap::new(),
             desktop_menu: None,
             desktop_rename: None,
             np_bar_menu: None,
@@ -3980,6 +4001,15 @@ impl PalisadesApp {
         }
         if deleted.is_empty() {
             return;
+        }
+        let ghost_rects: Vec<Rect> = self
+            .desktop_icons
+            .iter()
+            .filter(|i| deleted.contains(&i.path))
+            .map(|i| Self::desktop_icon_rect(i.pos))
+            .collect();
+        for r in ghost_rects {
+            self.spawn_delete_ghost(r);
         }
         self.desktop_icons.retain(|i| !deleted.contains(&i.path));
         for p in &deleted {
@@ -4231,6 +4261,7 @@ impl PalisadesApp {
             }
             "delete" => {
                 if let Some(orig) = im.orig {
+                    self.delete_item_ghost(im.container, orig);
                     if let Some(c) = self.config.containers.get_mut(im.container) {
                         if orig < c.shortcuts.len() {
                             let removed = c.shortcuts.remove(orig);
@@ -6815,6 +6846,11 @@ impl PalisadesApp {
         }
         let mut any = false;
         for (ci, mut idxs) in targets {
+            idxs.sort_unstable();
+            idxs.dedup();
+            for &ii in &idxs {
+                self.delete_item_ghost(ci, ii);
+            }
             let portal = !self.config.containers[ci].folder_portal_path.trim().is_empty();
             if portal {
                 let c = self.config.containers[ci].clone();
@@ -6910,6 +6946,9 @@ impl PalisadesApp {
             if !handled {
                 if let Some(ci) = self.overlay_sel_container {
                     if ci < self.config.containers.len() {
+                        if let Some(r) = self.container_ghost_rect(ci) {
+                            self.spawn_delete_ghost(r);
+                        }
                         let removed_id = self.config.containers[ci].id.clone();
                         self.config.containers.remove(ci);
                         if self.open_android.as_deref() == Some(removed_id.as_str()) {
@@ -7002,6 +7041,17 @@ impl PalisadesApp {
                     self.clipboard = copied;
                     self.clipboard_seq = shell::clipboard_sequence();
                     if x {
+                        let mut ghosts = Vec::new();
+                        for (&ci, set) in &self.container_selected {
+                            for &ii in set {
+                                if let Some(r) = self.item_ghost_rect(ci, ii) {
+                                    ghosts.push(r);
+                                }
+                            }
+                        }
+                        for r in ghosts {
+                            self.spawn_delete_ghost(r);
+                        }
                         for (&ci, set) in &self.container_selected {
                             if let Some(c) = self.config.containers.get_mut(ci) {
                                 let mut idxs: Vec<usize> = set.iter().cloned().collect();
@@ -7029,6 +7079,7 @@ impl PalisadesApp {
                     self.clipboard = vec![item];
                     self.clipboard_seq = shell::clipboard_sequence();
                     if x {
+                        self.delete_item_ghost(ci, ii);
                         let removed = self.config.containers[ci].shortcuts.remove(ii);
                         self.undo_delete = Some((ci, removed, ii));
                         self.selected_item = None;
@@ -7349,6 +7400,111 @@ impl PalisadesApp {
 
     /// Peint le popup de collage au-dessus de tout, avec apparition rapide et
     /// fondu de sortie. Programme les réveils nécessaires sans polling continu.
+    fn spawn_delete_ghost(&mut self, rect: Rect) {
+        if rect.is_positive() {
+            self.delete_ghosts.push(DeleteGhost {
+                rect,
+                start: Instant::now(),
+            });
+        }
+    }
+    fn item_ghost_rect(&self, ci: usize, orig: usize) -> Option<Rect> {
+        self.container_item_rects
+            .get(&ci)?
+            .iter()
+            .find(|(i, _)| *i == orig)
+            .map(|(_, r)| *r)
+    }
+    fn delete_item_ghost(&mut self, ci: usize, orig: usize) {
+        if let Some(r) = self.item_ghost_rect(ci, orig) {
+            self.spawn_delete_ghost(r);
+        }
+    }
+    fn container_ghost_rect(&self, idx: usize) -> Option<Rect> {
+        if let Some(r) = self.container_frame_rects.get(&idx) {
+            return Some(*r);
+        }
+        if let Some(r) = self.container_content_rects.get(&idx) {
+            return Some(*r);
+        }
+        if let Some((pi, r)) = self.android_panel_rect {
+            if pi == idx {
+                return Some(r);
+            }
+        }
+        let c = self.config.containers.get(idx)?;
+        Some(Rect::from_min_size(
+            Pos2::new(c.x, c.y),
+            Vec2::new(c.width.max(48.0), c.height.max(48.0)),
+        ))
+    }
+    fn draw_delete_ghosts(&mut self, ctx: &egui::Context) {
+        const DUR: f32 = 0.34;
+        let now = Instant::now();
+        self.delete_ghosts
+            .retain(|g| now.saturating_duration_since(g.start).as_secs_f32() < DUR);
+        if self.delete_ghosts.is_empty() {
+            return;
+        }
+        ctx.request_repaint();
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            Id::new("delete_ghosts"),
+        ));
+        for g in &self.delete_ghosts {
+            let t = (now.saturating_duration_since(g.start).as_secs_f32() / DUR).clamp(0.0, 1.0);
+            let k = anim::ease_out_cubic(t);
+            let fade = (1.0 - t).powf(1.3);
+            let r = Rect::from_center_size(g.rect.center(), g.rect.size() * (1.0 - 0.32 * k));
+            let ring = g.rect.expand(2.0 + 14.0 * k);
+            p.rect_stroke(
+                ring,
+                CornerRadius::same(9),
+                Stroke::new(
+                    2.0,
+                    Color32::from_rgba_unmultiplied(248, 113, 113, (150.0 * fade) as u8),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            p.rect_filled(
+                r,
+                CornerRadius::same(7),
+                Color32::from_rgba_unmultiplied(248, 113, 113, (46.0 * fade) as u8),
+            );
+            p.rect_stroke(
+                r,
+                CornerRadius::same(7),
+                Stroke::new(
+                    1.6,
+                    Color32::from_rgba_unmultiplied(254, 202, 202, (235.0 * fade) as u8),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            let xr = r.shrink2(Vec2::new(r.width() * 0.26, r.height() * 0.26));
+            if xr.width() > 1.0 && xr.height() > 1.0 {
+                let st = Stroke::new(
+                    2.0,
+                    Color32::from_rgba_unmultiplied(254, 202, 202, (240.0 * fade) as u8),
+                );
+                let half = xr.size() * (0.25 + 0.25 * k);
+                let c = xr.center();
+                p.line_segment(
+                    [
+                        Pos2::new(c.x - half.x, c.y - half.y),
+                        Pos2::new(c.x + half.x, c.y + half.y),
+                    ],
+                    st,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(c.x + half.x, c.y - half.y),
+                        Pos2::new(c.x - half.x, c.y + half.y),
+                    ],
+                    st,
+                );
+            }
+        }
+    }
     fn draw_paste_toast(&mut self, ctx: &egui::Context, sw: f32, sh: f32) {
         const FADE_IN: f32 = 0.10;
         const HOLD: f32 = 1.20;
@@ -8194,6 +8350,7 @@ impl PalisadesApp {
         // avant ce rendu : on la compte dans les rafales actives.
         let mut any_anim = self.config.settings.plugin_enabled(PLUGIN_ISLAND) && self.island.is_animating();
         self.container_anims.retain(|id| self.config.containers.iter().any(|c| c.id == id));
+        self.container_frame_rects.clear();
         let screen = ctx.content_rect();
         let (sw, sh) = (screen.width(), screen.height());
         // Bas de la zone de travail en points egui (hors barre des tâches).
@@ -8660,7 +8817,18 @@ impl PalisadesApp {
             } else {
                 0.0
             };
-            let rx = rx + lock_wdx;
+            // Secousse quand le mot de passe saisi est incorrect.
+            let fail_wdx = if self.lock_failed.as_deref() == Some(c.id.as_str()) {
+                if let Some(p) = self.fx.progress(&format!("pwfail:{}", c.id), 0.45) {
+                    ctx.request_repaint();
+                    anim::wiggle(p, 3.0, 8.0)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let rx = rx + lock_wdx + fail_wdx;
             // Hauteur de mise en page : pleine hauteur tant qu'une animation est active.
             let layout_fh = if animating {
                 (c.height.max(c.collapsed_height.max(36.0)) - 14.0).max(40.0)
@@ -9838,6 +10006,7 @@ impl PalisadesApp {
                 self.selected_item = None;
                 self.container_selected.remove(&idx);
             }
+            self.container_frame_rects.insert(idx, frame);
             if let Some(z) = content_zone_frame {
                 self.container_content_rects.insert(idx, z);
             }
@@ -10119,6 +10288,8 @@ impl PalisadesApp {
                     self.mark_dirty();
                 } else {
                     self.lock_failed = Some(c.id.clone());
+                    self.fx.trigger(format!("pwfail:{}", c.id));
+                    ctx.request_repaint();
                 }
             }
             if let Some((act, di)) = item_action {
@@ -10141,6 +10312,7 @@ impl PalisadesApp {
                             if !portal_mode {
                                 let orig = item_idx_in_original(&c, di);
                                 if orig < self.config.containers[idx].shortcuts.len() {
+                                    self.delete_item_ghost(idx, orig);
                                     let removed = self.config.containers[idx].shortcuts.remove(orig);
                                     self.undo_delete = Some((idx, removed, orig));
                                     self.selected_item = None;
@@ -10405,6 +10577,9 @@ impl PalisadesApp {
                             self.config.set_default_for_container(&c);
                         }
                         HamburgerAction::Delete => {
+                            if let Some(r) = self.container_ghost_rect(idx) {
+                                self.spawn_delete_ghost(r);
+                            }
                             let removed_id = self.config.containers[idx].id.clone();
                             self.config.containers.remove(idx);
                             self.container_selected.clear();
@@ -11385,6 +11560,14 @@ impl PalisadesApp {
                         let _ = std::fs::remove_file(&path);
                     }
                 }
+                if self
+                    .config
+                    .containers
+                    .get(ci)
+                    .is_some_and(|c| si < c.shortcuts.len())
+                {
+                    self.delete_item_ghost(ci, si);
+                }
                 if let Some(c) = self.config.containers.get_mut(ci) {
                     if si < c.shortcuts.len() {
                         let removed = c.shortcuts.remove(si);
@@ -11735,6 +11918,8 @@ impl PalisadesApp {
         }
         self.handle_dropped(ctx, pointer, sw, sh);
         self.draw_paste_toast(ctx, sw, sh);
+        menu::draw_closing(ctx);
+        self.draw_delete_ghosts(ctx);
         self.frame_stats.record(frame_now, any_anim);
         let frame_end = Instant::now();
         if self.prof_enabled && (any_anim || self.prof_prev_anim) {
@@ -12465,6 +12650,31 @@ mod tests {
         }
         cfg
     }
+    #[test]
+    fn deleting_shortcut_spawns_recycling_ghost() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut c = Container::default();
+        c.id = "del-ghost".into();
+        c.name = "Del".into();
+        c.shortcuts.push(Item {
+            name: "alpha".into(),
+            ..Default::default()
+        });
+        cfg.containers.push(c);
+        let mut app = PalisadesApp::for_test(cfg);
+        let rect = Rect::from_min_size(Pos2::new(40.0, 50.0), Vec2::new(56.0, 80.0));
+        app.container_item_rects.insert(0, vec![(0, rect)]);
+        app.selected_item = Some((0, 0));
+        assert!(app.delete_selected_shortcuts());
+        assert_eq!(app.delete_ghosts.len(), 1);
+        assert_eq!(app.delete_ghosts[0].rect, rect);
+        let _ = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert_eq!(app.delete_ghosts.len(), 1, "le fantôme reste actif le temps de l'anim");
+    }
+
     #[test]
     fn overlay_frame_renders_all_kinds_headless() {
         let ctx = test_ctx();

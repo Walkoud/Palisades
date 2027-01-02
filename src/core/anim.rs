@@ -478,3 +478,38 @@ impl Fx {
             .retain(|_, t| now.saturating_duration_since(*t).as_secs_f32() < max_age_s);
     }
 }
+
+#[cfg(test)]
+mod fx_anim_tests {
+    use super::*;
+
+    #[test]
+    fn easing_helpers_bounds() {
+        assert!((ease_out_back(0.0)).abs() < 1e-5);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-5);
+        assert!(ease_out_back(0.6) > 1.0, "pop should overshoot");
+        assert!((ease_out_cubic(0.0)).abs() < 1e-5);
+        assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-5);
+        assert!(ease_out_cubic(0.5) > 0.5);
+        assert_eq!(wiggle(1.0, 3.0, 6.0), 0.0);
+        assert_eq!(wiggle(0.0, 3.0, 6.0), 0.0);
+        assert!(wiggle(0.08, 3.0, 6.0).abs() > 0.0);
+        assert!((pop_scale(0.0) - 0.45).abs() < 1e-5);
+        assert!((pop_scale(1.0) - 1.0).abs() < 1e-5);
+        assert!(pop_scale(0.35) > 1.0);
+    }
+
+    #[test]
+    fn fx_clock_tracks_and_cleans_keys() {
+        let mut fx = Fx::default();
+        assert!(fx.progress("k", 0.5).is_none());
+        fx.trigger("k");
+        assert!(fx.has("k"));
+        let p = fx.progress("k", 0.5).expect("active key");
+        assert!((0.0..=1.0).contains(&p));
+        fx.trigger("other");
+        fx.cleanup(60.0);
+        assert!(fx.has("k"));
+        assert!(fx.has("other"));
+    }
+}

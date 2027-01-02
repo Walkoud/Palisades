@@ -2600,6 +2600,17 @@ impl PalisadesApp {
     }
 
     pub(super) fn draw_dashboard(&mut self, ui: &mut Ui) {
+        self.fx.cleanup(4.0);
+        // Intro à l'ouverture : détecte un retour après fermeture (trou de frames).
+        let frame_nr = ui.ctx().cumulative_frame_nr();
+        let last_frame = ui
+            .ctx()
+            .data(|d| d.get_temp::<u64>(egui::Id::new("dash_intro_frame")));
+        if last_frame.map_or(true, |f| frame_nr.saturating_sub(f) > 2) {
+            self.fx.trigger("dash_intro");
+        }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("dash_intro_frame"), frame_nr));
 
         if ui.ctx().input(|i| i.viewport().close_requested()) {
             self.dashboard_open = false;
@@ -3078,21 +3089,24 @@ impl PalisadesApp {
                         d.insert_temp(Id::new("dash_visible_sections"), list)
                     });
                 }
-                // Transition de page : slide + fondu courts (0,32 s).
+                // Transition de page (slide + fondu, 0,32 s) + intro à l'ouverture.
                 let page_p = self.fx.progress("dash_page", 0.32).unwrap_or(1.0);
-                if page_p < 1.0 {
+                let intro_p = self.fx.progress("dash_intro", 0.26).unwrap_or(1.0);
+                if page_p < 1.0 || intro_p < 1.0 {
                     ui.ctx().request_repaint();
                 }
                 let page_e = crate::core::anim::ease_out_cubic(page_p);
+                let intro_e = crate::core::anim::ease_out_cubic(intro_p);
                 let dash_rect = ui.available_rect_before_wrap();
                 let dash_dx = (1.0 - page_e) * 26.0;
+                let dash_dy = (1.0 - intro_e) * 10.0;
                 ui.scope_builder(
                     egui::UiBuilder::new()
-                        .max_rect(dash_rect.translate(Vec2::new(dash_dx, 0.0)))
+                        .max_rect(dash_rect.translate(Vec2::new(dash_dx, dash_dy)))
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
                 ui.set_clip_rect(dash_rect.intersect(ui.clip_rect()));
-                ui.set_opacity(0.25 + 0.75 * page_e);
+                ui.set_opacity((0.25 + 0.75 * page_e) * intro_e);
                 egui::ScrollArea::vertical().id_salt("dash_main").show(ui, |ui| {
                     let layer = ui.layer_id();
                     let start_idx = ui
@@ -3177,6 +3191,9 @@ impl PalisadesApp {
 
         if let Some(i) = remove_c.get() {
             if i < self.config.containers.len() {
+                if let Some(r) = self.container_ghost_rect(i) {
+                    self.spawn_delete_ghost(r);
+                }
                 let removed_id = self.config.containers[i].id.clone();
                 self.config.containers.remove(i);
                 self.container_selected.clear();
@@ -3416,6 +3433,62 @@ impl PalisadesApp {
         if close {
             self.dashboard_open = false;
         }
+        // Flash de capture / restauration de snapshot.
+        let content = ui.ctx().content_rect();
+        if let Some(p) = self.fx.progress("snap_flash", 0.42) {
+            let a = ((1.0 - p) * 0.55).clamp(0.0, 1.0);
+            let pnt = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("snap_flash_layer"),
+            ));
+            pnt.rect_filled(
+                content,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(255, 255, 255, (a * 255.0) as u8),
+            );
+            ui.ctx().request_repaint();
+        }
+        if let Some(p) = self.fx.progress("snap_restore", 0.5) {
+            let e = crate::core::anim::ease_out_cubic(p);
+            let fade = 1.0 - e;
+            let pnt = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("snap_restore_layer"),
+            ));
+            pnt.rect_filled(
+                content,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (fade * 55.0) as u8),
+            );
+            pnt.rect_stroke(
+                content.shrink(4.0 + 10.0 * p),
+                CornerRadius::same(10),
+                Stroke::new(
+                    3.0,
+                    Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (fade * 230.0) as u8),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            ui.ctx().request_repaint();
+        }
+        if let Some(p) = self.fx.progress("theme_flash", 0.38) {
+            let fade = 1.0 - crate::core::anim::ease_out_cubic(p);
+            let pnt = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("theme_flash_layer"),
+            ));
+            pnt.rect_stroke(
+                content.shrink(3.0 + 8.0 * p),
+                CornerRadius::same(10),
+                Stroke::new(
+                    2.5,
+                    Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (fade * 210.0) as u8),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            ui.ctx().request_repaint();
+        }
+        menu::draw_closing(ui.ctx());
     }
 
     fn theme_combo(&mut self, ui: &mut Ui) {
@@ -4237,6 +4310,7 @@ impl PalisadesApp {
                     if let Some(k) = remove_k {
                         if k < self.config.containers[i].shortcuts.len() {
                             self.config.containers[i].shortcuts.remove(k);
+                            self.fx.trigger(format!("cfx:{}", i));
                             changed = true;
                         }
                     }
@@ -4309,6 +4383,7 @@ impl PalisadesApp {
                     if let Some(k) = del_idx {
                         if k < self.config.containers[i].shortcuts.len() {
                             self.config.containers[i].shortcuts.remove(k);
+                            self.fx.trigger(format!("cfx:{}", i));
                         }
                         self.svg_edit_index = None;
                         changed = true;
@@ -5703,6 +5778,8 @@ impl PalisadesApp {
                             );
                         }
                         self.snap_name.clear();
+                        self.fx.trigger("snap_flash");
+                        ui.ctx().request_repaint();
                         changed = true;
                     }
                     if ui.button(crate::i18n::tr("Clear all")).clicked() {
@@ -5806,6 +5883,7 @@ impl PalisadesApp {
             if snap.global_opacity > 0.0 {
                 self.config.settings.global_opacity = snap.global_opacity;
             }
+            self.fx.trigger("snap_restore");
             changed = true;
         }
         if let Some((i, buf)) = new_rename {
@@ -6022,6 +6100,7 @@ impl PalisadesApp {
                     }
                 }
                 self.config.settings.theme_name = name.clone();
+                self.fx.trigger("theme_flash");
                 *changed = true;
             }
         }

@@ -6,7 +6,39 @@ Source de vérité de l'avancement. Cocher au fur et à mesure. Une phase est fi
 
 Ce chantier transverse (demandé par l'utilisateur) est prioritaire sur les cases restantes des phases 3-6 ; les phases restent la vue macro, cette section est le journal fin de livraison. Une partie = un incrément codé ou documenté livré (codé + check/tests verts ; la validation runtime ou le link release bloqué est suivie dans la partie dédiée). Cocher ici dès qu'elle est faite, en plus de la case de phase quand elle existe, et l'indiquer dans la réponse (`- [x] Partie N — ...`).
 
+## Animations UI — suivi détaillé (demande utilisateur, widgets à la fin)
+
 ### Fait
+- [x] Collage : pop + wiggle + halo des raccourcis/icônes collés, popup `Copied` animé, pulse bordure conteneur cible (0.3.67)
+- [x] Dashboard : slide + fondu des pages, intro à l'ouverture, sidebar animée, contrôles egui 0,18 s (0.3.67 / 0.3.68)
+- [x] Menus contextuels : fade-in, hover animé, flash d'appui sur l'entrée cliquée, repli/fondu à la fermeture après clic (0.3.67 / 0.3.68)
+- [x] Conteneurs : expand/collapse, curtains, panneau Android, wiggle conteneur verrouillé, shake mot de passe incorrect (0.3.67 / 0.3.68)
+- [x] Suppression : fantôme rétréci + croix + halo rouge pour raccourcis (conteneur, Android, portail, coupe Ctrl+X), icônes bureau et conteneurs ; pulse conteneur quand un raccourci est retiré depuis le dashboard (0.3.68)
+- [x] Snapshots : flash blanc à la capture, halo cyan + bordure à la restauration (0.3.68)
+- [x] Thèmes : halo cyan à l'application d'un thème depuis le dashboard (0.3.68)
+- [x] Sélection / drop : pulse du rectangle de sélection, de la cible de drop et du marqueur d'insertion (0.3.67 / 0.3.68)
+
+### À faire (hors widgets)
+- [ ] Suppression dans le dashboard (lignes snapshots/thèmes/plugins) : fantôme local à la fenêtre dashboard
+- [ ] Renommage inline (conteneur, raccourci, icône bureau, widget) : flash du champ à l'ouverture
+- [ ] Recherche / filtre : ouverture du champ recherché et résultats filtrés animés
+- [ ] Lancement de raccourci : petit rebond de l'icône au clic
+- [ ] Drag & drop : lévitation / inclinaison du fantôme de raccourci et des icônes du bureau
+- [ ] Notifications / tray / mise à jour : apparition des toasts et de la carte Updates
+- [ ] Ambient : apparition des contrôles et transition vers le plein écran
+- [ ] Verify / états de succès dans le dashboard : confirmation animée (sauvegarde, export, import)
+
+### Widgets (à traiter à la fin, comme demandé)
+- [ ] Dynamic Island : pop d'ouverture/fermeture des bulles et changement de widget
+- [ ] Now Playing (widget + barre) : transition de piste, pulse play/pause, seek animé
+- [ ] Radio : pulse lecture / recherche / favoris
+- [ ] Football : flip des scores, pulse refresh, cartes but
+- [ ] Post-it : apparition, épinglage, palette couleurs
+- [ ] Clock / Sysmon : pulse secondes / seuils
+- [ ] Island menus et portail conteneur dans l'Island
+
+### Fait (journal)
+- [x] Partie 156 - 0.3.68 : animations de suppression (fantômes rétrécissants + croix + halo pour raccourcis, icônes bureau et conteneurs), clic sur entrée de menu contextuel (flash d'appui + repli/fondu à la fermeture), shake mot de passe incorrect, flash capture/restauration snapshot, halo application thème, pulse marqueur d'insertion et conteneur après retrait dashboard ; suivi TODO animations ajouté ; 181 tests verts + build release OK
 - [x] Partie 155 - 0.3.67 : pack d'animations (pop/wiggle/halo au collage conteneur + bureau, popup pop/wiggle, pulse bordure conteneur, hover/selection icônes bureau, slide+fondu pages dashboard, sidebar animée, widgets egui 0,18 s, fade-in + hover menus, wiggle conteneur verrouillé, pulse rectangle sélection/drop) ; 178 tests verts + build release OK
 - [x] Partie 154 - 0.3.66 : collage sur le bureau de l'overlay (Ctrl+V / clic droit Coller) : nouvelles icônes placées à la case libre la plus proche du pointeur ; 178 tests verts + build release OK
 - [x] Partie 153 - 0.3.65 : Ctrl+V cible la position réelle du curseur Windows (curseur egui figé/absent corrigé, rectangles exacts conteneurs/curtains/panneau Android) ; 177 tests verts + build release OK

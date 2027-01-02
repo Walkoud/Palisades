@@ -358,7 +358,8 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     if open_t < 1.0 {
         ctx.request_repaint();
     }
-    let alpha = alpha * crate::core::anim::ease_out_cubic(open_t);
+    let open_e = crate::core::anim::ease_out_cubic(open_t);
+    let alpha = alpha * open_e;
     let (aw, _) = measure(ctx, entries);
     let content_w = aw.max(min_content_w);
     let item_h = item_height(ctx);
@@ -374,6 +375,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
     }
 
     let mut clicked: Option<String> = None;
+    let mut clicked_rect: Option<Rect> = None;
     let mut hovered_any: Option<usize> = None;
     let mut item_rects: Vec<Rect> = vec![Rect::NOTHING; entries.len()];
 
@@ -453,9 +455,42 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                             egui::StrokeKind::Inside,
                                         );
                                     }
+                                    let pressed = it.enabled && resp.is_pointer_button_down_on();
+                                    let press_t = ui.ctx().animate_bool_with_time(
+                                        id.with(("press", i)),
+                                        pressed,
+                                        0.05,
+                                    );
+                                    if press_t > 0.01 {
+                                        // Flash d'appui sur l'entrée cliquée.
+                                        p.rect_filled(
+                                            r,
+                                            CornerRadius::same(8),
+                                            Color32::from_rgba_unmultiplied(
+                                                0x7D,
+                                                0xD3,
+                                                0xFC,
+                                                (press_t * 72.0) as u8,
+                                            ),
+                                        );
+                                        p.rect_stroke(
+                                            r.shrink(0.5),
+                                            CornerRadius::same(8),
+                                            Stroke::new(
+                                                1.2,
+                                                Color32::from_rgba_unmultiplied(
+                                                    0x7D,
+                                                    0xD3,
+                                                    0xFC,
+                                                    (press_t * 220.0) as u8,
+                                                ),
+                                            ),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
                                     let color = if !it.enabled {
                                         TEXT_DISABLED
-                                    } else if hovered {
+                                    } else if hovered || pressed {
                                         TEXT_HOVER
                                     } else {
                                         TEXT
@@ -528,6 +563,7 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                     }
                                     if it.enabled && resp.clicked() && it.children.is_empty() && !it.id.is_empty() {
                                         clicked = Some(it.id.clone());
+                                        clicked_rect = Some(r);
                                     }
                                 }
                             }
@@ -572,10 +608,80 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
 
     let total = panel_rect.union(sub_rect);
     ctx.data_mut(|d| d.insert_temp(id, (open, sub_rect, frame_nr)));
+    if sub_clicked.is_some() {
+        clicked_rect = None;
+    }
     let clicked = if alpha >= 0.999 {
         clicked.or(sub_clicked)
     } else {
         None
     };
+    if clicked.is_some() {
+        // Mémorise la fermeture pour jouer un repli/fondu court après le clic.
+        let target = clicked_rect.unwrap_or(total);
+        ctx.data_mut(|d| {
+            d.insert_temp(Id::new("menu_close_state"), (total, target, now_t));
+        });
+        ctx.request_repaint();
+    }
     (total, clicked)
+}
+
+/// Anime la fermeture du dernier menu cliqué : le panneau se replie vers
+/// l'entrée cliquée en s'effaçant (~0,16 s). À appeler chaque frame.
+pub fn draw_closing(ctx: &egui::Context) {
+    const DUR: f64 = 0.16;
+    let key = Id::new("menu_close_state");
+    let Some((panel, target, start)) = ctx.data(|d| d.get_temp::<(Rect, Rect, f64)>(key)) else {
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    let elapsed = now - start;
+    if elapsed < 0.0 {
+        return;
+    }
+    if elapsed >= DUR {
+        ctx.data_mut(|d| d.remove::<(Rect, Rect, f64)>(key));
+        return;
+    }
+    let t = (elapsed / DUR) as f32;
+    let e = crate::core::anim::ease_out_cubic(t);
+    ctx.request_repaint();
+    let c = panel.center().lerp(target.center(), e);
+    let r = Rect::from_center_size(c, panel.size() * (1.0 - 0.14 * e));
+    let fade = (1.0 - t) * (1.0 - t);
+    let p = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        Id::new("menu_close_layer"),
+    ));
+    p.rect_filled(
+        r,
+        CornerRadius::same(12),
+        Color32::from_rgba_unmultiplied(0x17, 0x1D, 0x24, (0xF2 as f32 * fade) as u8),
+    );
+    p.rect_stroke(
+        r,
+        CornerRadius::same(12),
+        Stroke::new(
+            1.2,
+            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (140.0 * fade) as u8),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let tr_c = target.center().lerp(c, e);
+    let tr = Rect::from_center_size(tr_c, target.size() * (1.0 - 0.10 * e));
+    p.rect_filled(
+        tr,
+        CornerRadius::same(8),
+        Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (95.0 * fade) as u8),
+    );
+    p.rect_stroke(
+        tr,
+        CornerRadius::same(8),
+        Stroke::new(
+            1.5,
+            Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, (230.0 * fade) as u8),
+        ),
+        egui::StrokeKind::Inside,
+    );
 }

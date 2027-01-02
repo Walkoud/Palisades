@@ -1,5 +1,15 @@
 # Changelog
 
+### Animations de suppression, clic de menu, mot de passe et snapshots (2027-01-02, 0.3.68)
+- **Suppression** : supprimer un raccourci (touche Suppr, coupe Ctrl+X, menu contextuel, panneau Android, portail), une icône du bureau ou un conteneur affiche un fantôme qui rétrécit, s'efface avec une croix rouge et un halo, pendant que la croix se dessine et que l'anneau s'étend.
+- **Menu contextuel** : l'entrée cliquée flashe en cyan à l'appui, puis le menu se replie vers l'entrée cliquée et s'efface en 0,16 s (au lieu de disparaître sec).
+- **Mot de passe** : saisir un mauvais mot de passe dans un conteneur verrouillé fait trembler le conteneur.
+- **Snapshots** : flash blanc à la capture, halo cyan + bordure qui pulse à la restauration.
+- **Thèmes** : halo cyan à l'application d'un thème depuis le dashboard.
+- **Autres** : intro en fondu + glissement du dashboard à l'ouverture, pulse du marqueur d'insertion de drag et du conteneur quand un raccourci est retiré depuis le dashboard.
+- **Suivi** : liste détaillée des animations dans `TODO.md` (fait / à faire / widgets à la fin).
+- Vérifié : 181 tests verts + build release OK.
+
 ### Pack d'animations : pop, wiggle, transitions de pages, menus et hover (2027-01-02, 0.3.67)
 - **Collage** : les raccourcis collés dans un conteneur et les icônes collées sur le bureau apparaissent avec un pop (échelle ressort), un wiggle amorti et un halo lumineux ; le popup `Copied` fait un pop + wiggle avant son fondu ; le conteneur cible pulse d'une bordure cyan.
 - **Bureau overlay** : survol d'icône avec zoom doux, sélection en fondu, rectangle de sélection et cible de drop qui pulsent.
