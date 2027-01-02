@@ -310,6 +310,16 @@ fn radio_search_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_radio_search"))}
 fn football_fav_id() -> egui::ViewportId {
     egui::ViewportId(Id::new("palisades_football_fav"))}
+/// Empreintes des chemins appartenant aux Private Box verrouillés : leurs
+/// raccourcis chiffrés ne doivent pas réapparaître comme icônes du bureau.
+fn private_locked_path_hashes(containers: &[Container]) -> HashSet<String> {
+    containers
+        .iter()
+        .filter(|c| c.is_password_locked && !c.locked_path_hashes.is_empty())
+        .flat_map(|c| c.locked_path_hashes.iter().cloned())
+        .collect()
+}
+
 /// Durée du fondu des transitions hover (opacité, bordure, boutons du header).
 const HOVER_FADE_S: f32 = 0.18;
 /// Tick de secours (z-order, restauration Win+D, changement de résolution).
@@ -318,7 +328,7 @@ const HOVER_FADE_S: f32 = 0.18;
 const HOUSEKEEPING_MS: u64 = 2000;
 /// Fondu hover (180 ms) ; marque la frame active tant que le fondu court.
 fn hover_fade(ctx: &egui::Context, id: Id, on: bool, any_anim: &mut bool) -> f32 {
-    let t = ctx.animate_bool_with_time(id, on, HOVER_FADE_S);
+    let t = anim::bool_time(ctx, id, on, HOVER_FADE_S);
     if t > 0.001 && t < 0.999 {
         *any_anim = true;
     }
@@ -489,6 +499,10 @@ struct DeleteGhost {
 
 /// Dessine une liste de fantômes de suppression dans une couche donnée.
 fn paint_ghost_layer(ctx: &egui::Context, layer: egui::LayerId, ghosts: &mut Vec<DeleteGhost>) {
+    if anim::disabled() {
+        ghosts.clear();
+        return;
+    }
     const DUR: f32 = 0.34;
     let now = Instant::now();
     ghosts.retain(|g| now.saturating_duration_since(g.start).as_secs_f32() < DUR);
@@ -584,6 +598,7 @@ struct PalisadesApp {
     media: nowplaying::MediaState,
     media_rx: Receiver<nowplaying::MediaState>,
     media_cmd: Sender<nowplaying::MediaCmd>,
+    media_wake: Arc<Mutex<Option<egui::Context>>>,
     media_tex: Option<egui::TextureHandle>,
     media_thumb_key: u64,
     discord_tx: Sender<discord_pf::DiscordUpdate>,
@@ -1574,6 +1589,33 @@ impl PalisadesApp {
         }
         None
     }
+    fn container_locked_private(&self, ci: usize) -> bool {
+        self.config
+            .containers
+            .get(ci)
+            .map_or(false, |c| c.is_password_locked && !self.unlocked.contains(&c.id))
+    }
+    /// Vrai si `pos` est sur un Private Box verrouille (ecran de mot de passe).
+    fn locked_private_box_at(&self, pos: Pos2, sw: f32, sh: f32) -> bool {
+        let wb = overlay_work_bottom(sh);
+        for (i, c) in self.config.containers.iter().enumerate() {
+            if !self.container_locked_private(i) || !c.is_visible || c.is_android_folder {
+                continue;
+            }
+            let open = self.open_curtains.contains(&c.id);
+            let (rx, ry, rw, rh) = overlay::container_rect(c, open, sw, sh, wb);
+            let ch = if c.is_expanded {
+                c.height
+            } else {
+                c.collapsed_height.max(36.0)
+            };
+            let r = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, ch.max(rh)));
+            if r.contains(pos) {
+                return true;
+            }
+        }
+        false
+    }
     fn shortcut_drop_target_at(&self, pos: Pos2, sw: f32, sh: f32) -> Option<usize> {
         if let Some((ci, r)) = self.android_panel_rect {
             if r.contains(pos) {
@@ -1582,7 +1624,7 @@ impl PalisadesApp {
         }
         let wb = overlay_work_bottom(sh);
         for (i, c) in self.config.containers.iter().enumerate() {
-            if !c.is_visible {
+            if !c.is_visible || self.container_locked_private(i) {
                 continue;
             }
             if c.is_android_folder {
@@ -1828,7 +1870,7 @@ impl PalisadesApp {
     fn container_at_drop_pos_for_desktop(&self, pos: Pos2, sw: f32, sh: f32) -> Option<usize> {
         let wb = overlay_work_bottom(sh);
         for (i, c) in self.config.containers.iter().enumerate().rev() {
-            if !c.is_visible {
+            if !c.is_visible || self.container_locked_private(i) {
                 continue;
             }
             let r = if c.is_android_folder {
@@ -1948,7 +1990,7 @@ impl PalisadesApp {
                 self.move_desktop_paths_into(&dir, paths, sw, sh)
             }
             DropTarget::Container(ci) => {
-                if *ci >= self.config.containers.len() {
+                if *ci >= self.config.containers.len() || self.container_locked_private(*ci) {
                     return false;
                 }
                 let mut removed_any = false;
@@ -2097,6 +2139,11 @@ impl PalisadesApp {
     fn finish_shortcut_drag(&mut self, drag: &ShortcutDrag, pos: Pos2, sw: f32, sh: f32) {
         let src = drag.source;
         if src >= self.config.containers.len() {
+            return;
+        }
+        // Deposer sur un Private Box verrouille ne doit ni y ecrire en clair ni
+        // basculer le raccourci sur le bureau : on annule le depot.
+        if self.locked_private_box_at(pos, sw, sh) {
             return;
         }
         let src_portal = !self.config.containers[src].folder_portal_path.trim().is_empty();
@@ -2314,6 +2361,31 @@ impl PalisadesApp {
                     }
                 }
             }
+        }
+    }
+    /// Couleur effective des raccourcis d'un conteneur : son propre theme s'il
+    /// est defini, sinon le theme global (couleur personnalisee + teinte,
+    /// saturation et luminosite).
+    fn resolve_shortcut_theme(
+        &self,
+        c: &crate::core::container::Container,
+    ) -> Option<egui::Color32> {
+        if c.shortcut_theme.trim().is_empty() {
+            theme::resolve_shortcut_color(
+                &self.config.settings.shortcut_theme,
+                &self.config.settings.shortcut_color,
+                self.config.settings.shortcut_hue,
+                self.config.settings.shortcut_saturation,
+                self.config.settings.shortcut_brightness,
+            )
+        } else {
+            theme::resolve_shortcut_color(
+                &c.shortcut_theme,
+                &c.shortcut_color,
+                c.shortcut_hue,
+                c.shortcut_saturation,
+                c.shortcut_brightness,
+            )
         }
     }
     fn shortcut_pointer(&mut self, ctx: &egui::Context, pointer: Pos2, sw: f32, sh: f32) {
@@ -2712,12 +2784,7 @@ impl PalisadesApp {
         cx = clamp_center(cx, sw, panel_w);
         cy = clamp_center(cy, sh, panel_h);
         let final_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(panel_w, panel_h));
-        let sc_key = if c.shortcut_theme.is_empty() {
-            self.config.settings.shortcut_theme.as_str()
-        } else {
-            c.shortcut_theme.as_str()
-        };
-        let sc_theme = theme::shortcut_color(sc_key);
+        let sc_theme = self.resolve_shortcut_theme(&c);
         let sc_label = sc_theme.unwrap_or(Color32::WHITE);
         let sc_icon = sc_theme.unwrap_or(Color32::WHITE);
 
@@ -2803,7 +2870,7 @@ impl PalisadesApp {
         let mut panel_search_touch = false;
         let mut panel_search_change: Option<String> = None;
         let was_renaming = self.android_rename.is_some();
-        let aedit_glow = ctx.animate_bool_with_time(Id::new(("aedit_glow", idx)), was_renaming, 0.20);
+        let aedit_glow = anim::bool_time(ctx, Id::new(("aedit_glow", idx)), was_renaming, 0.20);
         let mut rename_buf = self.android_rename.clone();
         let mut rename_commit = false;
         let mut rename_cancel = false;
@@ -3643,6 +3710,7 @@ impl PalisadesApp {
         let (autosort_tx, autosort_rx) = channel::<String>();
         let (media_cmd, media_cmd_rx) = channel::<nowplaying::MediaCmd>();
         let (media_ev_tx, media_rx) = channel::<nowplaying::MediaState>();
+        let media_wake: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
         let (discord_tx, discord_rx) = channel::<discord_pf::DiscordUpdate>();
         let (radio_cmd, radio_cmd_rx) = channel::<radio_browser::RadioCmd>();
         let (radio_ev_tx, radio_rx) = channel::<radio_browser::RadioEvent>();
@@ -3653,7 +3721,7 @@ impl PalisadesApp {
         let (foot_ev_tx, foot_rx) = channel::<football_api::FootballEvent>();
         if runtime {
             autosort::spawn_watcher(autosort_tx);
-            smtc::spawn_worker(media_cmd_rx, media_ev_tx);
+            smtc::spawn_worker(media_cmd_rx, media_ev_tx, media_wake.clone());
             discord_pf::spawn_worker(discord_rx);
             radio_browser::spawn_worker(radio_cmd_rx, radio_ev_tx);
             update::spawn_worker(update_cmd_rx, update_ev_tx, env!("CARGO_PKG_VERSION").to_string());
@@ -3854,6 +3922,7 @@ impl PalisadesApp {
             media: nowplaying::MediaState::default(),
             media_rx,
             media_cmd,
+            media_wake,
             media_tex: None,
             media_thumb_key: 0,
             discord_tx,
@@ -4080,6 +4149,10 @@ impl PalisadesApp {
     }
     /// Ferme les menus overlay avec un fade-out (sauf si déjà en cours).
     fn close_overlay_menus(&mut self) {
+        if anim::disabled() {
+            self.clear_overlay_menus_now();
+            return;
+        }
         if self.menu_fade_start.is_none() && self.menu_rect.is_some() {
             self.menu_fade_start = Some(Instant::now());
             self.menu_outside_since = None;
@@ -5524,6 +5597,9 @@ impl PalisadesApp {
                 }
             }
         }
+        // Private Box verrouille : ses raccourcis chiffres ne sont plus dans
+        // `shortcuts`, on masque leurs fichiers du bureau via leurs empreintes.
+        let locked_hashes = private_locked_path_hashes(&self.config.containers);
         let mut old_pos: HashMap<String, Pos2> =
             self.desktop_icons.iter().map(|i| (i.path.clone(), i.pos)).collect();
         let mut seen: HashSet<String> = HashSet::new();
@@ -5542,7 +5618,11 @@ impl PalisadesApp {
                 let path = entry.path();
                 let ps = path.to_string_lossy().to_string();
                 let key = ps.to_lowercase();
-                if assigned.contains(&key) || !seen.insert(key) {
+                if assigned.contains(&key)
+                    || (!locked_hashes.is_empty()
+                        && locked_hashes.contains(&crypto::hash_path(&key)))
+                    || !seen.insert(key)
+                {
                     continue;
                 }
                 let is_shortcut = lower.ends_with(".lnk") || lower.ends_with(".url");
@@ -5747,12 +5827,14 @@ impl PalisadesApp {
                     if !cell.intersects(screen) {
                         continue;
                     }
-                    let sel_t = ctx.animate_bool_with_time(
+                    let sel_t = anim::bool_time(
+                        ctx,
                         Id::new(("dhicon_sel", path.as_str())),
                         selected,
                         0.12,
                     );
-                    let hover_t = ctx.animate_bool_with_time(
+                    let hover_t = anim::bool_time(
+                        ctx,
                         Id::new(("dhicon_hover", path.as_str())),
                         hovered,
                         0.12,
@@ -6617,6 +6699,9 @@ impl PalisadesApp {
             if !c.password_hash.is_empty() {
                 let json = serde_json::to_string(&c.shortcuts).unwrap_or_default();
                 c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, &pw));
+                // Empreintes des chemins pour que leurs icones du bureau ne
+                // reapparaissent pas dans l'overlay tant que c'est verrouille.
+                c.locked_path_hashes = c.current_path_hashes();
                 c.shortcuts.clear();
             }
         }
@@ -6634,6 +6719,11 @@ impl PalisadesApp {
             self.edit_focus_pending = false;
         }
         self.mark_dirty();
+        let (sw, sh) = self.desk_size;
+        if sw > 0.0 && sh > 0.0 {
+            self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+            self.refresh_desktop_icons(sw, sh);
+        }
     }
     fn update_auto_lock(&mut self, _pointer: Pos2, ctx: &egui::Context) {
         let secs = self.config.settings.private_box_auto_lock_seconds;
@@ -6780,7 +6870,9 @@ impl PalisadesApp {
         ctx.request_repaint();
     }
     fn poll_channels(&mut self, ctx: &egui::Context) {
+        let mut got_media = false;
         while let Ok(mut st) = self.media_rx.try_recv() {
+            got_media = true;
             match &st.thumbnail {
                 Some(bytes) => {
                     let k = hash_bytes(bytes);
@@ -6806,6 +6898,9 @@ impl PalisadesApp {
                 }
             }
             self.media = st;
+        }
+        if got_media {
+            ctx.request_repaint();
         }
         while let Ok(ev) = self.radio_rx.try_recv() {
             self.radio.apply_event(ev);
@@ -7022,14 +7117,27 @@ impl PalisadesApp {
             }
         }
         let idx = match target {
-            Some(i) if i < self.config.containers.len() => i,
-            _ => match self.config.containers.iter().position(|c| c.is_visible) {
-                Some(i) => i,
-                None => {
-                    self.config.containers.push(Container::default());
-                    self.config.containers.len() - 1
+            Some(i)
+                if i < self.config.containers.len() && !self.container_locked_private(i) =>
+            {
+                i
+            }
+            _ => {
+                let free = self.config.containers.iter().enumerate().position(|(i, c)| {
+                    c.is_visible && !self.container_locked_private(i)
+                });
+                match free {
+                    Some(i) => i,
+                    None => {
+                        let mut c = Container::default();
+                        let (sw_i, sh_i) = (sw as i32, sh as i32);
+                        c.x = ((sw_i - c.width as i32) / 2).max(0) as f32;
+                        c.y = ((sh_i - c.height as i32) / 2).max(0) as f32;
+                        self.config.containers.push(c);
+                        self.config.containers.len() - 1
+                    }
                 }
-            },
+            }
         };
         let portal_dir = self.config.containers[idx]
             .folder_portal_path
@@ -7774,12 +7882,15 @@ impl PalisadesApp {
             return;
         };
         let elapsed = toast.start.elapsed().as_secs_f32();
-        let total = HOLD + FADE_OUT;
+        let no_anim = anim::disabled();
+        let total = if no_anim { HOLD } else { HOLD + FADE_OUT };
         if elapsed >= total {
             self.paste_toast = None;
             return;
         }
-        let alpha = if elapsed < FADE_IN {
+        let alpha = if no_anim {
+            1.0
+        } else if elapsed < FADE_IN {
             (elapsed / FADE_IN).clamp(0.0, 1.0)
         } else if elapsed < HOLD {
             1.0
@@ -7789,8 +7900,16 @@ impl PalisadesApp {
         let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("paste_toast"));
         let p = ctx.layer_painter(layer);
         // Pop d'apparition + petit wiggle amorti du popup.
-        let pop = anim::pop_scale((elapsed / 0.42).clamp(0.0, 1.0));
-        let wig = anim::wiggle((elapsed / 0.62).clamp(0.0, 1.0), 2.2, 3.5);
+        let pop = if no_anim {
+            1.0
+        } else {
+            anim::pop_scale((elapsed / 0.42).clamp(0.0, 1.0))
+        };
+        let wig = if no_anim {
+            0.0
+        } else {
+            anim::wiggle((elapsed / 0.62).clamp(0.0, 1.0), 2.2, 3.5)
+        };
         let font_size = 13.0 * (0.78 + 0.22 * pop.min(1.18));
         let pad = Vec2::new(14.0, 8.0) * (0.80 + 0.20 * pop.min(1.12));
         let galley = p.layout_no_wrap(
@@ -7862,6 +7981,16 @@ impl PalisadesApp {
     }
     fn update_impl(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let prof_upd_start = Instant::now();
+        let no_anim = self.config.settings.disable_animations;
+        anim::set_disabled(no_anim);
+        ctx.all_styles_mut(|s| {
+            s.animation_time = if no_anim { 0.0 } else { 0.18 };
+        });
+        if let Ok(mut slot) = self.media_wake.lock() {
+            if slot.is_none() {
+                *slot = Some(ctx.clone());
+            }
+        }
         // La fenetre overlay est creee par eframe a la fin du 1er frame, apres que
         // winit lui ait pose WS_EX_LAYERED (with_mouse_passthrough) et avant la
         // creation de sa surface GL. On retire WS_EX_TRANSPARENT et on active
@@ -8696,7 +8825,11 @@ impl PalisadesApp {
         const MENU_FADE_MS: u64 = 180;
         if any_menu_open {
             if let Some(t0) = self.menu_fade_start {
-                let t = t0.elapsed().as_secs_f32() * 1000.0 / MENU_FADE_MS as f32;
+                let t = if anim::disabled() {
+                    1.0
+                } else {
+                    t0.elapsed().as_secs_f32() * 1000.0 / MENU_FADE_MS as f32
+                };
                 if t >= 1.0 {
                     self.clear_overlay_menus_now();
                     ctx.data_mut(|d| d.insert_temp(Id::new("menu_fade_alpha"), 1.0f32));
@@ -9059,7 +9192,7 @@ impl PalisadesApp {
             let closed_rect = overlay::container_rect(&c, false, sw, sh, work_bottom);
             let open_rect = overlay::container_rect(&c, true, sw, sh, work_bottom);
             let anim_t = if c.is_curtain_mode && !c.is_curtain_pinned {
-                ctx.animate_bool_with_time(Id::new(("curtain_anim", idx)), curtain_open || curtain_dragging_now, (c.animation_speed_ms.max(50.0) / 1000.0) as f32)
+                anim::bool_time(ctx, Id::new(("curtain_anim", idx)), curtain_open || curtain_dragging_now, (c.animation_speed_ms.max(50.0) / 1000.0) as f32)
             } else {
                 1.0
             };
@@ -9194,12 +9327,7 @@ impl PalisadesApp {
             let body_c = theme::parse_color(&c.body_color, alpha);
             let header_c = theme::parse_color(&c.header_color, alpha);
             let title_c = theme::parse_color(&c.title_color, alpha.max(0.45));
-            let sc_key = if c.shortcut_theme.is_empty() {
-                self.config.settings.shortcut_theme.as_str()
-            } else {
-                c.shortcut_theme.as_str()
-            };
-            let shortcut_theme_color = theme::shortcut_color(sc_key);
+            let shortcut_theme_color = self.resolve_shortcut_theme(&c);
             let labels_base = theme::parse_color(&c.labels_color, alpha.max(0.45));
             let labels_c = match shortcut_theme_color {
                 Some(sc) => Color32::from_rgba_unmultiplied(sc.r(), sc.g(), sc.b(), labels_base.a()),
@@ -9232,7 +9360,8 @@ impl PalisadesApp {
                 let tile_base = Rect::from_min_size(Pos2::new(c.x, c.y), Vec2::new(tile_w, tile_h));
                 let hovered_tile = !open_this
                     && (tile_base.contains(pointer) || tile_base.contains(ui_pointer));
-                let hov_t = ctx.animate_value_with_time(
+                let hov_t = anim::value_time(
+                    ctx,
                     Id::new(("android_thover", idx)),
                     if hovered_tile { 1.0 } else { 0.0 },
                     0.12,
@@ -9401,15 +9530,14 @@ impl PalisadesApp {
                         menu::Entry::check("autohide", "Auto-Hide", c.auto_hide),
                         menu::Entry::sep(),
                     ];
-                    let paste = menu::Entry::item("paste", "Paste")
-                        .with_icon("paste")
-                        .with_hint("Ctrl+V");
-                    entries.push(if shell::clipboard_has_files() {
-                        paste
-                    } else {
-                        paste.disabled()
-                    });
-                    entries.push(menu::Entry::sep());
+                    if shell::clipboard_has_files() {
+                        entries.push(
+                            menu::Entry::item("paste", "Paste")
+                                .with_icon("paste")
+                                .with_hint("Ctrl+V"),
+                        );
+                        entries.push(menu::Entry::sep());
+                    }
                     entries.extend([
                         menu::Entry::item("rename", "Rename"),
                         menu::Entry::item("edit", "Edit Properties"),
@@ -9486,7 +9614,7 @@ impl PalisadesApp {
             let lock_pw_initial = self.lock_inputs.get(&c.id).cloned().unwrap_or_default();
             let mut lock_pw = lock_pw_initial.clone();
             let editing_this = self.editing_title.as_ref().map(|(i, _)| *i == idx).unwrap_or(false);
-            let edit_glow = ctx.animate_bool_with_time(Id::new(("cedit_glow", idx)), editing_this, 0.20);
+            let edit_glow = anim::bool_time(ctx, Id::new(("cedit_glow", idx)), editing_this, 0.20);
             let mut edit_buf = self.editing_title.as_ref().and_then(|(i, s)| if *i == idx { Some(s.clone()) } else { None }).unwrap_or_else(|| c.name.clone());
             let sel_set: HashSet<usize> = self.container_selected.get(&idx).cloned().unwrap_or_default();
             let mut content_zone_frame: Option<Rect> = None;
@@ -10114,6 +10242,13 @@ impl PalisadesApp {
                                     }
                                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                                     if enter && (pw_resp.has_focus() || pw_resp.lost_focus()) {
+                                        unlock_attempt = Some(lock_pw.clone());
+                                    }
+                                    if self.config.settings.private_box_auto_unlock
+                                        && !lock_pw.is_empty()
+                                        && lock_pw != lock_pw_initial
+                                        && crypto::verify_password(&lock_pw, &c.password_hash)
+                                    {
                                         unlock_attempt = Some(lock_pw.clone());
                                     }
                                     ui.add_space(6.0);
@@ -10751,7 +10886,13 @@ impl PalisadesApp {
                             self.config.containers[idx].encrypted_shortcuts = None;
                         }
                     }
+                    self.config.containers[idx].locked_path_hashes.clear();
                     self.mark_dirty();
+                    let (dsw, dsh) = self.desk_size;
+                    if dsw > 0.0 && dsh > 0.0 {
+                        self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
+                        self.refresh_desktop_icons(dsw, dsh);
+                    }
                 } else {
                     self.lock_failed = Some(c.id.clone());
                     self.fx.trigger(format!("pwfail:{}", c.id));
@@ -10838,15 +10979,14 @@ impl PalisadesApp {
                     menu::Entry::check("curtain", "Curtain Mode", c.is_curtain_mode),
                     menu::Entry::sep(),
                 ];
-                let paste = menu::Entry::item("paste", "Paste")
-                    .with_icon("paste")
-                    .with_hint("Ctrl+V");
-                entries.push(if shell::clipboard_has_files() {
-                    paste
-                } else {
-                    paste.disabled()
-                });
-                entries.push(menu::Entry::sep());
+                if shell::clipboard_has_files() {
+                    entries.push(
+                        menu::Entry::item("paste", "Paste")
+                            .with_icon("paste")
+                            .with_hint("Ctrl+V"),
+                    );
+                    entries.push(menu::Entry::sep());
+                }
                 if !c.folder_portal_path.is_empty() {
                     entries.push(
                         menu::Entry::sub(
@@ -11948,14 +12088,13 @@ impl PalisadesApp {
                 entries.push(menu::Entry::item("copypath", "Copy path"));
                 entries.push(menu::Entry::item("copy", "Copy"));
             }
-            let paste = menu::Entry::item("paste", "Paste")
-                .with_icon("paste")
-                .with_hint("Ctrl+V");
-            entries.push(if shell::clipboard_has_files() {
-                paste
-            } else {
-                paste.disabled()
-            });
+            if shell::clipboard_has_files() {
+                entries.push(
+                    menu::Entry::item("paste", "Paste")
+                        .with_icon("paste")
+                        .with_hint("Ctrl+V"),
+                );
+            }
             if let Some(orig) = im.orig {
                 if let Some(c) = self.config.containers.get(im.container) {
                     if c.folder_portal_path.trim().is_empty() && c.shortcuts.len() > 1 {
@@ -12235,10 +12374,13 @@ impl PalisadesApp {
                     .with_icon("copy")
                     .with_hint("Ctrl+C"),
             );
-            let paste = menu::Entry::item("paste", "Paste")
-                .with_icon("paste")
-                .with_hint("Ctrl+V");
-            entries.push(if can_paste { paste } else { paste.disabled() });
+            if can_paste {
+                entries.push(
+                    menu::Entry::item("paste", "Paste")
+                        .with_icon("paste")
+                        .with_hint("Ctrl+V"),
+                );
+            }
             if !multi {
                 entries.push(menu::Entry::sep());
                 entries.push(
@@ -12296,21 +12438,21 @@ impl PalisadesApp {
             } else {
                 "Hide Desktop Containers & Shortcuts"
             };
-            let paste = menu::Entry::item("paste_desktop", "Paste")
-                .with_icon("paste")
-                .with_hint("Ctrl+V");
-            let mut entries: Vec<menu::Entry> = vec![
-                if shell::clipboard_has_files() {
-                    paste
-                } else {
-                    paste.disabled()
-                },
-                menu::Entry::sep(),
+            let mut entries: Vec<menu::Entry> = Vec::new();
+            if shell::clipboard_has_files() {
+                entries.push(
+                    menu::Entry::item("paste_desktop", "Paste")
+                        .with_icon("paste")
+                        .with_hint("Ctrl+V"),
+                );
+                entries.push(menu::Entry::sep());
+            }
+            entries.extend([
                 menu::Entry::item("palisades", "Palisades"),
                 menu::Entry::sep(),
                 menu::Entry::item("desk_toggle_items", toggle_items_label),
                 menu::Entry::sep(),
-            ];
+            ]);
             // Les entrees des plugins ne sont visibles que plugin actif.
             if amb_on {
                 let mut items: Vec<menu::Entry> = crate::window::ambient::SCENES
@@ -14972,6 +15114,183 @@ mod tests {
         let mut app = PalisadesApp::for_test(cfg);
         let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
         assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
+    fn shortcut_theme_custom_color_and_adjustments() {
+        use crate::core::theme::{
+            adjust_shortcut_color, hsv_to_rgb, parse_color, resolve_shortcut_color, rgb_to_hsv,
+        };
+        let (h, s, v) = rgb_to_hsv(0x60, 0xA5, 0xFA);
+        let (r, g, b) = hsv_to_rgb(h, s, v);
+        assert_eq!((r, g, b), (0x60, 0xA5, 0xFA));
+        let c = resolve_shortcut_color("custom", "#FF0000", 0.0, 0.0, 0.0).unwrap();
+        assert_eq!((c.r(), c.g(), c.b()), (255, 0, 0));
+        assert!(resolve_shortcut_color("off", "#FF0000", 0.0, 0.0, 0.0).is_none());
+        let c = resolve_shortcut_color("custom", "#FF0000", 120.0, 0.0, 0.0).unwrap();
+        assert_eq!((c.r(), c.g(), c.b()), (0, 255, 0));
+        let c = resolve_shortcut_color("custom", "#FFFFFF", 0.0, 0.0, -50.0).unwrap();
+        assert_eq!((c.r(), c.g(), c.b()), (128, 128, 128));
+        let c = adjust_shortcut_color(parse_color("#FF0000", 1.0), 0.0, -100.0, 0.0);
+        assert_eq!((c.r(), c.g(), c.b()), (255, 255, 255));
+        // Surcharge par conteneur + "off" qui coupe le theme global.
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        cfg.settings.shortcut_theme = "violet".into();
+        cfg.settings.shortcut_brightness = 10.0;
+        let app = PalisadesApp::for_test(cfg);
+        let violet = app.resolve_shortcut_theme(&app.config.containers[0]).unwrap();
+        assert!(violet.r() > 0xC0);
+        let mut c = app.config.containers[0].clone();
+        c.shortcut_theme = "off".into();
+        assert!(app.resolve_shortcut_theme(&c).is_none());
+        c.shortcut_theme = "custom".into();
+        c.shortcut_color = "#00FF00".into();
+        let g = app.resolve_shortcut_theme(&c).unwrap();
+        assert_eq!((g.r(), g.g(), g.b()), (0, 255, 0));
+    }
+
+    #[test]
+    fn private_box_locked_hashes_hide_desktop_shortcut() {
+        let mut c = Container::default();
+        c.is_password_locked = true;
+        c.shortcuts = vec![Item {
+            name: "Game".into(),
+            shortcut_path: "C:\\Users\\volka\\Desktop\\Game.lnk".into(),
+            target_path: "C:\\Games\\Game.exe".into(),
+            ..Default::default()
+        }];
+        c.locked_path_hashes = c.current_path_hashes();
+        c.shortcuts.clear();
+        let hashes = private_locked_path_hashes(&[c.clone()]);
+        assert!(hashes.contains(&crypto::hash_path("c:\\users\\volka\\desktop\\game.lnk")));
+        assert!(hashes.contains(&crypto::hash_path("C:\\Games\\Game.exe")));
+        assert!(!hashes.contains(&crypto::hash_path("C:\\Users\\volka\\Desktop\\Other.lnk")));
+        c.locked_path_hashes.clear();
+        assert!(private_locked_path_hashes(&[c]).is_empty());
+    }
+
+    #[test]
+    fn shortcut_drop_on_locked_private_box_keeps_source_intact() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        let mut src = Container::default();
+        src.id = "drag-src".into();
+        src.name = "Source".into();
+        src.x = 10.0;
+        src.y = 10.0;
+        src.width = 300.0;
+        src.height = 200.0;
+        src.is_expanded = true;
+        src.is_visible = true;
+        src.shortcuts.push(Item {
+            name: "Alpha".into(),
+            ..Default::default()
+        });
+        cfg.containers.push(src);
+        let mut locked = Container::default();
+        locked.id = "drag-pbx".into();
+        locked.name = "Private Box".into();
+        locked.x = 500.0;
+        locked.y = 10.0;
+        locked.width = 300.0;
+        locked.height = 200.0;
+        locked.is_expanded = true;
+        locked.is_visible = true;
+        locked.is_password_locked = true;
+        locked.password_hash = "hash".into();
+        locked.encrypted_shortcuts = Some("enc".into());
+        cfg.containers.push(locked);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.container_content_rects.insert(
+            0,
+            Rect::from_min_max(Pos2::new(10.0, 40.0), Pos2::new(310.0, 210.0)),
+        );
+        app.container_item_rects.insert(
+            0,
+            vec![(0, Rect::from_min_max(Pos2::new(20.0, 50.0), Pos2::new(80.0, 100.0)))],
+        );
+        app.finish_shortcut_drag(
+            &ShortcutDrag {
+                source: 0,
+                indices: vec![0],
+                start: Pos2::new(40.0, 60.0),
+                pos: Pos2::new(650.0, 100.0),
+                moved: true,
+            },
+            Pos2::new(650.0, 100.0),
+            1280.0,
+            720.0,
+        );
+        assert_eq!(app.config.containers[0].shortcuts.len(), 1);
+        assert!(app.config.containers[1].shortcuts.is_empty());
+        assert!(app.desktop_icons.iter().all(|ic| ic.item.name != "Alpha"));
+    }
+
+    #[test]
+    fn private_box_auto_unlock_headless() {
+        let ctx = test_ctx();
+        let pw = "secret42";
+        let size = (1280.0, 720.0);
+        let make_cfg = |auto_unlock: bool| {
+            let mut cfg = AppConfig::default_config();
+            cfg.containers.truncate(1);
+            cfg.gadgets.clear();
+            cfg.settings.private_box_auto_lock_seconds = 0;
+            cfg.settings.private_box_auto_unlock = auto_unlock;
+            let items = vec![Item {
+                name: "Hidden".into(),
+                target_path: "C:\\Windows\\notepad.exe".into(),
+                ..Default::default()
+            }];
+            let json = serde_json::to_string(&items).unwrap();
+            let c = &mut cfg.containers[0];
+            c.id = "pbx".into();
+            c.name = "Private Box".into();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 360.0;
+            c.height = 260.0;
+            c.is_expanded = true;
+            c.auto_hide = false;
+            c.is_password_locked = true;
+            c.password_hash = crypto::hash_password(pw);
+            c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, pw));
+            c.shortcuts.clear();
+            cfg
+        };
+        // Auto-unlock actif : taper le bon mot de passe deverrouille sans Entree.
+        let mut app = PalisadesApp::for_test(make_cfg(true));
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![egui::Event::Text(pw.into())], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.unlocked.contains("pbx"), "auto-unlock sans Entree");
+        assert!(app.config.containers[0]
+            .shortcuts
+            .iter()
+            .any(|i| i.name == "Hidden"));
+        // Auto-unlock desactive : il faut Entree.
+        let mut app = PalisadesApp::for_test(make_cfg(false));
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![egui::Event::Text(pw.into())], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.unlocked.contains("pbx"), "pas d'auto-unlock si desactive");
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let _ = test_frame_events(&ctx, size, vec![enter], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.unlocked.contains("pbx"), "Entree deverrouille toujours");
     }
 
     #[test]

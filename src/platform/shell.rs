@@ -482,6 +482,15 @@ pub fn clipboard_has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
 }
 
+/// Vrai si le presse-papiers contient du texte exploitable (texte ou fichier).
+pub fn clipboard_has_text() -> bool {
+    unsafe {
+        IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok()
+            || IsClipboardFormatAvailable(CF_TEXT.0 as u32).is_ok()
+            || IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok()
+    }
+}
+
 /// Lit le texte du presse-papiers Windows : CF_UNICODETEXT, sinon CF_TEXT,
 /// sinon le premier chemin d'un CF_HDROP (fichier copié dans l'Explorateur).
 pub fn clipboard_get_text() -> Option<String> {

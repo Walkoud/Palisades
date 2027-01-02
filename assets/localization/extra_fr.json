@@ -635,5 +635,16 @@
   "Sources (comma separated)": "Sources (s\u00e9par\u00e9es par des virgules)",
   "Shortcut theme": "Th\u00e8me des raccourcis",
   "Shortcut Theme": "Th\u00e8me des raccourcis",
-  "Recolors all shortcut labels, icons and selection highlights unless a container overrides it in Colors.": "Recolore tous les libell\u00e9s, ic\u00f4nes et s\u00e9lections des raccourcis, sauf si un conteneur le remplace dans Couleurs."
+  "Recolors all shortcut labels, icons and selection highlights unless a container overrides it in Colors.": "Recolore tous les libellés, icônes et sélections des raccourcis, sauf si un conteneur le remplace dans Couleurs.",
+  "Shortcut color": "Couleur des raccourcis",
+  "Hue": "Teinte",
+  "Saturation": "Saturation",
+  "Brightness": "Luminosité",
+  "Use global": "Utiliser le thème global",
+  "Off": "Désactivé",
+  "Custom": "Personnalisé",
+  "Reset": "Réinitialiser",
+  "Unlock automatically when password is correct": "Déverrouiller automatiquement si le mot de passe est correct",
+  "Disable all animations": "Désactiver toutes les animations",
+  "Instant UI without transitions or effects, for slower PCs.": "Interface instantanée, sans transitions ni effets (pour PC lents)."
 }

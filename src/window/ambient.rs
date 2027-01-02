@@ -80,6 +80,9 @@ pub const IDLE_AMBIENT_FPS: f32 = 10.0;
 /// Intervalle entre deux frames Ambient (microsecondes), plafonne quand la
 /// session est inactive.
 pub fn frame_interval_us(s: &Settings, idle_ms: u64) -> u64 {
+    if crate::core::anim::disabled() {
+        return 1_000_000;
+    }
     let fps = if idle_ms >= IDLE_THROTTLE_MS {
         effective_fps(s).min(IDLE_AMBIENT_FPS)
     } else {
@@ -223,7 +226,10 @@ impl AmbientFade {
         }
         if target != self.target {
             self.target = target.to_string();
-            if target == self.shown || fade <= 0.0 {
+            if crate::core::anim::disabled() {
+                self.shown = target.to_string();
+                self.animating = false;
+            } else if target == self.shown || fade <= 0.0 {
                 self.shown = target.to_string();
                 self.animating = false;
             } else {
@@ -231,7 +237,7 @@ impl AmbientFade {
                 self.started = now;
             }
         }
-        if self.animating && fade <= 0.0 {
+        if self.animating && (fade <= 0.0 || crate::core::anim::disabled()) {
             self.shown = self.target.clone();
             self.animating = false;
         }
@@ -1914,7 +1920,8 @@ fn draw_media_card(
             let r = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(btn, btn));
             let resp = ui.interact(r, ui.id().with(("ambient_ctrl", kind, rect.left() as i32)), Sense::click());
             let hovered = resp.hovered();
-            let hov = ui.ctx().animate_bool_with_time(
+            let hov = crate::core::anim::bool_time(
+                ui.ctx(),
                 ui.id()
                     .with(("ambient_ctrl_hov", kind, rect.left() as i32, rect.top() as i32)),
                 hovered,
@@ -2049,7 +2056,11 @@ pub fn draw_ambient(
     let _ = ui.allocate_rect(screen, Sense::hover());
     let mut p = ui.painter().clone();
     p.set_clip_rect(screen);
-    let t = ui.input(|i| i.time) as f32;
+    let t = if crate::core::anim::disabled() {
+        0.0
+    } else {
+        ui.input(|i| i.time) as f32
+    };
     let fade_op = opacity.clamp(0.0, 1.0);
     if let Some((ps, pop)) = prev {
         draw_scene_layer(&p, screen, ps, t, pop);

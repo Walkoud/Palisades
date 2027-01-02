@@ -3,7 +3,38 @@
 //! ne dépend que du temps écoulé, jamais du nombre de frames (docs/MISSING_VS_DOTNET.md §1.3).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Interrupteur global : quand vrai, toutes les animations sont coupees
+/// (retour immediat a l'etat final, aucune transition).
+static ANIMATIONS_DISABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_disabled(v: bool) {
+    ANIMATIONS_DISABLED.store(v, Ordering::Relaxed);
+}
+
+pub fn disabled() -> bool {
+    ANIMATIONS_DISABLED.load(Ordering::Relaxed)
+}
+
+/// `Context::animate_bool_with_time` qui respecte l'interrupteur global.
+pub fn bool_time(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
+    if disabled() {
+        if on { 1.0 } else { 0.0 }
+    } else {
+        ctx.animate_bool_with_time(id, on, secs)
+    }
+}
+
+/// `Context::animate_value_with_time` qui respecte l'interrupteur global.
+pub fn value_time(ctx: &egui::Context, id: egui::Id, value: f32, secs: f32) -> f32 {
+    if disabled() {
+        value
+    } else {
+        ctx.animate_value_with_time(id, value, secs)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Easing {
@@ -84,7 +115,7 @@ impl Tween {
     }
 
     pub fn sample(&self, now: Instant) -> f32 {
-        if self.duration.is_zero() {
+        if disabled() || self.duration.is_zero() {
             return self.to;
         }
         let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
@@ -109,7 +140,9 @@ impl Tween {
     }
 
     pub fn is_done(&self, now: Instant) -> bool {
-        (self.to - self.from).abs() < 0.01 || now.saturating_duration_since(self.start) >= self.duration
+        disabled()
+            || (self.to - self.from).abs() < 0.01
+            || now.saturating_duration_since(self.start) >= self.duration
     }
 }
 
@@ -134,6 +167,12 @@ impl HeightAnimator {
         duration_ms: f32,
         now: Instant,
     ) -> (f32, bool) {
+        if disabled() {
+            self.anims.remove(id);
+            self.expanded.insert(id.to_string(), expanded);
+            self.heights.insert(id.to_string(), target);
+            return (target, false);
+        }
         let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
         if let Some(tw) = self.anims.get_mut(id) {
             if (tw.target() - target).abs() > 0.5 {
@@ -184,6 +223,12 @@ impl ExpandAnimator {
     /// `expanded` ne change pas ; retargete depuis la valeur courante sinon.
     pub fn update(&mut self, expanded: bool, now: Instant, duration_ms: f32) -> (f32, bool) {
         let to = if expanded { 1.0 } else { 0.0 };
+        if disabled() {
+            self.tween = None;
+            self.target = to;
+            self.value = to;
+            return (to, false);
+        }
         let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
         if (to - self.target).abs() > 0.001 {
             if let Some(old) = self.tween.as_ref() {
@@ -219,6 +264,12 @@ impl ExpandAnimator {
         bounce: u32,
     ) -> (f32, bool) {
         let to = if expanded { 1.0 } else { 0.0 };
+        if disabled() {
+            self.tween = None;
+            self.target = to;
+            self.value = to;
+            return (to, false);
+        }
         let dur = Duration::from_millis(duration_ms.max(50.0) as u64);
         if (to - self.target).abs() > 0.001 {
             if let Some(old) = self.tween.as_ref() {
@@ -458,6 +509,9 @@ impl Fx {
 
     /// Progression 0..1 pour une durée donnée, None si absent ou terminé.
     pub fn progress(&self, key: &str, duration_s: f32) -> Option<f32> {
+        if disabled() {
+            return None;
+        }
         let st = self.starts.get(key)?;
         let t = st.elapsed().as_secs_f32() / duration_s.max(0.001);
         if t >= 1.0 {

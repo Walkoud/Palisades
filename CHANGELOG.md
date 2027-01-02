@@ -1,5 +1,15 @@
 # Changelog
 
+### Thèmes personnalisables, Private Box auto-unlock, Now Playing instantané (2027-01-02, 0.3.72)
+- **Thèmes des raccourcis personnalisables** : en plus des presets, color picker complet, champ hexadécimal et réglages Teinte / Saturation / Luminosité ; thème « Custom », possibilité de désactiver le thème par conteneur (« Off ») ou d'utiliser le thème global. Le violet reste dispo en un clic et s'applique à tous les raccourcis.
+- **Private Box** :
+  - Déverrouillage automatique dès que le bon mot de passe est tapé (sans Entrée), activable/désactivable via la case « Déverrouiller automatiquement si le mot de passe est correct » (fiche du conteneur et réglage global).
+  - Correction : les raccourcis du Private Box ne réapparaissent plus sur le bureau / l'overlay quand la boîte est verrouillée (empreintes des chemins masquées), et déposer un raccourci sur une boîte verrouillée n'envoie plus l'élément sur le bureau ni en clair dans le conteneur.
+- **Now Playing** : l'état Lecture/Pause se met à jour quasi instantanément après le clic (réveil immédiat de l'interface + rafraîchissement SMTC accéléré pendant 1 s après une commande).
+- **Menus clic droit** : le bouton « Coller » n'apparaît plus quand le presse-papiers est vide (conteneurs, raccourcis, bureau, panneau Android, champs de texte).
+- **PC lents** : nouvelle option « Désactiver toutes les animations » dans App Settings → Performance : coupe transitions, fondus, effets (menus, dashboard, conteneurs, suppression, collage, Ambient) et fige l'animation des scènes Ambient.
+- Vérifié : 191 tests verts (+ 3 ignorés) + build release OK.
+
 ### Thèmes de raccourcis, Discord filtrable, Private Box et correctifs (2027-01-02, 0.3.71)
 - **Thèmes des raccourcis** : nouveau thème global dans Themes Manager (Default, Violet, Bleu, Cyan, Vert, Ambre, Rose, Rouge, Monochrome) qui recolore tous les libellés, icônes et sélections des raccourcis ; surcharge possible par conteneur dans Colors → Shortcut theme. Le violet s'applique à tous les raccourcis d'un coup.
 - **Discord Rich Presence** : filtre des sources (Toutes / Liste noire / Liste blanche) avec cases pour les sources détectées et saisie libre séparée par des virgules ; les sources masquées coupent aussi la présence (plus de « No music playing »). Cover : suppression du `small_image` qui pouvait empêcher l'image externe de s'afficher, résolution iTunes renforcée (artwork 600px), fallback Deezer.

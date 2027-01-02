@@ -229,9 +229,25 @@ pub struct Settings {
     pub island_enabled: bool,
     #[serde(default)]
     pub theme_name: String,
-    /// Theme de couleur global des raccourcis (vide = defaut, "violet", ...).
+    /// Theme de couleur global des raccourcis (vide = defaut, "violet", ...,
+    /// "custom").
     #[serde(default)]
     pub shortcut_theme: String,
+    /// Couleur personnalisee du theme de raccourcis (hex "#RRGGBB").
+    #[serde(default)]
+    pub shortcut_color: String,
+    /// Decalage de teinte en degres (-180..180).
+    #[serde(default)]
+    pub shortcut_hue: f32,
+    /// Ajustement de saturation en points de pourcentage (-100..100).
+    #[serde(default)]
+    pub shortcut_saturation: f32,
+    /// Ajustement de luminosite en points de pourcentage (-100..100).
+    #[serde(default)]
+    pub shortcut_brightness: f32,
+    /// Desactiver toutes les animations/transitions (PC lents).
+    #[serde(default)]
+    pub disable_animations: bool,
     #[serde(default)]
     pub autostart: bool,
     #[serde(default = "deng1")]
@@ -277,6 +293,9 @@ pub struct Settings {
     pub containers_single_click: bool,
     #[serde(default = "d300u32")]
     pub private_box_auto_lock_seconds: u32,
+    /// Deverrouiller le Private Box des que le bon mot de passe est tape.
+    #[serde(default = "dtrue2")]
+    pub private_box_auto_unlock: bool,
     #[serde(default = "dtrue2")]
     pub auto_snapshot_enabled: bool,
     /// Migration unique : ajoute le bouton GitHub par défaut au Rich Presence
@@ -716,6 +735,11 @@ impl Default for Settings {
             island_enabled: false,
             theme_name: String::new(),
             shortcut_theme: String::new(),
+            shortcut_color: String::new(),
+            shortcut_hue: 0.0,
+            shortcut_saturation: 0.0,
+            shortcut_brightness: 0.0,
+            disable_animations: false,
             autostart: false,
             football_league: deng1(),
             global_opacity: 100.0,
@@ -734,6 +758,7 @@ impl Default for Settings {
             desktop_single_click: false,
             containers_single_click: false,
             private_box_auto_lock_seconds: 300,
+            private_box_auto_unlock: true,
             auto_snapshot_enabled: true,
             discord_default_button_seeded: false,
             max_snapshots: 10,

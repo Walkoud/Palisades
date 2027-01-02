@@ -354,7 +354,11 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
         _ => now_t,
     };
     ctx.data_mut(|d| d.insert_temp(id.with("show_anim"), (frame_now_nr, start_t)));
-    let open_t = (((now_t - start_t) / 0.14).clamp(0.0, 1.0)) as f32;
+    let open_t = if crate::core::anim::disabled() {
+        1.0
+    } else {
+        (((now_t - start_t) / 0.14).clamp(0.0, 1.0)) as f32
+    };
     if open_t < 1.0 {
         ctx.request_repaint();
     }
@@ -424,7 +428,8 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                         hovered_any = Some(i);
                                     }
                                     let p = ui.painter().clone();
-                                    let hover_t = ui.ctx().animate_bool_with_time(
+                                    let hover_t = crate::core::anim::bool_time(
+                                        ui.ctx(),
                                         id.with(("hov", i)),
                                         hovered,
                                         0.09,
@@ -456,7 +461,8 @@ pub fn show(ctx: &egui::Context, id: Id, pos: Pos2, entries: &[Entry], min_conte
                                         );
                                     }
                                     let pressed = it.enabled && resp.is_pointer_button_down_on();
-                                    let press_t = ui.ctx().animate_bool_with_time(
+                                    let press_t = crate::core::anim::bool_time(
+                                        ui.ctx(),
                                         id.with(("press", i)),
                                         pressed,
                                         0.05,

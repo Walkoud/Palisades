@@ -1,7 +1,7 @@
 use aes::Aes256;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type Aes256CbcDec = cbc::Decryptor<Aes256>;
@@ -44,6 +44,17 @@ fn random_bytes(n: usize) -> Vec<u8> {
 }
 
 /// Comparaison à temps constant (pas de sortie anticipée sur le premier octet différent).
+/// Empreinte stable (SHA-256 hex) d'un chemin, insensible a la casse, pour
+/// masquer les raccourcis d'un Private Box verrouille sans stocker le chemin.
+pub fn hash_path(path: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(path.trim().to_lowercase().as_bytes());
+    h.finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>()
+}
+
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

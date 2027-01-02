@@ -256,6 +256,7 @@ const DASH_SEARCH_INDEX: &[(DashPage, &str, &str, &str)] = &[
     (DashPage::AppSettings, "Snapshots & Auto-backup", "Auto snapshot on resolution change", "snapshot backup"),
     (DashPage::AppSettings, "Backup & Administration", "Backup & Administration", "export import backup restore reset database"),
     (DashPage::AppSettings, "Updates", "Updates", "version update"),
+    (DashPage::AppSettings, "Performance", "Disable all animations", "animations motion performance slow"),
     (DashPage::AppSettings, "Performance", "Pause Palisades when a fullscreen app is focused", "fullscreen game pause performance"),
     (DashPage::AppSettings, "Performance", "Delay before pausing (seconds)", "fullscreen delay pause seconds"),
     (DashPage::AppSettings, "Palisades", "Palisades", "version about"),
@@ -608,7 +609,7 @@ fn arctic_style(ui: &mut Ui) {
     s.visuals.popup_shadow = egui::epaint::Shadow::NONE;
     s.spacing.item_spacing = Vec2::new(8.0, 6.0);
     s.spacing.button_padding = Vec2::new(10.0, 4.0);
-    s.animation_time = 0.18;
+    s.animation_time = if crate::core::anim::disabled() { 0.0 } else { 0.18 };
 }
 
 #[derive(Clone, Copy)]
@@ -750,12 +751,18 @@ fn sidebar_button(
     active: bool,
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
-    let hover_t = ui
-        .ctx()
-        .animate_bool_with_time(Id::new(("sb_hover", label)), resp.hovered(), 0.13);
-    let active_t = ui
-        .ctx()
-        .animate_bool_with_time(Id::new(("sb_active", label)), active, 0.18);
+    let hover_t = crate::core::anim::bool_time(
+        ui.ctx(),
+        Id::new(("sb_hover", label)),
+        resp.hovered(),
+        0.13,
+    );
+    let active_t = crate::core::anim::bool_time(
+        ui.ctx(),
+        Id::new(("sb_active", label)),
+        active,
+        0.18,
+    );
     let painter = ui.painter();
     let bg_alpha = ((0x0D as f32) * hover_t + (0x0D as f32) * active_t).clamp(0.0, 0x1A as f32) as u8;
     let bg = Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, bg_alpha);
@@ -1691,6 +1698,141 @@ fn hex_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
         changed |= resp.changed();
         changed |= crate::app::textedit::context_menu(ui, &resp, value, false);
     });
+    changed
+}
+
+/// Editeur complet du theme de raccourcis : choix du theme (ou custom / off /
+/// herite du global), color picker, hex, teinte, saturation et luminosite.
+#[allow(clippy::too_many_arguments)]
+fn shortcut_theme_editor(
+    ui: &mut Ui,
+    id_salt: &str,
+    theme_key: &mut String,
+    custom_color: &mut String,
+    hue: &mut f32,
+    saturation: &mut f32,
+    brightness: &mut f32,
+    allow_inherit: bool,
+) -> bool {
+    let mut changed = false;
+    let cur = theme_key.trim().to_ascii_lowercase();
+    let selected_label = if cur.is_empty() {
+        if allow_inherit {
+            crate::i18n::tr("Use global").to_string()
+        } else {
+            "Default".to_string()
+        }
+    } else if cur == "off" {
+        crate::i18n::tr("Off").to_string()
+    } else if cur == "custom" {
+        crate::i18n::tr("Custom").to_string()
+    } else {
+        theme::shortcut_themes()
+            .into_iter()
+            .find(|t| t.key == cur && !t.key.is_empty())
+            .map(|t| t.name.to_string())
+            .unwrap_or_else(|| "Default".to_string())
+    };
+    egui::ComboBox::from_id_salt(id_salt)
+        .width(220.0)
+        .selected_text(selected_label)
+        .show_ui(ui, |ui| {
+            let reset_adj = |hue: &mut f32, sat: &mut f32, bright: &mut f32| {
+                *hue = 0.0;
+                *sat = 0.0;
+                *bright = 0.0;
+            };
+            if allow_inherit {
+                if ui
+                    .selectable_label(cur.is_empty(), crate::i18n::tr("Use global"))
+                    .clicked()
+                {
+                    *theme_key = String::new();
+                    reset_adj(hue, saturation, brightness);
+                    changed = true;
+                }
+                if ui
+                    .selectable_label(cur == "off", crate::i18n::tr("Off"))
+                    .clicked()
+                {
+                    *theme_key = "off".to_string();
+                    reset_adj(hue, saturation, brightness);
+                    changed = true;
+                }
+            } else if ui.selectable_label(cur.is_empty(), "Default").clicked() {
+                *theme_key = String::new();
+                reset_adj(hue, saturation, brightness);
+                changed = true;
+            }
+            for st in theme::shortcut_themes() {
+                if st.key.is_empty() || st.key == "custom" {
+                    continue;
+                }
+                if ui
+                    .selectable_label(cur == st.key, st.name)
+                    .clicked()
+                {
+                    *theme_key = st.key.to_string();
+                    reset_adj(hue, saturation, brightness);
+                    changed = true;
+                }
+            }
+            if ui
+                .selectable_label(cur == "custom", crate::i18n::tr("Custom"))
+                .clicked()
+            {
+                *theme_key = "custom".to_string();
+                reset_adj(hue, saturation, brightness);
+                changed = true;
+            }
+        });
+    let mut base = theme::shortcut_base_color(theme_key, custom_color).unwrap_or_else(|| {
+        if custom_color.trim().is_empty() {
+            theme::parse_color(theme::CUSTOM_SHORTCUT_COLOR, 1.0)
+        } else {
+            theme::parse_color(custom_color, 1.0)
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(crate::i18n::tr("Shortcut color"))
+                .size(10.0)
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+        );
+        let resp = egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut base,
+            egui::color_picker::Alpha::Opaque,
+        );
+        if resp.changed() {
+            let [r, g, b, _] = base.to_srgba_unmultiplied();
+            *custom_color = format!("#{:02X}{:02X}{:02X}", r, g, b);
+            *theme_key = "custom".to_string();
+            changed = true;
+        }
+        let cur_now = theme_key.trim().to_ascii_lowercase();
+        let is_custom_key = cur_now == "custom" || cur_now.starts_with('#');
+        let mut hex = if is_custom_key {
+            custom_color.clone()
+        } else {
+            format!("#{:02X}{:02X}{:02X}", base.r(), base.g(), base.b())
+        };
+        let hex_resp = ui.add(egui::TextEdit::singleline(&mut hex).desired_width(80.0));
+        if hex_resp.changed() {
+            *custom_color = hex;
+            *theme_key = "custom".to_string();
+            changed = true;
+        }
+    });
+    changed |= arctic_slider(ui, hue, -180.0, 180.0, "Hue");
+    changed |= arctic_slider(ui, saturation, -100.0, 100.0, "Saturation");
+    changed |= arctic_slider(ui, brightness, -100.0, 100.0, "Brightness");
+    if ui.button(crate::i18n::tr("Reset")).clicked() {
+        *hue = 0.0;
+        *saturation = 0.0;
+        *brightness = 0.0;
+        changed = true;
+    }
     changed
 }
 
@@ -3156,7 +3298,7 @@ impl PalisadesApp {
                             }
                             if let Some((_, _, t0)) = self.dash_highlight_label.clone() {
                                 let el = t0.elapsed().as_secs_f32();
-                                if el >= 2.0 {
+                                if el >= 2.0 || crate::core::anim::disabled() {
                                     self.dash_highlight_label = None;
                                     self.dash_scroll_label = None;
                                 } else {
@@ -3553,10 +3695,11 @@ impl PalisadesApp {
             if elapsed >= TOAST_DUR {
                 self.dash_toast = None;
             } else {
-                let pin = (elapsed / 0.20).clamp(0.0, 1.0);
-                let pout = ((TOAST_DUR - elapsed) / 0.40).clamp(0.0, 1.0);
-                let pop = crate::core::anim::ease_out_back(pin);
-                let alpha = (pin * pout).clamp(0.0, 1.0);
+                let no_anim = crate::core::anim::disabled();
+                let pin = if no_anim { 1.0 } else { (elapsed / 0.20).clamp(0.0, 1.0) };
+                let pout = if no_anim { 1.0 } else { ((TOAST_DUR - elapsed) / 0.40).clamp(0.0, 1.0) };
+                let pop = if no_anim { 1.0 } else { crate::core::anim::ease_out_back(pin) };
+                let alpha = if no_anim { 1.0 } else { (pin * pout).clamp(0.0, 1.0) };
                 let pnt = ui.ctx().layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
                     egui::Id::new("dash_toast_layer"),
@@ -4888,32 +5031,16 @@ impl PalisadesApp {
                 hex_field(ui, "Title Color", &mut c.title_color);
                 hex_field(ui, "Labels Color", &mut c.labels_color);
                 field_label(ui, "Shortcut theme");
-                let cur_st = if c.shortcut_theme.is_empty() {
-                    "Default".to_string()
-                } else {
-                    theme::shortcut_themes()
-                        .iter()
-                        .find(|t| t.key.eq_ignore_ascii_case(&c.shortcut_theme))
-                        .map(|t| t.name.to_string())
-                        .unwrap_or_else(|| "Default".to_string())
-                };
-                egui::ComboBox::from_id_salt("cont_shortcut_theme")
-                    .width(200.0)
-                    .selected_text(cur_st)
-                    .show_ui(ui, |ui| {
-                        for st in theme::shortcut_themes() {
-                            if ui
-                                .selectable_label(
-                                    c.shortcut_theme.eq_ignore_ascii_case(st.key),
-                                    st.name,
-                                )
-                                .clicked()
-                            {
-                                c.shortcut_theme = st.key.to_string();
-                                changed = true;
-                            }
-                        }
-                    });
+                changed |= shortcut_theme_editor(
+                    ui,
+                    "cont_shortcut_theme",
+                    &mut c.shortcut_theme,
+                    &mut c.shortcut_color,
+                    &mut c.shortcut_hue,
+                    &mut c.shortcut_saturation,
+                    &mut c.shortcut_brightness,
+                    true,
+                );
                 ui.add_space(4.0);
                 ui.label(crate::i18n::tr("Gradient"));
                 match &mut c.gradient_end_color {
@@ -5002,6 +5129,7 @@ impl PalisadesApp {
                             let json = serde_json::to_string(&c.shortcuts).unwrap_or_default();
                             let pw = self.lock_new_pw.clone();
                             c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, &pw));
+                            c.locked_path_hashes = c.current_path_hashes();
                             c.shortcuts.clear();
                             self.lock_new_pw.clear();
                             self.lock_confirm_pw.clear();
@@ -5022,6 +5150,7 @@ impl PalisadesApp {
                             c.password_hash.clear();
                             c.is_password_locked = false;
                             c.encrypted_shortcuts = None;
+                            c.locked_path_hashes.clear();
                             let cid = c.id.clone();
                             self.unlocked.insert(cid.clone());
                             self.unlocked_pw.remove(&cid);
@@ -5035,6 +5164,11 @@ impl PalisadesApp {
                                 .text("Auto-lock after (seconds, 0 = off)"),
                         )
                         .changed();
+                    changed |= arctic_switch(
+                        ui,
+                        &mut self.config.settings.private_box_auto_unlock,
+                        "Unlock automatically when password is correct",
+                    );
                 }
             });
 
@@ -6191,28 +6325,16 @@ impl PalisadesApp {
                 .color(MUTED),
             );
             ui.add_space(4.0);
-            let cur_st = theme::shortcut_themes()
-                .iter()
-                .find(|t| t.key.eq_ignore_ascii_case(&self.config.settings.shortcut_theme))
-                .map(|t| t.name.to_string())
-                .unwrap_or_else(|| "Default".to_string());
-            egui::ComboBox::from_id_salt("global_shortcut_theme")
-                .width(220.0)
-                .selected_text(cur_st)
-                .show_ui(ui, |ui| {
-                    for st in theme::shortcut_themes() {
-                        if ui
-                            .selectable_label(
-                                self.config.settings.shortcut_theme.eq_ignore_ascii_case(st.key),
-                                st.name,
-                            )
-                            .clicked()
-                        {
-                            self.config.settings.shortcut_theme = st.key.to_string();
-                            changed = true;
-                        }
-                    }
-                });
+            changed |= shortcut_theme_editor(
+                ui,
+                "global_shortcut_theme",
+                &mut self.config.settings.shortcut_theme,
+                &mut self.config.settings.shortcut_color,
+                &mut self.config.settings.shortcut_hue,
+                &mut self.config.settings.shortcut_saturation,
+                &mut self.config.settings.shortcut_brightness,
+                false,
+            );
         });
         if changed {
             self.mark_dirty();
@@ -8261,6 +8383,19 @@ impl PalisadesApp {
         arctic_card_if(ui, "Performance", |ui| {
             changed |= arctic_switch(
                 ui,
+                &mut self.config.settings.disable_animations,
+                "Disable all animations",
+            );
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "Instant UI without transitions or effects, for slower PCs.",
+                ))
+                .size(10.0)
+                .color(Color32::from_rgb(0x52, 0x64, 0x75)),
+            );
+            ui.add_space(4.0);
+            changed |= arctic_switch(
+                ui,
                 &mut self.config.settings.pause_when_fullscreen,
                 "Pause Palisades when a fullscreen app is focused",
             );
@@ -9518,6 +9653,7 @@ impl PalisadesApp {
                         let json = serde_json::to_string(&c.shortcuts).unwrap_or_default();
                         let pw = self.lock_new_pw.clone();
                         c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, &pw));
+                        c.locked_path_hashes = c.current_path_hashes();
                         c.shortcuts.clear();
                         self.lock_new_pw.clear();
                         self.lock_confirm_pw.clear();
@@ -9538,6 +9674,7 @@ impl PalisadesApp {
                         c.password_hash.clear();
                         c.is_password_locked = false;
                         c.encrypted_shortcuts = None;
+                        c.locked_path_hashes.clear();
                         let cid = c.id.clone();
                         self.unlocked.insert(cid.clone());
                         self.unlocked_pw.remove(&cid);
@@ -9559,6 +9696,11 @@ impl PalisadesApp {
                         .text("Auto-lock after (seconds, 0 = off)"),
                     )
                     .changed();
+                changed |= arctic_switch(
+                    ui,
+                    &mut self.config.settings.private_box_auto_unlock,
+                    "Unlock automatically when password is correct",
+                );
             }
             if changed {
                 self.mark_dirty();
@@ -9952,7 +10094,10 @@ impl PalisadesApp {
         // le .NET : ms = ExpandDurationMs / 2 borné 120..260, ease-out.
         let switch_ms = ((self.config.settings.island_expand_duration_ms as f32) * 0.5)
             .clamp(120.0, 260.0);
-        let switch_t = if let Some(t0) = self.island_switch_start {
+        let switch_t = if crate::core::anim::disabled() {
+            self.island_switch_start = None;
+            1.0
+        } else if let Some(t0) = self.island_switch_start {
             let t = (t0.elapsed().as_secs_f32() * 1000.0 / switch_ms).clamp(0.0, 1.0);
             if t >= 1.0 {
                 self.island_switch_start = None;

@@ -188,10 +188,22 @@ pub struct Container {
     pub view_mode: String,
     #[serde(default)]
     pub container_theme_name: String,
-    /// Theme de couleur applique aux raccourcis du conteneur (vide = defaut,
-    /// "violet", "blue", ...). Voir `core::theme::shortcut_themes`.
+    /// Theme de couleur applique aux raccourcis du conteneur (vide = suit le
+    /// theme global, "off" = aucune couleur, "violet", ..., "custom").
     #[serde(default)]
     pub shortcut_theme: String,
+    /// Couleur personnalisee du theme de raccourcis (hex "#RRGGBB").
+    #[serde(default)]
+    pub shortcut_color: String,
+    /// Decalage de teinte en degres (-180..180).
+    #[serde(default)]
+    pub shortcut_hue: f32,
+    /// Ajustement de saturation en points de pourcentage (-100..100).
+    #[serde(default)]
+    pub shortcut_saturation: f32,
+    /// Ajustement de luminosite en points de pourcentage (-100..100).
+    #[serde(default)]
+    pub shortcut_brightness: f32,
     #[serde(default = "d400")]
     pub animation_speed_ms: f32,
     #[serde(default)]
@@ -292,6 +304,11 @@ pub struct Container {
     pub password_hash: String,
     #[serde(default)]
     pub encrypted_shortcuts: Option<String>,
+    /// Empreintes (SHA-256) des chemins de raccourcis verrouilles : permet de
+    /// masquer leurs icones du bureau tant que le Private Box est verrouille
+    /// sans garder les chemins en clair.
+    #[serde(default)]
+    pub locked_path_hashes: Vec<String>,
     #[serde(default = "dtrue")]
     pub title_hover_effect: bool,
     #[serde(default)]
@@ -352,6 +369,10 @@ impl Default for Container {
             show_collapse_button: true, show_recycle_bin: true,
             view_mode: "Icons".to_string(), container_theme_name: String::new(),
             shortcut_theme: String::new(),
+            shortcut_color: String::new(),
+            shortcut_hue: 0.0,
+            shortcut_saturation: 0.0,
+            shortcut_brightness: 0.0,
             animation_speed_ms: 400.0, is_curtain_mode: false,
             curtain_header_mode: String::new(), curtain_open_width: 300.0,
             curtain_open_height: 300.0, curtain_shortcut_icon_size: 50.0,
@@ -384,7 +405,8 @@ impl Default for Container {
             only_shell_context_menu: false,
             is_svg_button_container: false,
             is_password_locked: false, password_hash: String::new(),
-            encrypted_shortcuts: None, title_hover_effect: true,
+            encrypted_shortcuts: None, locked_path_hashes: Vec::new(),
+            title_hover_effect: true,
             shortcuts: Vec::new(),
         }
     }
@@ -417,6 +439,7 @@ impl Container {
         let keep_res_pos = self.resolution_positions.clone();
         let keep_password_hash = self.password_hash.clone();
         let keep_encrypted = self.encrypted_shortcuts.clone();
+        let keep_locked_hashes = self.locked_path_hashes.clone();
         let keep_locked = self.is_password_locked;
         let keep_visible = self.is_visible;
         let keep_expanded = self.is_expanded;
@@ -436,12 +459,30 @@ impl Container {
         self.resolution_positions = keep_res_pos;
         self.password_hash = keep_password_hash;
         self.encrypted_shortcuts = keep_encrypted;
+        self.locked_path_hashes = keep_locked_hashes;
         self.is_password_locked = keep_locked;
         self.is_visible = keep_visible;
         self.is_expanded = keep_expanded;
         self.is_android_folder = keep_android;
         self.is_svg_button_container = keep_svg;
         self.auto_sort_target_identifier = keep_autosort_target;
+    }
+
+    /// Empreintes des chemins de tous les raccourcis actuels (pour masquer
+    /// leurs icones du bureau une fois le Private Box verrouille).
+    pub fn current_path_hashes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for it in &self.shortcuts {
+            for p in [&it.shortcut_path, &it.target_path, &it.icon_path] {
+                if !p.trim().is_empty() {
+                    let h = crate::platform::crypto::hash_path(p);
+                    if !out.contains(&h) {
+                        out.push(h);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Lignes max des raccourcis Android : 1..=3, 0 = auto (2 si two_line sinon 1).

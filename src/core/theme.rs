@@ -30,13 +30,16 @@ pub fn by_name(name: &str) -> Theme {
 }
 
 /// Theme de couleur des raccourcis (libelle, teinte d'icone, accent de
-/// selection). `key` vide = couleurs par defaut du conteneur.
+/// selection). `key` vide = couleurs par defaut du conteneur ("off" pour un
+/// conteneur = desactive le theme global, "custom" = couleur personnalisee).
 #[derive(Clone, Copy, Debug)]
 pub struct ShortcutTheme {
     pub key: &'static str,
     pub name: &'static str,
     pub color: &'static str,
 }
+
+pub const CUSTOM_SHORTCUT_COLOR: &str = "#C084FC";
 
 pub fn shortcut_themes() -> Vec<ShortcutTheme> {
     vec![
@@ -49,19 +52,106 @@ pub fn shortcut_themes() -> Vec<ShortcutTheme> {
         ShortcutTheme { key: "pink", name: "Pink", color: "#F472B6" },
         ShortcutTheme { key: "red", name: "Red", color: "#F87171" },
         ShortcutTheme { key: "mono", name: "Monochrome", color: "#E5E7EB" },
+        ShortcutTheme { key: "custom", name: "Custom", color: CUSTOM_SHORTCUT_COLOR },
     ]
 }
 
-/// Couleur RGB du theme de raccourci, `None` si vide/inconnu (defaut).
-pub fn shortcut_color(key: &str) -> Option<egui::Color32> {
+/// Couleur de base (sans ajustements) du theme de raccourci.
+pub fn shortcut_base_color(key: &str, custom_color: &str) -> Option<egui::Color32> {
     let k = key.trim().to_ascii_lowercase();
-    if k.is_empty() {
+    if k.is_empty() || k == "off" {
         return None;
+    }
+    if k == "custom" || k.starts_with('#') {
+        let hex = if k == "custom" {
+            if custom_color.trim().is_empty() {
+                CUSTOM_SHORTCUT_COLOR
+            } else {
+                custom_color.trim()
+            }
+        } else {
+            key.trim()
+        };
+        return Some(parse_color(hex, 1.0));
     }
     shortcut_themes()
         .into_iter()
         .find(|t| t.key == k && !t.key.is_empty())
         .map(|t| parse_color(t.color, 1.0))
+}
+
+/// Conversion RGB (0..255) vers HSV (h 0..360, s 0..1, v 0..1).
+pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let (rf, gf, bf) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let d = max - min;
+    let h = if d <= 1e-6 {
+        0.0
+    } else if max == rf {
+        60.0 * (((gf - bf) / d) % 6.0)
+    } else if max == gf {
+        60.0 * ((bf - rf) / d + 2.0)
+    } else {
+        60.0 * ((rf - gf) / d + 4.0)
+    };
+    let h = if h < 0.0 { h + 360.0 } else { h };
+    let s = if max <= 1e-6 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+/// Conversion HSV (h 0..360, s 0..1, v 0..1) vers RGB (0..255).
+pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let h = h.rem_euclid(360.0);
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match (h / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (
+        ((r + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Applique teinte (decalage en degres), saturation et luminosite (offsets en
+/// points de pourcentage) a une couleur.
+pub fn adjust_shortcut_color(c: egui::Color32, hue: f32, saturation: f32, brightness: f32) -> egui::Color32 {
+    if hue.abs() < 0.01 && saturation.abs() < 0.01 && brightness.abs() < 0.01 {
+        return c;
+    }
+    let (h, s, v) = rgb_to_hsv(c.r(), c.g(), c.b());
+    let h = (h + hue).rem_euclid(360.0);
+    let s = (s + saturation / 100.0).clamp(0.0, 1.0);
+    let v = (v + brightness / 100.0).clamp(0.0, 1.0);
+    let (r, g, b) = hsv_to_rgb(h, s, v);
+    egui::Color32::from_rgba_unmultiplied(r, g, b, c.a())
+}
+
+/// Couleur complete resolue (base + teinte/luminosite/saturation).
+pub fn resolve_shortcut_color(
+    key: &str,
+    custom_color: &str,
+    hue: f32,
+    saturation: f32,
+    brightness: f32,
+) -> Option<egui::Color32> {
+    let base = shortcut_base_color(key, custom_color)?;
+    Some(adjust_shortcut_color(base, hue, saturation, brightness))
+}
+
+/// Couleur RGB du theme de raccourci, `None` si vide/inconnu (defaut).
+pub fn shortcut_color(key: &str) -> Option<egui::Color32> {
+    resolve_shortcut_color(key, "", 0.0, 0.0, 0.0)
 }
 
 #[derive(Clone, Debug)]

@@ -1,6 +1,7 @@
 use crate::gadgets::nowplaying::{MediaCmd, MediaState};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionManager,
@@ -10,7 +11,9 @@ use windows::Media::Control::{
 use windows::core::Interface;
 use windows::Storage::Streams::DataReader;
 
-pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
+type WakeSlot = Arc<Mutex<Option<egui::Context>>>;
+
+pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>, wake: WakeSlot) {
     std::thread::spawn(move || {
         crate::platform::dwm::log_line("smtc worker start");
         // WinRT (SMTC) exige l'initialisation Windows Runtime sur ce thread.
@@ -46,11 +49,29 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
             std::thread::sleep(backoff);
             backoff = (backoff * 2).min(Duration::from_secs(60));
         };
+        let send_state = |st: MediaState| {
+            let _ = ev_tx.send(st);
+            if let Ok(g) = wake.lock() {
+                if let Some(ctx) = g.as_ref() {
+                    ctx.request_repaint();
+                }
+            }
+        };
         let mut last_key = String::new();
         let mut pinned: Option<String> = None;
         let mut thumb_cache: Option<(String, Vec<u8>)> = None;
+        // Apres une commande (play/pause, next...), l'etat SMTC peut mettre
+        // quelques dizaines de ms a se mettre a jour : on repolle vite pendant
+        // ~1 s pour afficher le nouvel etat quasi instantanement.
+        let mut quick_until: Option<Instant> = None;
         loop {
-            match cmd_rx.recv_timeout(Duration::from_secs(2)) {
+            let wait = if quick_until.is_some() {
+                Duration::from_millis(70)
+            } else {
+                Duration::from_secs(2)
+            };
+            let mut handled_cmd = false;
+            match cmd_rx.recv_timeout(wait) {
                 Ok(MediaCmd::Toggle) => {
                     if let Some(session) = session_for(&manager, pinned.as_deref()) {
                         let playing = session
@@ -66,6 +87,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                             let _ = pollster::block_on(op);
                         }
                     }
+                    handled_cmd = true;
                 }
                 Ok(MediaCmd::Next) => {
                     if let Some(session) = session_for(&manager, pinned.as_deref()) {
@@ -73,6 +95,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                             let _ = pollster::block_on(op);
                         }
                     }
+                    handled_cmd = true;
                 }
                 Ok(MediaCmd::Previous) => {
                     if let Some(session) = session_for(&manager, pinned.as_deref()) {
@@ -80,10 +103,12 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                             let _ = pollster::block_on(op);
                         }
                     }
+                    handled_cmd = true;
                 }
                 Ok(MediaCmd::PinSource(src)) => {
                     pinned = src;
                     last_key.clear();
+                    handled_cmd = true;
                 }
                 Ok(MediaCmd::Seek(secs)) => {
                     if let Some(session) = session_for(&manager, pinned.as_deref()) {
@@ -93,9 +118,13 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                             let _ = pollster::block_on(op);
                         }
                     }
+                    handled_cmd = true;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if handled_cmd {
+                quick_until = Some(Instant::now() + Duration::from_millis(900));
             }
             match read_state(&manager, &mut thumb_cache, pinned.as_deref()) {
                 Some(st) => {
@@ -115,15 +144,20 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                             ));
                         }
                         last_key = key;
-                        let _ = ev_tx.send(st);
+                        send_state(st);
                     }
                 }
                 None => {
                     // Plus aucune session media : vider l'etat affiche.
                     if !last_key.is_empty() {
                         last_key.clear();
-                        let _ = ev_tx.send(MediaState::default());
+                        send_state(MediaState::default());
                     }
+                }
+            }
+            if let Some(until) = quick_until {
+                if Instant::now() >= until {
+                    quick_until = None;
                 }
             }
         }

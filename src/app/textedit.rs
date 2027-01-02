@@ -59,7 +59,9 @@ pub fn context_menu(
             apply_cursor(ui, id, &mut state, min_c);
             ui.close();
         }
-        if ui.button(crate::i18n::tr("Paste")).clicked() {
+        if shell::clipboard_has_text()
+            && ui.button(crate::i18n::tr("Paste")).clicked()
+        {
             if let Some(text) = shell::clipboard_get_text() {
                 let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
                 if !multiline {
