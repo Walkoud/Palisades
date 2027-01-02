@@ -1,5 +1,16 @@
 # Changelog
 
+### Thèmes de raccourcis, Discord filtrable, Private Box et correctifs (2027-01-02, 0.3.71)
+- **Thèmes des raccourcis** : nouveau thème global dans Themes Manager (Default, Violet, Bleu, Cyan, Vert, Ambre, Rose, Rouge, Monochrome) qui recolore tous les libellés, icônes et sélections des raccourcis ; surcharge possible par conteneur dans Colors → Shortcut theme. Le violet s'applique à tous les raccourcis d'un coup.
+- **Discord Rich Presence** : filtre des sources (Toutes / Liste noire / Liste blanche) avec cases pour les sources détectées et saisie libre séparée par des virgules ; les sources masquées coupent aussi la présence (plus de « No music playing »). Cover : suppression du `small_image` qui pouvait empêcher l'image externe de s'afficher, résolution iTunes renforcée (artwork 600px), fallback Deezer.
+- **Private Box** : Entrée valide le mot de passe et déverrouille ; le cadenas du header devient cliquable une fois déverrouillé pour re-verrouiller immédiatement ; auto-verrouillage après le délai d'inactivité configuré (réglable aussi dans la fiche du conteneur), et les raccourcis sont re-chiffrés puis retirés de la config au verrouillage.
+- **Renommage** : double-clic sur le titre d'un conteneur (y compris nouveau) focus le champ, sélectionne le nom existant pour taper directement, Entrée valide et Échap annule ; la saisie n'est plus perdue entre deux frames.
+- **Now Playing** : quand une source de lecture est épinglée, Précédent / Lecture-Pause / Suivant / Seek et l'affichage ciblent uniquement cette source (plus de reprise d'une autre app).
+- **Post-it** : le contenu défile verticalement au lieu de déborder quand le texte est long.
+- **Dashboard** : déplacement de la fenêtre par glissement manuel (plus de boucle modale StartDrag) et position mémorisée d'une ouverture à l'autre.
+- **Recherche conteneur** : un conteneur (classique, Android ou curtain) reste ouvert tant que la recherche est active même si la souris en sort.
+- Vérifié : 187 tests verts (+ 3 ignorés) + build release OK.
+
 ### Ambient plein écran, listes filtrées, halo thème ajusté (2027-01-02, 0.3.70)
 - **Themes Manager** : cliquer une carte de thème dans la liste Themes Manager n'affiche plus le balayage lumineux (retiré à la demande). Le balayage reste sur le menu déroulant du dashboard et sur Apply to Checked Containers.
 - **Ambient plein écran** : ouverture en fondu (0,45 s) et fermeture en fondu (0,22 s, Esc / X) au lieu d'un changement sec.

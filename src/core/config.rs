@@ -229,6 +229,9 @@ pub struct Settings {
     pub island_enabled: bool,
     #[serde(default)]
     pub theme_name: String,
+    /// Theme de couleur global des raccourcis (vide = defaut, "violet", ...).
+    #[serde(default)]
+    pub shortcut_theme: String,
     #[serde(default)]
     pub autostart: bool,
     #[serde(default = "deng1")]
@@ -712,6 +715,7 @@ impl Default for Settings {
         Settings {
             island_enabled: false,
             theme_name: String::new(),
+            shortcut_theme: String::new(),
             autostart: false,
             football_league: deng1(),
             global_opacity: 100.0,
@@ -867,6 +871,44 @@ pub struct DiscordSettings {
     pub show_app: bool,
     #[serde(default = "dtrue2")]
     pub show_cover: bool,
+    /// Filtrage des sources : "all", "blacklist" ou "whitelist".
+    #[serde(default = "d_all_sources")]
+    pub source_filter_mode: String,
+    #[serde(default)]
+    pub source_blacklist: Vec<String>,
+    #[serde(default)]
+    pub source_whitelist: Vec<String>,
+}
+
+fn d_all_sources() -> String {
+    "all".to_string()
+}
+
+impl DiscordSettings {
+    /// Vrai si la source (AUMID brut ou nom court) doit etre masquee de la
+    /// presence Discord selon le mode blacklist/whitelist configure.
+    pub fn source_blocked(&self, app_raw: &str, app_short: &str) -> bool {
+        let mode = self.source_filter_mode.trim().to_ascii_lowercase();
+        let (list, blacklist) = match mode.as_str() {
+            "blacklist" => (&self.source_blacklist, true),
+            "whitelist" => (&self.source_whitelist, false),
+            _ => return false,
+        };
+        let rules: Vec<String> = list
+            .iter()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if rules.is_empty() {
+            return false;
+        }
+        let raw = app_raw.to_lowercase();
+        let short = app_short.to_lowercase();
+        let hit = rules
+            .iter()
+            .any(|r| raw.contains(r.as_str()) || short.contains(r.as_str()));
+        if blacklist { hit } else { !hit }
+    }
 }
 
 impl Default for DiscordSettings {
@@ -885,6 +927,9 @@ impl Default for DiscordSettings {
             show_elapsed: true,
             show_app: true,
             show_cover: true,
+            source_filter_mode: d_all_sources(),
+            source_blacklist: Vec::new(),
+            source_whitelist: Vec::new(),
         }
     }
 }
@@ -1638,5 +1683,33 @@ mod tests {
         assert!(d.buttons_enabled);
         assert_eq!(d.button1_label, "GitHub");
         assert_eq!(d.button1_url, "https://github.com/Walkoud/Palisades");
+    }
+
+    #[test]
+    fn discord_source_blacklist_and_whitelist_filter() {
+        let mut d = DiscordSettings::default();
+        assert!(!d.source_blocked("Spotify.exe", "Spotify"));
+        d.source_filter_mode = "blacklist".into();
+        d.source_blacklist = vec!["brave".into(), "chrome".into()];
+        assert!(d.source_blocked("Brave.UserData.Profile1", "Brave.UserData.Profile1"));
+        assert!(d.source_blocked("Chrome", "Chrome"));
+        assert!(!d.source_blocked("Spotify.exe", "Spotify"));
+        // Liste vide = aucun filtrage.
+        d.source_blacklist.clear();
+        assert!(!d.source_blocked("Chrome", "Chrome"));
+        d.source_filter_mode = "whitelist".into();
+        d.source_whitelist = vec!["Spotify".into()];
+        assert!(!d.source_blocked("Spotify.exe", "Spotify"));
+        assert!(d.source_blocked("msedge.exe", "msedge"));
+        d.source_whitelist.clear();
+        assert!(!d.source_blocked("msedge.exe", "msedge"));
+    }
+
+    #[test]
+    fn legacy_config_without_discord_filter_deserializes() {
+        let d: DiscordSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(d.source_filter_mode, "all");
+        assert!(d.source_blacklist.is_empty());
+        assert!(d.source_whitelist.is_empty());
     }
 }

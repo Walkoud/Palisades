@@ -263,15 +263,23 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
                     }
                     ui.ctx().fonts_mut(|f| f.layout_job(job))
                 };
-                egui::TextEdit::multiline(view.text)
-                    .id(text_id)
-                    .frame(egui::Frame::NONE)
-                    .font(FontId::proportional(default_size))
-                    .text_color(fg)
-                    .desired_rows(rows)
-                    .desired_width(content.width())
-                    .layouter(&mut layouter)
-                    .show(ui)
+                egui::ScrollArea::vertical()
+                    .id_salt(text_id.with("scroll"))
+                    .auto_shrink([false, false])
+                    .max_height(content.height())
+                    .max_width(content.width())
+                    .show(ui, |ui| {
+                        egui::TextEdit::multiline(view.text)
+                            .id(text_id)
+                            .frame(egui::Frame::NONE)
+                            .font(FontId::proportional(default_size))
+                            .text_color(fg)
+                            .desired_rows(rows)
+                            .desired_width((content.width() - 12.0).max(40.0))
+                            .layouter(&mut layouter)
+                            .show(ui)
+                    })
+                    .inner
             };
             let live_sel = out.cursor_range.map(|r| {
                 (
@@ -311,7 +319,7 @@ pub fn draw(ui: &mut Ui, view: PostItView) -> bool {
             let mut hover_box = false;
             let mut prev_ended_nl = true;
             let mut line_idx = 0usize;
-            let painter = ui.painter().clone();
+            let painter = ui.painter_at(content);
             for (ri, pr) in out.galley.rows.iter().enumerate() {
                 let starts_para = ri == 0 || prev_ended_nl;
                 prev_ended_nl = pr.ends_with_newline;

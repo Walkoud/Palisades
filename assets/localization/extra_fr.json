@@ -627,5 +627,13 @@
   "Copied folder": "Dossier copié",
   "Copied shortcut": "Raccourci copié",
   "Copied {} items": "{} éléments copiés",
-  "Copied {} shortcuts": "{} raccourcis copiés"
+  "Copied {} shortcuts": "{} raccourcis copiés",
+  "Source filter": "Filtre des sources",
+  "Blacklist (hide these sources)": "Liste noire (masquer ces sources)",
+  "Whitelist (only these sources)": "Liste blanche (uniquement ces sources)",
+  "All sources": "Toutes les sources",
+  "Sources (comma separated)": "Sources (s\u00e9par\u00e9es par des virgules)",
+  "Shortcut theme": "Th\u00e8me des raccourcis",
+  "Shortcut Theme": "Th\u00e8me des raccourcis",
+  "Recolors all shortcut labels, icons and selection highlights unless a container overrides it in Colors.": "Recolore tous les libell\u00e9s, ic\u00f4nes et s\u00e9lections des raccourcis, sauf si un conteneur le remplace dans Couleurs."
 }

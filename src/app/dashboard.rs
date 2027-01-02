@@ -2532,6 +2532,7 @@ impl PalisadesApp {
                                                         self.config = cfg;
                                                         self.unlocked.clear();
                                                         self.unlocked_at.clear();
+                                                        self.unlocked_pw.clear();
                                                         for c in &self.config.containers {
                                                             if !c.is_password_locked {
                                                                 self.unlocked
@@ -3387,7 +3388,30 @@ impl PalisadesApp {
                     let drag_w = (ui.available_width() - 92.0).max(10.0);
                     let (_, dresp) = ui.allocate_exact_size(Vec2::new(drag_w, 48.0), Sense::click_and_drag());
                     if dresp.drag_started() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        let (cx, cy) = crate::platform::dwm::cursor_pos();
+                        let (wx, wy) = ui
+                            .ctx()
+                            .input(|i| i.viewport().outer_rect.map(|r| (r.min.x, r.min.y)))
+                            .unwrap_or((0.0, 0.0));
+                        self.dash_drag = Some((cx, cy, wx, wy));
+                        if self.dash_pos.is_none() {
+                            self.dash_pos = Some((wx, wy));
+                        }
+                    }
+                    if let Some((sx, sy, ox, oy)) = self.dash_drag {
+                        if crate::platform::dwm::left_button_down() {
+                            let ppp = ui.ctx().pixels_per_point().max(0.01);
+                            let (cx, cy) = crate::platform::dwm::cursor_pos();
+                            let nx = ox + (cx - sx) / ppp;
+                            let ny = oy + (cy - sy) / ppp;
+                            self.dash_pos = Some((nx, ny));
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                egui::pos2(nx, ny),
+                            ));
+                            ui.ctx().request_repaint();
+                        } else {
+                            self.dash_drag = None;
+                        }
                     }
                     if dresp.double_clicked() {
                         let maxed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
@@ -4863,6 +4887,33 @@ impl PalisadesApp {
                 ui.add_space(4.0);
                 hex_field(ui, "Title Color", &mut c.title_color);
                 hex_field(ui, "Labels Color", &mut c.labels_color);
+                field_label(ui, "Shortcut theme");
+                let cur_st = if c.shortcut_theme.is_empty() {
+                    "Default".to_string()
+                } else {
+                    theme::shortcut_themes()
+                        .iter()
+                        .find(|t| t.key.eq_ignore_ascii_case(&c.shortcut_theme))
+                        .map(|t| t.name.to_string())
+                        .unwrap_or_else(|| "Default".to_string())
+                };
+                egui::ComboBox::from_id_salt("cont_shortcut_theme")
+                    .width(200.0)
+                    .selected_text(cur_st)
+                    .show_ui(ui, |ui| {
+                        for st in theme::shortcut_themes() {
+                            if ui
+                                .selectable_label(
+                                    c.shortcut_theme.eq_ignore_ascii_case(st.key),
+                                    st.name,
+                                )
+                                .clicked()
+                            {
+                                c.shortcut_theme = st.key.to_string();
+                                changed = true;
+                            }
+                        }
+                    });
                 ui.add_space(4.0);
                 ui.label(crate::i18n::tr("Gradient"));
                 match &mut c.gradient_end_color {
@@ -4955,6 +5006,8 @@ impl PalisadesApp {
                             self.lock_new_pw.clear();
                             self.lock_confirm_pw.clear();
                             self.unlocked.remove(&c.id.clone());
+                            self.unlocked_pw.remove(&c.id.clone());
+                            self.unlocked_at.remove(&c.id.clone());
                             changed = true;
                         }
                     }
@@ -4962,17 +5015,17 @@ impl PalisadesApp {
                     ui.label(crate::i18n::tr("Password active (shortcuts are encrypted)."));
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(crate::i18n::tr("Lock now")).clicked() {
-                            let id = self.config.containers[i].id.clone();
-                            self.unlocked.remove(&id);
-                            self.unlocked_at.remove(&id);
-                            self.lock_inputs.remove(&id);
-                            self.lock_failed = None;
+                            self.relock_container(i);
                         }
                         if ui.button(crate::i18n::tr("Delete password")).clicked() {
                             let c = &mut self.config.containers[i];
                             c.password_hash.clear();
                             c.is_password_locked = false;
                             c.encrypted_shortcuts = None;
+                            let cid = c.id.clone();
+                            self.unlocked.insert(cid.clone());
+                            self.unlocked_pw.remove(&cid);
+                            self.unlocked_at.remove(&cid);
                             changed = true;
                         }
                     });
@@ -6123,6 +6176,43 @@ impl PalisadesApp {
                     });
                 });
             }
+            ui.add_space(16.0);
+            ui.label(
+                egui::RichText::new(crate::i18n::tr("Shortcut Theme"))
+                    .font(semibold(14.0))
+                    .color(ACCENT),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(
+                    "Recolors all shortcut labels, icons and selection highlights unless a container overrides it in Colors.",
+                ))
+                .size(11.0)
+                .color(MUTED),
+            );
+            ui.add_space(4.0);
+            let cur_st = theme::shortcut_themes()
+                .iter()
+                .find(|t| t.key.eq_ignore_ascii_case(&self.config.settings.shortcut_theme))
+                .map(|t| t.name.to_string())
+                .unwrap_or_else(|| "Default".to_string());
+            egui::ComboBox::from_id_salt("global_shortcut_theme")
+                .width(220.0)
+                .selected_text(cur_st)
+                .show_ui(ui, |ui| {
+                    for st in theme::shortcut_themes() {
+                        if ui
+                            .selectable_label(
+                                self.config.settings.shortcut_theme.eq_ignore_ascii_case(st.key),
+                                st.name,
+                            )
+                            .clicked()
+                        {
+                            self.config.settings.shortcut_theme = st.key.to_string();
+                            changed = true;
+                        }
+                    }
+                });
         });
         if changed {
             self.mark_dirty();
@@ -7943,6 +8033,7 @@ impl PalisadesApp {
             }
         });
         arctic_card_if(ui, "Discord Rich Presence", |ui| {
+            let detected_sources: Vec<String> = self.media.sources.clone();
             let d = &mut self.config.discord;
             changed |= arctic_switch(ui, &mut d.enabled, "Show what I listen to on Discord");
             changed |= arctic_switch(ui, &mut d.private_mode, "Private mode (hide titles and covers)");
@@ -7957,6 +8048,84 @@ impl PalisadesApp {
             changed |= arctic_switch(ui, &mut d.show_app, "Show source app");
             changed |= arctic_switch(ui, &mut d.show_cover, "Show cover art");
             changed |= arctic_switch(ui, &mut d.buttons_enabled, "Show buttons on presence");
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(crate::i18n::tr("Source filter")).size(11.0).color(Color32::from_rgb(0x52, 0x64, 0x75)));
+            let mode_label = match d.source_filter_mode.as_str() {
+                "blacklist" => "Blacklist (hide these sources)",
+                "whitelist" => "Whitelist (only these sources)",
+                _ => "All sources",
+            };
+            egui::ComboBox::from_id_salt("discord_source_filter_mode")
+                .width(240.0)
+                .selected_text(crate::i18n::tr(mode_label))
+                .show_ui(ui, |ui| {
+                    for (val, label) in [
+                        ("all", "All sources"),
+                        ("blacklist", "Blacklist (hide these sources)"),
+                        ("whitelist", "Whitelist (only these sources)"),
+                    ] {
+                        if ui
+                            .selectable_label(d.source_filter_mode == val, crate::i18n::tr(label))
+                            .clicked()
+                        {
+                            d.source_filter_mode = val.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+            if d.source_filter_mode != "all" {
+                // Sources detectees par SMTC : cases a cocher pour ajouter/retirer.
+                let mut detected: Vec<String> = detected_sources
+                    .iter()
+                    .map(|s| short_app_name(s))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                detected.sort();
+                detected.dedup();
+                let is_blacklist = d.source_filter_mode == "blacklist";
+                let list = if is_blacklist {
+                    &mut d.source_blacklist
+                } else {
+                    &mut d.source_whitelist
+                };
+                if !detected.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for src in &detected {
+                            let mut on = list.iter().any(|x| {
+                                let xl = x.to_lowercase();
+                                !xl.is_empty() && (src.to_lowercase().contains(&xl) || xl.contains(&src.to_lowercase()))
+                            });
+                            if ui.checkbox(&mut on, src).changed() {
+                                if on {
+                                    if !list.iter().any(|x| x.eq_ignore_ascii_case(src)) {
+                                        list.push(src.clone());
+                                    }
+                                } else {
+                                    list.retain(|x| {
+                                        let xl = x.to_lowercase();
+                                        !(src.to_lowercase().contains(&xl) || xl.contains(&src.to_lowercase()))
+                                    });
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                }
+                let mut text = list.join(", ");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(crate::i18n::tr("Sources (comma separated)"));
+                    let w = (ui.available_width() - 8.0).clamp(120.0, 320.0);
+                    if arctic_text_edit(ui, &mut text, w, "Spotify, chrome, Brave...") {
+                        *list = text
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        changed = true;
+                    }
+                });
+            }
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(crate::i18n::tr("Button 1 label"));
                 changed |= arctic_text_edit(ui, &mut d.button1_label, 110.0, "Label");
@@ -8003,6 +8172,7 @@ impl PalisadesApp {
                                 self.config = cfg;
                                 self.unlocked.clear();
                                 self.unlocked_at.clear();
+                                self.unlocked_pw.clear();
                                 for c in &self.config.containers {
                                     if !c.is_password_locked {
                                         self.unlocked.insert(c.id.clone());
@@ -8019,6 +8189,7 @@ impl PalisadesApp {
                     self.config = AppConfig::default_config();
                     self.unlocked.clear();
                     self.unlocked_at.clear();
+                    self.unlocked_pw.clear();
                     self.config_io_msg = crate::i18n::tr("Database reset to default configuration");
                     changed = true;
                 }
@@ -9351,6 +9522,8 @@ impl PalisadesApp {
                         self.lock_new_pw.clear();
                         self.lock_confirm_pw.clear();
                         self.unlocked.remove(&c.id.clone());
+                        self.unlocked_pw.remove(&c.id.clone());
+                        self.unlocked_at.remove(&c.id.clone());
                         self.mark_dirty();
                     }
                 }
@@ -9358,20 +9531,34 @@ impl PalisadesApp {
                 ui.label(crate::i18n::tr("Password active (shortcuts are encrypted)."));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(crate::i18n::tr("Lock now")).clicked() {
-                        let id = self.config.containers[i].id.clone();
-                        self.unlocked.remove(&id);
-                        self.unlocked_at.remove(&id);
-                        self.lock_inputs.remove(&id);
-                        self.lock_failed = None;
+                        self.relock_container(i);
                     }
                     if ui.button(crate::i18n::tr("Delete password")).clicked() {
                         let c = &mut self.config.containers[i];
                         c.password_hash.clear();
                         c.is_password_locked = false;
                         c.encrypted_shortcuts = None;
+                        let cid = c.id.clone();
+                        self.unlocked.insert(cid.clone());
+                        self.unlocked_pw.remove(&cid);
+                        self.unlocked_at.remove(&cid);
                         self.mark_dirty();
                     }
                 });
+                self.config.settings.private_box_auto_lock_seconds = self
+                    .config
+                    .settings
+                    .private_box_auto_lock_seconds
+                    .clamp(0, 3600);
+                changed |= ui
+                    .add(
+                        egui::Slider::new(
+                            &mut self.config.settings.private_box_auto_lock_seconds,
+                            0..=3600,
+                        )
+                        .text("Auto-lock after (seconds, 0 = off)"),
+                    )
+                    .changed();
             }
             if changed {
                 self.mark_dirty();

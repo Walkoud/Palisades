@@ -473,11 +473,12 @@ fn build_activity(upd: &DiscordUpdate, cover_url: &str) -> serde_json::Value {
     };
     let cover = cover_url.trim();
     let assets = if upd.show_cover && !cover.is_empty() {
+        // Le RPC local n'accepte les URL externes que pour `large_image` ;
+        // on n'ajoute pas de `small_image` ici pour ne pas dependre d'un asset
+        // uploade dans le portail (source du cover invisible).
         serde_json::json!({
             "large_image": cover,
-            "large_text": truncate(&app_text, 120),
-            "small_image": "palisades",
-            "small_text": "Now Playing"
+            "large_text": truncate(&app_text, 120)
         })
     } else {
         serde_json::json!({
@@ -647,6 +648,11 @@ fn parse_itunes_artwork(body: &str) -> Option<String> {
     let root: serde_json::Value = serde_json::from_str(body).ok()?;
     let results = root.get("results")?.as_array()?;
     for r in results {
+        if let Some(art) = r.get("artworkUrl600").and_then(|v| v.as_str()) {
+            if art.starts_with("http") {
+                return Some(art.to_string());
+            }
+        }
         if let Some(art) = r.get("artworkUrl100").and_then(|v| v.as_str()) {
             if art.starts_with("http") {
                 return Some(art.replace("100x100bb", "600x600bb"));
@@ -654,6 +660,35 @@ fn parse_itunes_artwork(body: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn parse_deezer_cover(body: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(body).ok()?;
+    let data = root.get("data")?.as_array()?;
+    for r in data {
+        let album = r.get("album")?;
+        for key in ["cover_xl", "cover_big", "cover_medium"] {
+            if let Some(u) = album.get(key).and_then(|v| v.as_str()) {
+                if u.starts_with("http") {
+                    return Some(u.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_deezer_cover(agent: &ureq::Agent, title: &str, artist: &str) -> Option<String> {
+    let query = format!("{} {}", artist.trim(), title.trim()).trim().to_string();
+    if query.chars().count() < 2 {
+        return None;
+    }
+    let url = format!(
+        "https://api.deezer.com/search?q={}&limit=1",
+        url_encode(&query)
+    );
+    let body = http_get_body(agent, &url)?;
+    parse_deezer_cover(&body)
 }
 
 fn resolve_youtube_thumbnail(agent: &ureq::Agent, title: &str) -> Option<String> {
@@ -707,6 +742,7 @@ fn resolve_cover_url(title: &str, artist: &str, app: &str) -> Option<String> {
         }
     }
     resolve_itunes_artwork(&agent, title, artist)
+        .or_else(|| resolve_deezer_cover(&agent, title, artist))
 }
 
 #[cfg(test)]
@@ -773,8 +809,8 @@ mod tests {
         let with_cover = build_activity(&cover_upd, "https://itunes.apple.com/art.jpg");
         assert_eq!(with_cover["assets"]["large_image"], "https://itunes.apple.com/art.jpg");
         assert_eq!(with_cover["assets"]["large_text"], "Spotify");
-        assert_eq!(with_cover["assets"]["small_image"], "palisades");
-        assert_eq!(with_cover["assets"]["small_text"], "Now Playing");
+        assert!(with_cover["assets"].get("small_image").is_none());
+        assert!(with_cover["assets"].get("small_text").is_none());
         assert!(!with_cover.to_string().contains("Palisades"));
         let start = with_cover["timestamps"]["start"].as_i64().unwrap();
         assert!((start - (now_unix_secs() - 42)).abs() <= 2);
@@ -826,11 +862,28 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn live_cover_resolution_returns_public_url() {
+        let url = resolve_cover_url("Get Lucky", "Daft Punk", "Spotify.exe").expect("cover");
+        assert!(url.starts_with("https://"), "cover url: {url}");
+    }
+
+    #[test]
     fn cover_resolution_parsers_and_url_encoding() {
         let piped = r#"{"items":[{"url":"/watch?v=dQw4w9WgXcQ"}]}"#;
         assert_eq!(
             parse_piped_thumbnail(piped).as_deref(),
             Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        );
+        let deezer = r#"{"data":[{"album":{"cover_xl":"https://cdn-images.deezer.com/cover.jpg"}}]}"#;
+        assert_eq!(
+            parse_deezer_cover(deezer).as_deref(),
+            Some("https://cdn-images.deezer.com/cover.jpg")
+        );
+        let itunes600 = r#"{"results":[{"artworkUrl600":"https://is1-ssl.mzstatic.com/600.jpg","artworkUrl100":"https://is1-ssl.mzstatic.com/100x100bb.jpg"}]}"#;
+        assert_eq!(
+            parse_itunes_artwork(itunes600).as_deref(),
+            Some("https://is1-ssl.mzstatic.com/600.jpg")
         );
         let search_html = r#"<script>{"videoRenderer":{"videoId":"5NV6Rdv1a3I"}}</script>"#;
         assert_eq!(

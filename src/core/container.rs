@@ -188,6 +188,10 @@ pub struct Container {
     pub view_mode: String,
     #[serde(default)]
     pub container_theme_name: String,
+    /// Theme de couleur applique aux raccourcis du conteneur (vide = defaut,
+    /// "violet", "blue", ...). Voir `core::theme::shortcut_themes`.
+    #[serde(default)]
+    pub shortcut_theme: String,
     #[serde(default = "d400")]
     pub animation_speed_ms: f32,
     #[serde(default)]
@@ -347,6 +351,7 @@ impl Default for Container {
             show_resize_handle: true, show_hamburger: true, show_search: true,
             show_collapse_button: true, show_recycle_bin: true,
             view_mode: "Icons".to_string(), container_theme_name: String::new(),
+            shortcut_theme: String::new(),
             animation_speed_ms: 400.0, is_curtain_mode: false,
             curtain_header_mode: String::new(), curtain_open_width: 300.0,
             curtain_open_height: 300.0, curtain_shortcut_icon_size: 50.0,

@@ -29,6 +29,41 @@ pub fn by_name(name: &str) -> Theme {
         .unwrap_or_else(|| presets().into_iter().next().unwrap())
 }
 
+/// Theme de couleur des raccourcis (libelle, teinte d'icone, accent de
+/// selection). `key` vide = couleurs par defaut du conteneur.
+#[derive(Clone, Copy, Debug)]
+pub struct ShortcutTheme {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub color: &'static str,
+}
+
+pub fn shortcut_themes() -> Vec<ShortcutTheme> {
+    vec![
+        ShortcutTheme { key: "", name: "Default", color: "" },
+        ShortcutTheme { key: "violet", name: "Violet", color: "#C084FC" },
+        ShortcutTheme { key: "blue", name: "Blue", color: "#60A5FA" },
+        ShortcutTheme { key: "cyan", name: "Cyan", color: "#67E8F9" },
+        ShortcutTheme { key: "green", name: "Green", color: "#4ADE80" },
+        ShortcutTheme { key: "amber", name: "Amber", color: "#FBBF24" },
+        ShortcutTheme { key: "pink", name: "Pink", color: "#F472B6" },
+        ShortcutTheme { key: "red", name: "Red", color: "#F87171" },
+        ShortcutTheme { key: "mono", name: "Monochrome", color: "#E5E7EB" },
+    ]
+}
+
+/// Couleur RGB du theme de raccourci, `None` si vide/inconnu (defaut).
+pub fn shortcut_color(key: &str) -> Option<egui::Color32> {
+    let k = key.trim().to_ascii_lowercase();
+    if k.is_empty() {
+        return None;
+    }
+    shortcut_themes()
+        .into_iter()
+        .find(|t| t.key == k && !t.key.is_empty())
+        .map(|t| parse_color(t.color, 1.0))
+}
+
 #[derive(Clone, Debug)]
 pub struct IslandTheme {
     pub name: &'static str,

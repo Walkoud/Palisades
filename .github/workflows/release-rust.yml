@@ -62,10 +62,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.70
+          name: Palisades Rust 0.3.71
           body: |
             Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
 
+            - Correctifs 0.3.71 : themes de raccourcis (violet, bleu, cyan, vert, ambre, rose, rouge, monochrome) globaux + par conteneur ; Discord Rich Presence filtrable par liste noire/blanche de sources + cover reparation ; Private Box deverrouillage Entree, bouton cadenas cliquable et auto-verrouillage apres inactivite ; renommage conteneur au double-clic avec focus/selection directe + Entree ; controles Now Playing cibles sur la source epinglee ; defilement vertical des Post-it ; deplacement du dashboard fiabilise et position memorisee ; recherche conteneur qui ne referme plus le conteneur quand la souris sort
             - Coller plusieurs fois au même endroit : noms numérotés `nom (1)`, `nom (2)`, `nom (3)` comme Windows (fichiers réels et raccourcis)
             - Ctrl+V colle sous la souris (position réelle du curseur Windows : conteneur/curtain/Android survolé, sinon bureau) et les icônes collées sur le bureau de l'overlay apparaissent sous le curseur, comme le popup
             - Pack d'animations UI : pop + wiggle + halo au collage (raccourcis, icônes bureau, popup), pulse du conteneur cible, wiggle conteneur verrouillé, slide + fondu des pages du dashboard, sidebar et contrôles animés, fade-in + hover des menus, hover/selection des icônes du bureau, pulse sélection/drop

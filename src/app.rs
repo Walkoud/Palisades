@@ -558,6 +558,10 @@ struct PalisadesApp {
     dirty: bool,
     icons: IconCache,
     dashboard_open: bool,
+    /// Position memorisee de la fenetre dashboard (points egui).
+    dash_pos: Option<(f32, f32)>,
+    /// Drag manuel du dashboard : (curseur x/y physique, fenetre x/y logique).
+    dash_drag: Option<(f32, f32, f32, f32)>,
     /// Compteur de frames pour ramener la fenêtre dashboard au premier plan
     /// (Edit Properties depuis l'overlay / menus) : ViewportCommand::Focus +
     /// fallback Win32 tant que la fenêtre vient d'être créée.
@@ -634,6 +638,11 @@ struct PalisadesApp {
     island_selected_widget: Option<String>,
     search_open: HashSet<String>,
     editing_title: Option<(usize, String)>,
+    /// Demande de focus + selection du texte au prochain rendu du renommage.
+    edit_focus_pending: bool,
+    /// Mots de passe des Private Box deverrouilles (RAM uniquement) pour
+    /// re-chiffrer les raccourcis au re-verrouillage.
+    unlocked_pw: HashMap<String, String>,
     lock_inputs: HashMap<String, String>,
     lock_failed: Option<String>,
     unlocked: HashSet<String>,
@@ -1253,6 +1262,7 @@ fn draw_item_cell(
     max_lines: usize,
     open_on_double_click: bool,
     label_color: Color32,
+    theme_color: Option<Color32>,
     selected: bool,
     show_arrow: bool,
     fx: Option<f32>,
@@ -1273,7 +1283,10 @@ fn draw_item_cell(
     let inner = outer.shrink(4.0);
     let painter = ui.painter().clone();
     if selected {
-        painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(125, 211, 252, 70));
+        let (r, g, b) = theme_color
+            .map(|c| (c.r(), c.g(), c.b()))
+            .unwrap_or((125, 211, 252));
+        painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(r, g, b, 70));
     } else if resp.hovered() {
         painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgba_unmultiplied(255, 255, 255, 0x25));
     }
@@ -1313,11 +1326,17 @@ fn draw_item_cell(
             t.id,
             icon_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            theme_color.unwrap_or(Color32::WHITE),
         );
     } else {
         let initials: String = item.display_name().chars().take(2).collect::<String>().to_uppercase();
-        painter.rect_filled(icon_rect, CornerRadius::same(6), category_color(item.category()));
+        painter.rect_filled(
+            icon_rect,
+            CornerRadius::same(6),
+            theme_color
+                .map(|c| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 230))
+                .unwrap_or_else(|| category_color(item.category())),
+        );
         painter.text(
             icon_rect.center(),
             Align2::CENTER_CENTER,
@@ -1430,6 +1449,12 @@ fn android_elastic_out(t: f32) -> f32 {
 impl PalisadesApp {
     /// Applique une action du menu contextuel d'un container. Retourne true si
     /// la boucle des containers doit s'arrêter (container supprimé / dupliqué).
+    fn start_title_edit(&mut self, idx: usize) {
+        if let Some(c) = self.config.containers.get(idx) {
+            self.editing_title = Some((idx, c.name.clone()));
+            self.edit_focus_pending = true;
+        }
+    }
     fn apply_container_menu_action(&mut self, idx: usize, ma: ContainerMenuAction) -> bool {
         if idx >= self.config.containers.len() {
             return false;
@@ -1445,7 +1470,7 @@ impl PalisadesApp {
                 self.config.containers[idx].is_curtain_mode = !self.config.containers[idx].is_curtain_mode;
             }
             ContainerMenuAction::Rename => {
-                self.editing_title = Some((idx, self.config.containers[idx].name.clone()));
+                self.start_title_edit(idx);
             }
             ContainerMenuAction::EditProperties => {
                 self.selected_container = Some(idx);
@@ -2687,6 +2712,14 @@ impl PalisadesApp {
         cx = clamp_center(cx, sw, panel_w);
         cy = clamp_center(cy, sh, panel_h);
         let final_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(panel_w, panel_h));
+        let sc_key = if c.shortcut_theme.is_empty() {
+            self.config.settings.shortcut_theme.as_str()
+        } else {
+            c.shortcut_theme.as_str()
+        };
+        let sc_theme = theme::shortcut_color(sc_key);
+        let sc_label = sc_theme.unwrap_or(Color32::WHITE);
+        let sc_icon = sc_theme.unwrap_or(Color32::WHITE);
 
         // Backdrop plein écran (mode FullScreen uniquement).
         if c.android_backdrop_mode != "Panel" && !c.android_backdrop_mode.is_empty() {
@@ -3086,10 +3119,13 @@ impl PalisadesApp {
                                                 || self.selected_item == Some((idx, *orig));
                                             let p = ui.painter().clone();
                                             if sel {
+                                                let (sr, sg, sb) = sc_theme
+                                                    .map(|s| (s.r(), s.g(), s.b()))
+                                                    .unwrap_or((125, 211, 252));
                                                 p.rect_filled(
                                                     row_rect,
                                                     CornerRadius::same(6),
-                                                    Color32::from_rgba_unmultiplied(125, 211, 252, 70),
+                                                    Color32::from_rgba_unmultiplied(sr, sg, sb, 70),
                                                 );
                                             } else if resp.hovered() {
                                                 p.rect_filled(
@@ -3107,13 +3143,13 @@ impl PalisadesApp {
                                                     t.id,
                                                     ic_rect,
                                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                                    Color32::WHITE,
+                                                    sc_icon,
                                                 );
                                             } else {
                                                 p.rect_filled(
                                                     ic_rect,
                                                     CornerRadius::same(5),
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                                                    sc_theme.unwrap_or(Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
                                                 );
                                             }
                                             p.text(
@@ -3124,7 +3160,7 @@ impl PalisadesApp {
                                                     if with_date { 32 } else { 48 },
                                                 ),
                                                 FontId::proportional(13.0),
-                                                Color32::WHITE,
+                                                sc_label,
                                             );
                                             if with_date {
                                                 if let Some(date) = panel_dates.get(pi) {
@@ -3182,10 +3218,13 @@ impl PalisadesApp {
                                                     item_rects_frame.push((*orig, clipped));
                                                 }
                                                 if sel_set.contains(orig) || self.selected_item == Some((idx, *orig)) {
+                                                    let (sr, sg, sb) = sc_theme
+                                                        .map(|s| (s.r(), s.g(), s.b()))
+                                                        .unwrap_or((125, 211, 252));
                                                     ui.painter().rect_filled(
                                                         cell_r.shrink2(Vec2::new(gap * 0.5, gap * 0.5)),
                                                         CornerRadius::same(14),
-                                                        Color32::from_rgba_unmultiplied(125, 211, 252, 80),
+                                                        Color32::from_rgba_unmultiplied(sr, sg, sb, 80),
                                                     );
                                                 }
                                                 if resp.hovered() {
@@ -3209,7 +3248,7 @@ impl PalisadesApp {
                                                         t.id,
                                                         tile,
                                                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                                        Color32::WHITE,
+                                                        sc_icon,
                                                     );
                                                 } else {
                                                     let initials: String = item
@@ -3219,7 +3258,11 @@ impl PalisadesApp {
                                                         .collect::<String>()
                                                         .to_uppercase();
                                                     let p = ui.painter();
-                                                    p.rect_filled(tile, CornerRadius::same(12), Color32::from_rgba_unmultiplied(255, 255, 255, 26));
+                                                    p.rect_filled(
+                                                        tile,
+                                                        CornerRadius::same(12),
+                                                        sc_theme.unwrap_or(Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
+                                                    );
                                                     p.text(
                                                         tile.center(),
                                                         Align2::CENTER_CENTER,
@@ -3232,7 +3275,7 @@ impl PalisadesApp {
                                                 let mut job = egui::text::LayoutJob::simple(
                                                     item.display_name(),
                                                     FontId::proportional(13.0),
-                                                    Color32::WHITE,
+                                                    sc_label,
                                                     icon_sz.max(40.0),
                                                 );
                                                 job.wrap.max_rows = max_lines;
@@ -3244,7 +3287,7 @@ impl PalisadesApp {
                                                 ui.painter().galley(
                                                     Pos2::new(border.center().x, label_y),
                                                     galley,
-                                                    Color32::WHITE,
+                                                    sc_label,
                                                 );
                                                 let launch_it = resp.double_clicked()
                                                     || (resp.clicked() && single_click);
@@ -3794,6 +3837,8 @@ impl PalisadesApp {
             dirty: false,
             icons: IconCache::default(),
             dashboard_open: !autostart,
+            dash_pos: None,
+            dash_drag: None,
             dashboard_focus: 0,
             started: false,
             overlay_styled: false,
@@ -3855,6 +3900,8 @@ impl PalisadesApp {
             island_selected_widget: None,
             search_open: HashSet::new(),
             editing_title: None,
+            edit_focus_pending: false,
+            unlocked_pw: HashMap::new(),
             lock_inputs: HashMap::new(),
             lock_failed: None,
             unlocked,
@@ -6413,6 +6460,7 @@ impl PalisadesApp {
             };
             let menu_open_this =
                 self.menu_for == Some(idx) || self.ctx_menu_for.map(|(i, _)| i) == Some(idx);
+            let search_active_this = self.search_open.contains(&id);
             if !visible || curtain {
                 self.auto_hide_leave.remove(&id);
                 self.container_suppressed.remove(&id);
@@ -6424,7 +6472,11 @@ impl PalisadesApp {
                 // conteneurs classiques).
                 let open_this =
                     self.open_android.as_deref() == Some(id.as_str()) && !self.android_closing;
-                if open_this && auto {
+                if open_this && search_active_this {
+                    // Recherche ouverte dans le panneau : ne pas fermer tant
+                    // qu'elle est active, meme si la souris sort du panneau.
+                    self.auto_hide_leave.remove(&id);
+                } else if open_this && auto {
                     let active = menu_open_this
                         || ctx.input(|i| {
                             i.pointer.delta() != Vec2::ZERO
@@ -6493,6 +6545,7 @@ impl PalisadesApp {
             }
             let rect = overlay::container_rect(&self.config.containers[idx], false, 1.0, 1.0, 1.0);
             let hovered = menu_open_this
+                || search_active_this
                 || overlay::point_in_rect(pointer.x, pointer.y, rect)
                 || ui_hover.is_some_and(|p| overlay::point_in_rect(p.x, p.y, rect));
             let delay = Duration::from_secs_f32((delay_ms.max(0.0)) / 1000.0);
@@ -6553,45 +6606,69 @@ impl PalisadesApp {
     /// Private Box auto-lock : re-verrouille un container déverrouillé après
     /// `private_box_auto_lock_seconds` d'inactivité (le survol du container
     /// remet le compteur à zéro ; 0 = désactivé).
-    fn update_auto_lock(&mut self, pointer: Pos2, ctx: &egui::Context) {
+    /// Re-verrouille un Private Box : re-chiffre les raccourcis avec le mot de
+    /// passe garde en RAM, vide les raccourcis en clair et retire l'acces.
+    fn relock_container(&mut self, idx: usize) {
+        let Some(id) = self.config.containers.get(idx).map(|c| c.id.clone()) else {
+            return;
+        };
+        if let Some(pw) = self.unlocked_pw.remove(&id) {
+            let c = &mut self.config.containers[idx];
+            if !c.password_hash.is_empty() {
+                let json = serde_json::to_string(&c.shortcuts).unwrap_or_default();
+                c.encrypted_shortcuts = Some(crypto::encrypt_string(&json, &pw));
+                c.shortcuts.clear();
+            }
+        }
+        self.unlocked.remove(&id);
+        self.unlocked_at.remove(&id);
+        self.lock_inputs.remove(&id);
+        self.lock_failed = None;
+        self.search_open.remove(&id);
+        self.search_activity.remove(&id);
+        let c = &mut self.config.containers[idx];
+        c.filter_pattern.clear();
+        c.filter_enabled = false;
+        if self.editing_title.as_ref().map(|(i, _)| *i) == Some(idx) {
+            self.editing_title = None;
+            self.edit_focus_pending = false;
+        }
+        self.mark_dirty();
+    }
+    fn update_auto_lock(&mut self, _pointer: Pos2, ctx: &egui::Context) {
         let secs = self.config.settings.private_box_auto_lock_seconds;
         if secs == 0 {
             return;
         }
-        let dur = Duration::from_secs(secs as u64);
+        let dur_ms = secs as u64 * 1000;
+        let idle_ms = dwm::last_input_idle_ms();
         let now = Instant::now();
-        let mut watched: Vec<(String, bool)> = Vec::new();
-        for c in &self.config.containers {
-            if !c.is_password_locked || !self.unlocked.contains(&c.id) {
-                continue;
+        let mut watched: Vec<(usize, String)> = Vec::new();
+        for (idx, c) in self.config.containers.iter().enumerate() {
+            if c.is_password_locked && self.unlocked.contains(&c.id) {
+                watched.push((idx, c.id.clone()));
             }
-            let rect = overlay::container_rect(c, false, 1.0, 1.0, 1.0);
-            let hovered = overlay::point_in_rect(pointer.x, pointer.y, rect);
-            watched.push((c.id.clone(), hovered));
         }
-        let mut relock: Vec<String> = Vec::new();
-        let mut next_check: Option<Duration> = None;
-        for (id, hovered) in watched {
-            if hovered {
-                self.unlocked_at.insert(id.clone(), now);
-            }
+        let mut relock: Vec<usize> = Vec::new();
+        let mut next_check: Option<u64> = None;
+        for (idx, id) in watched {
             let since = *self.unlocked_at.entry(id.clone()).or_insert(now);
-            let elapsed = now.saturating_duration_since(since);
-            if elapsed >= dur {
-                relock.push(id);
+            let elapsed_ms = now.saturating_duration_since(since).as_millis() as u64;
+            // L'inactivite systeme peut avoir commence avant le deblocage :
+            // on la borne par le temps ecoule depuis le deblocage.
+            let idle_for = idle_ms.min(elapsed_ms);
+            if idle_for >= dur_ms {
+                relock.push(idx);
             } else {
-                let rem = dur - elapsed;
-                next_check = Some(next_check.map(|d: Duration| d.min(rem)).unwrap_or(rem));
+                let rem = dur_ms - idle_for;
+                next_check = Some(next_check.map(|d| d.min(rem)).unwrap_or(rem));
             }
         }
-        for id in relock {
-            self.unlocked.remove(&id);
-            self.unlocked_at.remove(&id);
-            self.lock_inputs.remove(&id);
-            self.lock_failed = None;
+        for idx in relock {
+            self.relock_container(idx);
         }
-        if let Some(rem) = next_check {
-            ctx.request_repaint_after(rem);
+        if let Some(rem_ms) = next_check {
+            ctx.request_repaint_after(Duration::from_millis(rem_ms.max(20)));
         }
     }
     /// Synchronise les raccourcis globaux (hook clavier WH_KEYBOARD_LL) avec
@@ -6856,12 +6933,13 @@ impl PalisadesApp {
         let d = &self.config.discord;
         {
             let has_track = !self.media.title.is_empty() || !self.media.artist.is_empty();
-            let show_track = has_track && (self.media.playing || d.show_when_paused);
-            let idle = !show_track;
-            let visible = d.enabled && (!idle || d.show_when_idle);
             let app = short_app_name(&self.media.app);
+            let blocked = d.source_blocked(&self.media.app, &app);
+            let show_track = has_track && (self.media.playing || d.show_when_paused);
+            let idle = !show_track || blocked;
+            let visible = d.enabled && !blocked && (!idle || d.show_when_idle);
             let key = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 d.client_id.trim(),
                 self.media.title,
                 self.media.artist,
@@ -6869,6 +6947,7 @@ impl PalisadesApp {
                 self.media.playing,
                 visible,
                 idle,
+                blocked,
                 d.private_mode,
                 d.show_cover,
                 d.buttons_enabled,
@@ -8154,6 +8233,7 @@ impl PalisadesApp {
             let dash_h = 720.0f32.min((sh_pt - 80.0).max(550.0));
             let dash_x = 70.0f32.min((sw_pt - dash_w - 10.0).max(0.0));
             let dash_y = 30.0f32.min((sh_pt - dash_h - 56.0).max(0.0));
+            let (dash_x, dash_y) = self.dash_pos.unwrap_or((dash_x, dash_y));
             let app = &mut *self;
             ctx.show_viewport_immediate(
                 dashboard_id(),
@@ -8706,7 +8786,8 @@ impl PalisadesApp {
                 self.curtain_suppressed.remove(&id);
             }
             let menu_keeps_open = self.menu_for == Some(ci)
-                || self.ctx_menu_for.map(|(i, _)| i) == Some(ci);
+                || self.ctx_menu_for.map(|(i, _)| i) == Some(ci)
+                || self.search_open.contains(&id);
             if menu_keeps_open || overlay::point_in_rect(pointer.x, pointer.y, tab) {
                 self.open_curtains.insert(id.clone());
             } else if !overlay::point_in_rect(pointer.x, pointer.y, open_rect) {
@@ -9113,7 +9194,17 @@ impl PalisadesApp {
             let body_c = theme::parse_color(&c.body_color, alpha);
             let header_c = theme::parse_color(&c.header_color, alpha);
             let title_c = theme::parse_color(&c.title_color, alpha.max(0.45));
-            let labels_c = theme::parse_color(&c.labels_color, alpha.max(0.45));
+            let sc_key = if c.shortcut_theme.is_empty() {
+                self.config.settings.shortcut_theme.as_str()
+            } else {
+                c.shortcut_theme.as_str()
+            };
+            let shortcut_theme_color = theme::shortcut_color(sc_key);
+            let labels_base = theme::parse_color(&c.labels_color, alpha.max(0.45));
+            let labels_c = match shortcut_theme_color {
+                Some(sc) => Color32::from_rgba_unmultiplied(sc.r(), sc.g(), sc.b(), labels_base.a()),
+                None => labels_base,
+            };
             let gradient_end = c.gradient_end_color.as_ref().map(|g| theme::parse_color(g, alpha));
             // Dossier Android : tuile verre 96x96 avec aperçu 2x2 des 4 premiers
             // raccourcis (AndroidLayoutRoot du .NET). Jamais rendu comme un
@@ -9383,10 +9474,12 @@ impl PalisadesApp {
             let mut collapse_toggle = false;
             let mut edit_start = false;
             let mut edit_commit: Option<String> = None;
+            let mut edit_cancel = false;
             let mut search_change: Option<String> = None;
             let mut search_touch = false;
             let mut search_close = false;
             let mut unlock_attempt: Option<String> = None;
+            let mut relock_request = false;
             let mut ctx_menu_open: Option<Pos2> = None;
             let mut select_container_click = false;
             let is_locked_screen = c.is_password_locked && !self.unlocked.contains(&c.id);
@@ -9818,7 +9911,30 @@ impl PalisadesApp {
                                         let _ = pill_resp;
                                     } else if editing_this && !is_side_curtain {
                                         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(title_w, 30.0), Sense::click());
-                                        let mut out = ui.put(title_rect, egui::TextEdit::singleline(&mut edit_buf).desired_width(title_w));
+                                        let edit_id = Id::new(("ctitle_edit", idx));
+                                        let mut out = ui.put(
+                                            title_rect,
+                                            egui::TextEdit::singleline(&mut edit_buf)
+                                                .id(edit_id)
+                                                .desired_width(title_w)
+                                                .margin(egui::Margin::symmetric(4, 2)),
+                                        );
+                                        if self.edit_focus_pending {
+                                            self.edit_focus_pending = false;
+                                            out.request_focus();
+                                            let n = edit_buf.chars().count();
+                                            let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit_id)
+                                                .unwrap_or_default();
+                                            st.cursor.set_char_range(Some(
+                                                egui::text::CCursorRange::two(
+                                                    egui::text::CCursor::new(0),
+                                                    egui::text::CCursor::new(n),
+                                                ),
+                                            ));
+                                            st.store(ui.ctx(), edit_id);
+                                        } else if !out.has_focus() && !out.lost_focus() {
+                                            out.request_focus();
+                                        }
                                         if edit_glow > 0.01 {
                                             ui.painter().rect_stroke(
                                                 out.rect.expand(2.0),
@@ -9839,7 +9955,15 @@ impl PalisadesApp {
                                         if ctx_changed {
                                             out.mark_changed();
                                         }
-                                        if out.lost_focus() && !ctx_changed {
+                                        let (enter, esc) = ui.input(|i| {
+                                            (
+                                                i.key_pressed(egui::Key::Enter),
+                                                i.key_pressed(egui::Key::Escape),
+                                            )
+                                        });
+                                        if esc {
+                                            edit_cancel = true;
+                                        } else if enter || (out.lost_focus() && !ctx_changed) {
                                             edit_commit = Some(edit_buf.clone());
                                         }
                                     } else {
@@ -9891,12 +10015,42 @@ impl PalisadesApp {
                                         }
                                     }
                                     if c.is_password_locked {
-                                        let (lock_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
+                                        let can_relock = !is_locked_screen;
+                                        let (lock_rect, lock_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 30.0),
+                                            if can_relock { Sense::click() } else { Sense::hover() },
+                                        );
+                                        if can_relock && lock_resp.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                        if can_relock && lock_resp.clicked() {
+                                            relock_request = true;
+                                        }
                                         if controls_t > 0.01 {
                                             let p = ui.painter();
+                                            if can_relock && lock_resp.hovered() {
+                                                p.rect_filled(
+                                                    lock_rect.shrink(2.0),
+                                                    CornerRadius::same(6),
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 0x24),
+                                                );
+                                            }
                                             let cx = lock_rect.center().x;
                                             let cy = lock_rect.center().y;
-                                            p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, ctrl_c));
+                                            if can_relock {
+                                                // Cadenas ouvert : re-verrouiller.
+                                                p.circle_stroke(
+                                                    Pos2::new(cx + 1.5, cy - 4.0),
+                                                    3.6,
+                                                    Stroke::new(1.3, ctrl_c),
+                                                );
+                                                p.line_segment(
+                                                    [Pos2::new(cx - 2.5, cy - 2.0), Pos2::new(cx - 2.5, cy - 0.5)],
+                                                    Stroke::new(1.3, ctrl_c),
+                                                );
+                                            } else {
+                                                p.circle_stroke(Pos2::new(cx, cy - 3.0), 4.0, Stroke::new(1.3, ctrl_c));
+                                            }
                                             p.rect_filled(Rect::from_min_size(Pos2::new(cx - 5.0, cy - 1.0), Vec2::new(10.0, 8.0)), CornerRadius::same(2), ctrl_c);
                                         }
                                     }
@@ -9945,7 +10099,23 @@ impl PalisadesApp {
                                     ui.add_space((layout_fh * 0.28).max(8.0));
                                     ui.label(egui::RichText::new(crate::i18n::tr("This container is locked")).color(labels_c));
                                     ui.add_space(8.0);
-                                    let _ = ui.add(egui::TextEdit::singleline(&mut lock_pw).password(true).desired_width(180.0));
+                                    let pw_id = Id::new(("lock_pw_edit", idx));
+                                    let pw_resp = ui.add(
+                                        egui::TextEdit::singleline(&mut lock_pw)
+                                            .id(pw_id)
+                                            .password(true)
+                                            .desired_width(180.0),
+                                    );
+                                    if !pw_resp.has_focus()
+                                        && !pw_resp.lost_focus()
+                                        && ui.ctx().memory(|m| m.focused().is_none())
+                                    {
+                                        pw_resp.request_focus();
+                                    }
+                                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if enter && (pw_resp.has_focus() || pw_resp.lost_focus()) {
+                                        unlock_attempt = Some(lock_pw.clone());
+                                    }
                                     ui.add_space(6.0);
                                     if ui.add(egui::Button::new(egui::RichText::new(crate::i18n::tr("Unlock")).color(Color32::WHITE)).fill(Color32::from_rgb(46, 125, 50))).clicked() {
                                         unlock_attempt = Some(lock_pw.clone());
@@ -9991,9 +10161,18 @@ impl PalisadesApp {
                                                 }
                                                 let ic_rect = Rect::from_min_size(Pos2::new(row_rect.left() + 6.0, row_rect.center().y - 11.0), Vec2::new(22.0, 22.0));
                                                 if let Some(t) = icons.get(ui.ctx(), &item.icon_source()) {
-                                                    p.image(t.id, ic_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                                    p.image(
+                                                        t.id,
+                                                        ic_rect,
+                                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                                        shortcut_theme_color.unwrap_or(Color32::WHITE),
+                                                    );
                                                 } else {
-                                                    p.rect_filled(ic_rect, CornerRadius::same(4), category_color(item.category()));
+                                                    p.rect_filled(
+                                                        ic_rect,
+                                                        CornerRadius::same(4),
+                                                        shortcut_theme_color.unwrap_or_else(|| category_color(item.category())),
+                                                    );
                                                 }
                                                 p.text(
                                                     Pos2::new(ic_rect.right() + 8.0, row_rect.center().y),
@@ -10073,6 +10252,7 @@ impl PalisadesApp {
                                                             ui, item, icons, icon_sz,
                                                             c.shortcut_max_lines(), !single_click_cont,
                                                             labels_c,
+                                                            shortcut_theme_color,
                                                             sel_set.contains(&orig) || self.selected_item == Some((idx, orig)),
                                                             c.show_shortcut_arrow,
                                                             item_fx,
@@ -10533,19 +10713,35 @@ impl PalisadesApp {
                 }
                 self.mark_dirty();
             }
+            if editing_this && !is_side_curtain && edit_commit.is_none() && !edit_cancel {
+                self.editing_title = Some((idx, edit_buf.clone()));
+            }
             if edit_start {
-                self.editing_title = Some((idx, c.name.clone()));
+                self.start_title_edit(idx);
+            }
+            if edit_cancel {
+                self.editing_title = None;
+                self.edit_focus_pending = false;
             }
             if let Some(new_name) = edit_commit {
-                self.config.containers[idx].name = new_name;
+                let trimmed = new_name.trim();
+                if !trimmed.is_empty() {
+                    self.config.containers[idx].name = trimmed.to_string();
+                }
                 self.editing_title = None;
+                self.edit_focus_pending = false;
                 self.mark_dirty();
+            }
+            if relock_request {
+                self.relock_container(idx);
             }
             if let Some(pw) = unlock_attempt {
                 if crypto::verify_password(&pw, &c.password_hash) {
                     self.unlocked.insert(c.id.clone());
                     self.unlocked_at.insert(c.id.clone(), Instant::now());
+                    self.unlocked_pw.insert(c.id.clone(), pw.clone());
                     self.lock_failed = None;
+                    self.lock_inputs.remove(&c.id);
                     if let Some(enc) = c.encrypted_shortcuts.clone() {
                         if let Some(pt) = crypto::decrypt_string(&enc, &pw) {
                             let items = import_legacy::parse_shortcuts_json(&pt);
@@ -10879,7 +11075,7 @@ impl PalisadesApp {
                     }
                     self.mark_dirty();
                 } else {
-                    self.editing_title = Some((idx, self.config.containers[idx].name.clone()));
+                    self.start_title_edit(idx);
                 }
             }
             if self.prof_enabled {
@@ -10908,6 +11104,9 @@ impl PalisadesApp {
                         );
                         let mut commit = false;
                         let mut cancel = false;
+                        let select_all = self.edit_focus_pending;
+                        self.edit_focus_pending = false;
+                        let edit_id = Id::new(("curtain_title_edit_field", ei));
                         egui::Area::new(Id::new(("curtain_title_edit", ei)))
                             .fixed_pos(edit_pos)
                             .constrain(false)
@@ -10917,10 +11116,26 @@ impl PalisadesApp {
                                 let out = ui.put(
                                     er,
                                     egui::TextEdit::singleline(&mut buf)
+                                        .id(edit_id)
                                         .font(semibold(11.0))
                                         .text_color(Color32::WHITE)
                                         .margin(egui::Margin::symmetric(4, 2)),
                                 );
+                                if select_all || (!out.has_focus() && !out.lost_focus() && !cancel && !commit) {
+                                    out.request_focus();
+                                    if select_all {
+                                        let n = buf.chars().count();
+                                        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit_id)
+                                            .unwrap_or_default();
+                                        st.cursor.set_char_range(Some(
+                                            egui::text::CCursorRange::two(
+                                                egui::text::CCursor::new(0),
+                                                egui::text::CCursor::new(n),
+                                            ),
+                                        ));
+                                        st.store(ui.ctx(), edit_id);
+                                    }
+                                }
                                 let ctx_changed = textedit::context_menu(ui, &out, &mut buf, false);
                                 let (enter, esc) = ui.input(|i| {
                                     (
@@ -10933,14 +11148,14 @@ impl PalisadesApp {
                                 } else if enter || (out.lost_focus() && !ctx_changed) {
                                     commit = true;
                                 }
-                                if !out.has_focus() && !out.lost_focus() && !cancel && !commit {
-                                    out.request_focus();
-                                }
                             });
                         if cancel {
                             self.editing_title = None;
                         } else if commit {
-                            self.config.containers[ei].name = buf;
+                            let trimmed = buf.trim();
+                            if !trimmed.is_empty() {
+                                self.config.containers[ei].name = trimmed.to_string();
+                            }
                             self.editing_title = None;
                             self.mark_dirty();
                         } else {
@@ -14618,6 +14833,145 @@ mod tests {
             app.open_curtains.contains(&app.config.containers[0].id),
             "clic sur la bande ouvre le curtain"
         );
+    }
+
+    #[test]
+    fn classic_container_double_click_title_renames_directly_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.name = "New Container".into();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 420.0;
+            c.height = 300.0;
+            c.auto_hide = false;
+            c.is_expanded = true;
+            c.show_title = true;
+            c.shortcuts.clear();
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        // Double-clic au centre du header (titre).
+        let pos = Pos2::new(310.0, 117.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![ev_move(pos)], |ui| app.overlay_frame(ui.ctx()));
+        for _ in 0..2 {
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, true)], |ui| app.overlay_frame(ui.ctx()));
+            let _ = test_frame_events(&ctx, size, vec![ev_btn(pos, false)], |ui| app.overlay_frame(ui.ctx()));
+        }
+        assert_eq!(
+            app.editing_title.as_ref().map(|(i, _)| *i),
+            Some(0),
+            "double-clic sur le titre ouvre le renommage"
+        );
+        // Frame de focus + selection : taper remplace directement le nom.
+        let _ = test_frame_events(&ctx, size, vec![], |ui| app.overlay_frame(ui.ctx()));
+        let _ = test_frame_events(&ctx, size, vec![egui::Event::Text("Violet".into())], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        let key = |k: egui::Key| egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let _ = test_frame_events(&ctx, size, vec![key(egui::Key::Enter)], |ui| {
+            app.overlay_frame(ui.ctx())
+        });
+        assert_eq!(app.config.containers[0].name, "Violet");
+        assert!(app.editing_title.is_none(), "Entree valide le renommage");
+    }
+
+    #[test]
+    fn container_search_keeps_container_open_when_mouse_leaves_headless() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        {
+            let c = &mut cfg.containers[0];
+            c.id = "search-keep".into();
+            c.name = "Search".into();
+            c.x = 100.0;
+            c.y = 100.0;
+            c.width = 300.0;
+            c.height = 250.0;
+            c.is_expanded = true;
+            c.auto_hide = true;
+            c.auto_hide_delay_ms = 0.0;
+            c.show_search = true;
+            c.is_android_folder = false;
+            c.shortcuts = vec![Item { name: "Alpha".into(), ..Default::default() }];
+        }
+        let size = (1280.0, 720.0);
+        let mut app = PalisadesApp::for_test(cfg);
+        app.search_open.insert("search-keep".into());
+        app.search_activity.insert("search-keep".into(), Instant::now());
+        app.config.containers[0].filter_pattern = "alp".into();
+        app.config.containers[0].filter_enabled = true;
+        // Souris loin du conteneur : il doit rester ouvert tant que la recherche est active.
+        let out = Pos2::new(1000.0, 600.0);
+        let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(app.config.containers[0].is_expanded, "recherche ouverte garde le conteneur ouvert");
+        assert!(app.search_open.contains("search-keep"));
+        // Recherche fermee : le conteneur se replie de nouveau.
+        app.search_open.remove("search-keep");
+        app.search_activity.remove("search-keep");
+        let _ = test_frame_events(&ctx, size, vec![ev_move(out)], |ui| app.overlay_frame(ui.ctx()));
+        assert!(!app.config.containers[0].is_expanded, "sans recherche il se replie");
+    }
+
+    #[test]
+    fn relock_reencrypts_shortcuts_and_clears_plaintext() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.truncate(1);
+        let pw = "secret42";
+        let enc = {
+            let c = &mut cfg.containers[0];
+            c.id = "priv".into();
+            c.name = "Priv".into();
+            c.password_hash = crate::platform::crypto::hash_password(pw);
+            c.is_password_locked = true;
+            c.shortcuts = vec![Item { name: "SecretApp".into(), ..Default::default() }];
+            let json = serde_json::to_string(&c.shortcuts).unwrap();
+            let e = crate::platform::crypto::encrypt_string(&json, pw);
+            c.encrypted_shortcuts = Some(e.clone());
+            c.shortcuts.clear();
+            e
+        };
+        let mut app = PalisadesApp::for_test(cfg);
+        app.unlocked.insert("priv".into());
+        app.unlocked_at.insert("priv".into(), Instant::now());
+        app.unlocked_pw.insert("priv".into(), pw.into());
+        app.config.containers[0].shortcuts =
+            vec![Item { name: "SecretApp2".into(), ..Default::default() }];
+        app.config.containers[0].encrypted_shortcuts = None;
+        app.relock_container(0);
+        assert!(!app.unlocked.contains("priv"));
+        assert!(app.config.containers[0].shortcuts.is_empty());
+        let enc_new = app.config.containers[0].encrypted_shortcuts.clone().expect("re-chiffre");
+        let plain = crate::platform::crypto::decrypt_string(&enc_new, pw).expect("dechiffrable");
+        assert!(plain.contains("SecretApp2"));
+        let _ = enc;
+        let _ = ctx;
+    }
+
+    #[test]
+    fn shortcut_theme_violet_colors_shortcuts() {
+        let violet = crate::core::theme::shortcut_color("violet").expect("violet");
+        assert_eq!((violet.r(), violet.g(), violet.b()), (0xC0, 0x84, 0xFC));
+        assert!(crate::core::theme::shortcut_color("").is_none());
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default_config();
+        cfg.settings.shortcut_theme = "violet".into();
+        cfg.containers[0].shortcuts = vec![Item { name: "App".into(), ..Default::default() }];
+        let mut app = PalisadesApp::for_test(cfg);
+        let out = test_frame(&ctx, (1280.0, 720.0), |ui| app.overlay_frame(ui.ctx()));
+        assert!(!out.shapes.is_empty());
     }
 
     #[test]

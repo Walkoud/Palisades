@@ -2,6 +2,7 @@ use crate::gadgets::nowplaying::{MediaCmd, MediaState};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -51,7 +52,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
         loop {
             match cmd_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(MediaCmd::Toggle) => {
-                    if let Ok(session) = manager.GetCurrentSession() {
+                    if let Some(session) = session_for(&manager, pinned.as_deref()) {
                         let playing = session
                             .GetPlaybackInfo()
                             .and_then(|i| i.PlaybackStatus())
@@ -67,14 +68,14 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                     }
                 }
                 Ok(MediaCmd::Next) => {
-                    if let Ok(session) = manager.GetCurrentSession() {
+                    if let Some(session) = session_for(&manager, pinned.as_deref()) {
                         if let Ok(op) = session.TrySkipNextAsync() {
                             let _ = pollster::block_on(op);
                         }
                     }
                 }
                 Ok(MediaCmd::Previous) => {
-                    if let Ok(session) = manager.GetCurrentSession() {
+                    if let Some(session) = session_for(&manager, pinned.as_deref()) {
                         if let Ok(op) = session.TrySkipPreviousAsync() {
                             let _ = pollster::block_on(op);
                         }
@@ -85,7 +86,7 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
                     last_key.clear();
                 }
                 Ok(MediaCmd::Seek(secs)) => {
-                    if let Ok(session) = manager.GetCurrentSession() {
+                    if let Some(session) = session_for(&manager, pinned.as_deref()) {
                         if let Ok(op) = session
                             .TryChangePlaybackPositionAsync((secs.max(0.0) * 10_000_000.0) as i64)
                         {
@@ -129,32 +130,35 @@ pub fn spawn_worker(cmd_rx: Receiver<MediaCmd>, ev_tx: Sender<MediaState>) {
     });
 }
 
-fn read_state(
+/// Session media cible : si une source est epinglee, uniquement celle-la
+/// (aucun repli sur une autre app), sinon la session active.
+fn session_for(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
-    thumb_cache: &mut Option<(String, Vec<u8>)>,
     pinned: Option<&str>,
-) -> Option<MediaState> {
-    let session = if let Some(p) = pinned {
-        let mut found = None;
+) -> Option<GlobalSystemMediaTransportControlsSession> {
+    if let Some(p) = pinned.filter(|p| !p.trim().is_empty()) {
         if let Ok(list) = manager.GetSessions() {
             let n = list.Size().unwrap_or(0);
             for i in 0..n {
                 if let Ok(s) = list.GetAt(i) {
                     let app = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
                     if app == p {
-                        found = Some(s);
-                        break;
+                        return Some(s);
                     }
                 }
             }
         }
-        match found {
-            Some(s) => s,
-            None => manager.GetCurrentSession().ok()?,
-        }
-    } else {
-        manager.GetCurrentSession().ok()?
-    };
+        return None;
+    }
+    manager.GetCurrentSession().ok()
+}
+
+fn read_state(
+    manager: &GlobalSystemMediaTransportControlsSessionManager,
+    thumb_cache: &mut Option<(String, Vec<u8>)>,
+    pinned: Option<&str>,
+) -> Option<MediaState> {
+    let session = session_for(manager, pinned)?;
     let op = session.TryGetMediaPropertiesAsync().ok()?;
     let props = pollster::block_on(op).ok()?;
     let playing = session
