@@ -4080,7 +4080,8 @@ impl PalisadesApp {
             }
             "paste" => {
                 // Comme le .NET : sur un dossier on colle dedans, sinon sur le bureau.
-                let dest = if std::path::Path::new(path).is_dir() {
+                let is_folder = std::path::Path::new(path).is_dir();
+                let dest = if is_folder {
                     path.to_string()
                 } else {
                     Self::desktop_dirs()
@@ -4091,9 +4092,26 @@ impl PalisadesApp {
                 };
                 let paths = shell::clipboard_file_paths();
                 let label = Self::paste_files_label(&paths);
+                let before = if is_folder {
+                    HashSet::new()
+                } else {
+                    Self::desktop_entry_paths()
+                };
                 if !dest.is_empty() && shell::paste_files_into(&dest) {
-                    self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                     let screen = ctx.content_rect();
+                    if !is_folder {
+                        let after = Self::desktop_entry_paths();
+                        let mut created: Vec<String> =
+                            after.difference(&before).cloned().collect();
+                        created.sort();
+                        self.place_pasted_desktop_icons(
+                            &created,
+                            mpos,
+                            screen.width(),
+                            screen.height(),
+                        );
+                    }
+                    self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
                     self.refresh_desktop_icons(screen.width(), screen.height());
                     self.mark_dirty();
                     self.show_paste_toast(mpos, label);
@@ -7139,6 +7157,56 @@ impl PalisadesApp {
         }
     }
 
+    /// Chemins des entrees visibles du/des dossier(s) Bureau Windows.
+    fn desktop_entry_paths() -> HashSet<String> {
+        let mut set = HashSet::new();
+        for dir in Self::desktop_dirs() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for entry in rd.flatten() {
+                set.insert(entry.path().to_string_lossy().to_string());
+            }
+        }
+        set
+    }
+
+    /// Place les nouvelles icones collees sur le bureau a la case libre la plus
+    /// proche du pointeur (comme le popup de collage).
+    fn place_pasted_desktop_icons(
+        &mut self,
+        new_paths: &[String],
+        at: Pos2,
+        sw: f32,
+        sh: f32,
+    ) {
+        if new_paths.is_empty() {
+            return;
+        }
+        let blocked = self.desktop_blocked_rects(sw, sh);
+        let cols = (((sw - 24.0) / DESKTOP_ICON_W).floor() as i32).max(1);
+        let rows = (((sh - 24.0) / DESKTOP_ICON_H).floor() as i32).max(1);
+        let mut occupied: HashSet<(i32, i32)> = self
+            .desktop_icons
+            .iter()
+            .map(|i| desktop_pos_cell(i.pos))
+            .collect();
+        let desired = desktop_pos_cell(Pos2::new(
+            at.x - DESKTOP_ICON_W * 0.5,
+            at.y - DESKTOP_ICON_H * 0.5,
+        ));
+        for path in new_paths {
+            let cell = if desktop_cell_free(desired, &occupied, &blocked, sw, sh, cols, rows) {
+                desired
+            } else {
+                nearest_free_cell(desired, &occupied, &blocked, sw, sh, cols, rows)
+            };
+            occupied.insert(cell);
+            let pos = desktop_cell_pos(cell.0, cell.1);
+            self.config
+                .desktop_icon_positions
+                .insert(path.clone(), [pos.x, pos.y]);
+        }
+    }
+
     /// Colle les fichiers/dossiers du presse-papiers Windows sur le bureau
     /// (dossier Desktop de l'utilisateur) puis rafraichit les icones overlay.
     fn paste_clipboard_to_desktop(&mut self, sw: f32, sh: f32, anchor: Option<Pos2>) -> bool {
@@ -7152,11 +7220,16 @@ impl PalisadesApp {
         }
         let paths = shell::clipboard_file_paths();
         let label = Self::paste_files_label(&paths);
+        let before = Self::desktop_entry_paths();
         if shell::paste_files_into(&dir) {
+            let after = Self::desktop_entry_paths();
+            let mut created: Vec<String> = after.difference(&before).cloned().collect();
+            created.sort();
+            let at = anchor.unwrap_or_else(|| Pos2::new(sw * 0.5, sh * 0.5));
+            self.place_pasted_desktop_icons(&created, at, sw, sh);
             self.desktop_scan_at = Instant::now() - Duration::from_secs(10);
             self.refresh_desktop_icons(sw, sh);
             self.mark_dirty();
-            let at = anchor.unwrap_or_else(|| Pos2::new(sw * 0.5, sh * 0.5));
             self.show_paste_toast(at, label);
             true
         } else {
@@ -15767,6 +15840,30 @@ mod tests {
             matches!(target, Some(DropTarget::Container(1))),
             "un conteneur curtain ouvert accepte le drop"
         );
+    }
+
+    #[test]
+    fn pasted_desktop_icons_are_placed_near_pointer_headless() {
+        let mut cfg = AppConfig::default_config();
+        cfg.containers.clear();
+        cfg.gadgets.clear();
+        cfg.desktop_icon_positions.clear();
+        let mut app = PalisadesApp::for_test(cfg);
+        app.desktop_icons.clear();
+        let new_paths = vec![
+            "C:\\fake-desktop\\paste_a.txt".to_string(),
+            "C:\\fake-desktop\\paste_b.txt".to_string(),
+        ];
+        let at = Pos2::new(900.0, 500.0);
+        app.place_pasted_desktop_icons(&new_paths, at, 1600.0, 900.0);
+        let a = app.config.desktop_icon_positions.get(&new_paths[0]).copied().unwrap();
+        let b = app.config.desktop_icon_positions.get(&new_paths[1]).copied().unwrap();
+        let desired = desktop_pos_cell(Pos2::new(
+            at.x - DESKTOP_ICON_W * 0.5,
+            at.y - DESKTOP_ICON_H * 0.5,
+        ));
+        assert_eq!(desktop_pos_cell(Pos2::new(a[0], a[1])), desired, "icone collée sous la souris");
+        assert_ne!((a[0], a[1]), (b[0], b[1]), "les icônes collées ne se chevauchent pas");
     }
 
     #[test]

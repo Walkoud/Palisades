@@ -1,5 +1,9 @@
 # Changelog
 
+### Collage sur le bureau de l'overlay : icônes placées sous la souris (2027-01-02, 0.3.66)
+- `Ctrl+V` et clic droit `Coller` sur le bureau de l'overlay (pas seulement dans un conteneur) placent maintenant les nouvelles icônes à la case libre la plus proche du curseur, comme le popup, au lieu de les envoyer dans la première case libre en haut à gauche. Les fichiers sont toujours copiés dans le vrai dossier Bureau Windows et restent numérotés `(1)`, `(2)` en cas de doublon.
+- Vérifié : 178 tests verts + build release OK.
+
 ### Ctrl+V vraiment sous la souris (2027-01-02, 0.3.65)
 - `Ctrl+V` utilise maintenant la position réelle du curseur Windows (et non plus le pointeur interne egui qui pouvait être figé ou absent) et détecte correctement les conteneurs, curtains ouverts et le panneau Android sous la souris ; sinon il colle sur le bureau. Le popup apparaît au même point.
 - Vérifié : 177 tests verts + build release OK.

@@ -62,12 +62,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Palisades Rust 0.3.65
+          name: Palisades Rust 0.3.66
           body: |
             Portage Rust de Palisades (Windows 10/11 x64). Fichiers `.sha256` joints pour vérifier l'intégrité des téléchargements.
 
             - Coller plusieurs fois au même endroit : noms numérotés `nom (1)`, `nom (2)`, `nom (3)` comme Windows (fichiers réels et raccourcis)
-            - Ctrl+V colle sous la souris (position réelle du curseur Windows : conteneur/curtain/Android survolé, sinon bureau) et le popup apparaît au même endroit
+            - Ctrl+V colle sous la souris (position réelle du curseur Windows : conteneur/curtain/Android survolé, sinon bureau) et les icônes collées sur le bureau de l'overlay apparaissent sous le curseur, comme le popup
             - Clic droit > Propriétés (et Alt+Entrée sur le bureau) ouvre de nouveau la boîte Propriétés Windows
             - Popup de confirmation au point de collage (`Copied`, `Copied shortcut`, etc.) avec fondu de sortie
             - Coller hors overlay : Ctrl+V et clic droit `Coller` acceptent les fichiers/dossiers copiés depuis l'Explorateur ou n'importe quelle appli (raccourcis dans les conteneurs/Android, vrais fichiers copiés dans un dossier portail ou sur le bureau)

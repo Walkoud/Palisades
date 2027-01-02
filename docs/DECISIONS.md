@@ -868,3 +868,11 @@ Decision : `handle_keyboard` calcule la position de collage avec `dwm::cursor_po
 Raison : le correctif 0.3.64 ne collait toujours pas sous la souris en usage reel (pointeur egui non fiable).
 
 Consequence : aucun changement de config ; version 0.3.65.
+
+## ADR-117 - Icones collees sur le bureau de l'overlay placees sous la souris (2027-01-02, accepte)
+
+Decision : `paste_clipboard_to_desktop` compare les entrees du dossier Bureau avant/apres la copie, puis `place_pasted_desktop_icons` ecrit pour chaque nouveau chemin une position dans `desktop_icon_positions` sur la case libre la plus proche du pointeur (centre d'icone = curseur, en evitant les conteneurs et les autres icones) avant `refresh_desktop_icons`. Le clic droit Coller sur une icone du bureau utilisant le dossier Bureau fait de meme avec la position du menu.
+
+Raison : le collage sur l'overlay desktop fonctionnait mais les icones apparaissaient dans la premiere case libre, pas sous la souris comme le popup.
+
+Consequence : aucun changement de config ; version 0.3.66.
